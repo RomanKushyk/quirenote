@@ -57,12 +57,13 @@ const ARCHIVE_OPERATION = '017_archive_operation.sql';
 const APP_USER_TERMS = '018_app_user_terms.sql';
 const APP_USER_DELETION = '019_app_user_deletion.sql';
 const ASSET_COLOR_SLOTS = '020_asset_color_slots.sql';
+const SELL_WITHHOLDING = '021_sell_withholding.sql';
 
 describe('the file list', () => {
   // NOT A GLOB, deliberately: `001`, `002` and `004` are the ARCHIVE's, applied by
   // `ensureSchema` in capture.ts, and globbing `migrations/**/*.sql` by filename would
   // run the user schema before them.
-  it('names the user schema, the demo row, the case rule, the dropped column, the demo account, the official rate, the dataset, its backfill, its keys, its catch-up, the mutation keys, the import’s staging, the account’s settings column, the archive’s operations, the terms an account accepted, its scheduled deletion and the asset’s eight colour slots, in that order, and nothing else', () => {
+  it('names the user schema, the demo row, the case rule, the dropped column, the demo account, the official rate, the dataset, its backfill, its keys, its catch-up, the mutation keys, the import’s staging, the account’s settings column, the archive’s operations, the terms an account accepted, its scheduled deletion, the asset’s eight colour slots and the sell’s withholding, in that order, and nothing else', () => {
     expect(MIGRATIONS).toEqual([
       USER_SCHEMA,
       DEMO_ROW,
@@ -81,6 +82,7 @@ describe('the file list', () => {
       APP_USER_TERMS,
       APP_USER_DELETION,
       ASSET_COLOR_SLOTS,
+      SELL_WITHHOLDING,
     ]);
   });
 });
@@ -152,6 +154,10 @@ describe('statementsOf', () => {
     expect(statementsOf(read(ASSET_COLOR_SLOTS))).toHaveLength(2);
   });
 
+  it('splits the sell’s withholding into the old check’s drop and the wider one’s add', () => {
+    expect(statementsOf(read(SELL_WITHHOLDING))).toHaveLength(2);
+  });
+
   it('leaves no breakpoint marker inside a statement', () => {
     for (const s of stmts) expect(s).not.toContain('statement-breakpoint');
   });
@@ -209,6 +215,13 @@ describe('rewriteForDsql', () => {
 
   it('appends NOT VALID to the wider colour-slot check and leaves the drop before it alone', () => {
     const [drop, add] = statementsOf(read(ASSET_COLOR_SLOTS));
+    expect(rewriteForDsql(drop)).toBe(drop);
+    expect(add).not.toContain('NOT VALID');
+    expect(rewriteForDsql(add)).toMatch(/ NOT VALID;$/);
+  });
+
+  it('appends NOT VALID to the wider withholding check and leaves the drop before it alone', () => {
+    const [drop, add] = statementsOf(read(SELL_WITHHOLDING));
     expect(rewriteForDsql(drop)).toBe(drop);
     expect(add).not.toContain('NOT VALID');
     expect(rewriteForDsql(add)).toMatch(/ NOT VALID;$/);
@@ -585,6 +598,28 @@ describe('applyFile', () => {
     expect(rows[0].def).toContain('< 8');
   });
 
+  // `021`'s window, as `020`'s: the old check's DROP landed unstamped and the ADD never ran.
+  it('re-runs `021` after a crash between its drop and its add, and ends on the wider check', async () => {
+    await applyFile(db, USER_SCHEMA, stmts);
+    const sell = statementsOf(read(SELL_WITHHOLDING));
+    await applyFile(db, SELL_WITHHOLDING, sell.slice(0, 1));
+    await db.query(`UPDATE schema_migration SET applied_at = NULL WHERE file = $1`, [
+      SELL_WITHHOLDING,
+    ]);
+    expect(await applyFile(db, SELL_WITHHOLDING, sell)).toEqual({
+      file: SELL_WITHHOLDING,
+      applied: 2,
+      skipped: 0,
+      pending: 0,
+    });
+    const { rows } = await db.query<{ def: string }>(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+        WHERE conname = 'transaction_tax_absent_ck'`,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].def).toContain("'sell'");
+  });
+
   it('applies the demo row against the schema it depends on', async () => {
     await applyFile(db, USER_SCHEMA, stmts);
     await applyFile(db, DEMO_ROW, statementsOf(read(DEMO_ROW)));
@@ -768,6 +803,7 @@ describe('migrate', () => {
         { file: APP_USER_TERMS, applied: 0, skipped: 0, pending: 3, ms: expect.any(Number) },
         { file: APP_USER_DELETION, applied: 0, skipped: 0, pending: 3, ms: expect.any(Number) },
         { file: ASSET_COLOR_SLOTS, applied: 0, skipped: 0, pending: 2, ms: expect.any(Number) },
+        { file: SELL_WITHHOLDING, applied: 0, skipped: 0, pending: 2, ms: expect.any(Number) },
       ],
     });
   });
@@ -792,6 +828,7 @@ describe('migrate', () => {
     await applyFile(db, APP_USER_TERMS, statementsOf(read(APP_USER_TERMS)));
     await applyFile(db, APP_USER_DELETION, statementsOf(read(APP_USER_DELETION)));
     await applyFile(db, ASSET_COLOR_SLOTS, statementsOf(read(ASSET_COLOR_SLOTS)));
+    await applyFile(db, SELL_WITHHOLDING, statementsOf(read(SELL_WITHHOLDING)));
     expect(await migrate(db, { mode: 'dry-run' })).toEqual({
       mode: 'dry-run',
       schema: 'public',
@@ -814,6 +851,7 @@ describe('migrate', () => {
         { file: APP_USER_TERMS, applied: 0, skipped: 3, pending: 0, ms: expect.any(Number) },
         { file: APP_USER_DELETION, applied: 0, skipped: 3, pending: 0, ms: expect.any(Number) },
         { file: ASSET_COLOR_SLOTS, applied: 0, skipped: 2, pending: 0, ms: expect.any(Number) },
+        { file: SELL_WITHHOLDING, applied: 0, skipped: 2, pending: 0, ms: expect.any(Number) },
       ],
     });
   });
@@ -904,6 +942,7 @@ describe('migrate', () => {
         { file: APP_USER_TERMS, applied: 3, skipped: 0, pending: 0, ms: expect.any(Number) },
         { file: APP_USER_DELETION, applied: 3, skipped: 0, pending: 0, ms: expect.any(Number) },
         { file: ASSET_COLOR_SLOTS, applied: 2, skipped: 0, pending: 0, ms: expect.any(Number) },
+        { file: SELL_WITHHOLDING, applied: 2, skipped: 0, pending: 0, ms: expect.any(Number) },
       ]);
       expect(report.teardown).toEqual({
         schema: report.schema,
@@ -1000,7 +1039,7 @@ describe('the invocation budget', () => {
       left(TEARDOWN_RESERVE_MS + 1),
     );
     expect(report.files.map((f) => f.applied)).toEqual([
-      12, 1, 1, 1, 1, 1, 5, 2, 9, 2, 1, 2, 1, 1, 3, 3, 2,
+      12, 1, 1, 1, 1, 1, 5, 2, 9, 2, 1, 2, 1, 1, 3, 3, 2, 2,
     ]);
 
     // The same cluster as `above`, emptied: the worker holds one, so `above` is spent by now.
@@ -1018,10 +1057,10 @@ describe('the invocation budget', () => {
     await migrate(client, { mode: 'apply' });
     const report = await migrate(client, { mode: 'apply' }, undefined, left(0));
     expect(report.files.map((f) => f.skipped)).toEqual([
-      12, 1, 1, 1, 1, 1, 5, 2, 9, 2, 1, 2, 1, 1, 3, 3, 2,
+      12, 1, 1, 1, 1, 1, 5, 2, 9, 2, 1, 2, 1, 1, 3, 3, 2, 2,
     ]);
     expect(report.files.map((f) => f.applied)).toEqual([
-      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
   });
 

@@ -3,7 +3,7 @@
 import { z } from 'zod';
 
 import {
-  isPayout,
+  carriesWithholding,
   movesPosition,
   targetsAsset,
   type Asset,
@@ -27,7 +27,7 @@ export const BACKUP_FORMAT = 'quirenote-backup';
  * imported into production between a merge and the next promotion — and without
  * the bump that refusal arrives as a wall of per-row errors for one fact.
  */
-export const BACKUP_FORMAT_VERSION = 18;
+export const BACKUP_FORMAT_VERSION = 19;
 
 // A CALENDAR date (RFC 3339 §5.7), not a shape: `Date` rolls `2026-02-30` into March.
 // Any string that is not one takes the sentence; a missing or non-string value keeps zod's.
@@ -157,9 +157,8 @@ export function checkRowCount(row: TransactionRow, ctx: z.RefinementCtx, at: Pro
 }
 
 /**
- * A SEPARATE RULE rather than more arms above, which is `return`-shaped
- * around the quantity rule: a position-moving row leaves it early, and a
- * withholding is only ever legal on the rows that rule returns past. A MESSAGE IS
+ * A SEPARATE RULE rather than more arms above: the withholding's types are not the
+ * count rule's, a sell being both position-moving and taxed. A MESSAGE IS
  * ALLOWED — the no-English rule is about `detail` reaching a LOCALISED report.
  */
 export function checkRowWithholding(
@@ -168,22 +167,22 @@ export function checkRowWithholding(
   at: PropertyKey[] = [],
 ) {
   if (row.taxWithheld === undefined) return;
-  if (!isPayout(row.type)) {
+  if (!carriesWithholding(row.type)) {
     ctx.addIssue({
       code: 'custom',
       path: [...at, 'taxWithheld'],
       params: { rule: 'type' },
-      message: 'only a dividend accrual or an interest payout carries a withholding',
+      message: 'only a dividend accrual, an interest payout or a sale carries a withholding',
     });
     return;
   }
-  // STRICTLY below: a withholding that is the whole payout leaves nothing received.
+  // STRICTLY below: a withholding that is the whole amount leaves nothing received.
   if (row.taxWithheld >= row.amount) {
     ctx.addIssue({
       code: 'custom',
       path: [...at, 'taxWithheld'],
       params: { rule: 'bound' },
-      message: 'a withholding must be smaller than the payout it was taken from',
+      message: 'a withholding must be smaller than the amount it was taken from',
     });
   }
 }

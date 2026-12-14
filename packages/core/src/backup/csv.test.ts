@@ -321,6 +321,20 @@ describe('the withholding and the note ride the export, APPENDED', () => {
     expect(plainRow.slice(-2)).toEqual(['', '']);
   });
 
+  it('writes a sell’s withholding in the same column', () => {
+    const sell: Transaction = {
+      id: 'tx-0103',
+      date: '2026-09-12',
+      type: 'sell',
+      assetId: 'ovdp8976',
+      amount: 1000,
+      quantity: 10,
+      taxWithheld: 50,
+    };
+    const [, row] = readCsv(serializeTransactionsCsv([sell]));
+    expect(row.slice(-2)).toEqual(['50.00', '']);
+  });
+
   it('quotes a note carrying a comma or a quote, per RFC 4180', () => {
     const tx: Transaction = {
       id: 'tx-0102',

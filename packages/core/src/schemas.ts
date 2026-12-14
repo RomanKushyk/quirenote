@@ -7,7 +7,8 @@ import { z } from 'zod';
 // a value import would close the cycle and this module’s prebuilt records would be
 // read mid-initialization.
 import type { Lang } from './money';
-import { isPayout, movesPosition, targetsAsset } from './types';
+import { priceParts } from './transaction-price';
+import { carriesWithholding, movesPosition, targetsAsset } from './types';
 
 /**
  * One number, two conventions. A comma is the DECIMAL mark in Ukrainian
@@ -315,13 +316,17 @@ export function transactionSchema(lang: Lang) {
       // THE WITHHOLDING REFUSES RATHER THAN NORMALIZING, which is `quantity`’s precedent
       // and NOT `assetId`’s below: a number input CAN be held empty, where a Radix
       // `Select` cannot, so the refusal never fires at a control nobody can see.
-      if (v.taxWithheld !== undefined && !isPayout(v.type)) {
+      if (v.taxWithheld !== undefined && !carriesWithholding(v.type)) {
         ctx.addIssue({ code: 'custom', path: ['taxWithheld'], params: { rule: 'type' } });
       }
-      // STRICTLY below: a withholding that is the whole payout leaves nothing received.
-      // `amount` IS THE TOTAL here whatever the price mode says — `isPayout` implies
-      // `!movesPosition`, and the panel forces `total` on such a type.
-      if (v.taxWithheld !== undefined && v.taxWithheld >= v.amount) {
+      // STRICTLY below: a withholding that is the whole amount leaves nothing received. A
+      // sell may be typed per unit, so the bound reads the total `priceParts` stores.
+      const total = priceParts({
+        amount: v.amount,
+        quantity: v.quantity,
+        priceMode: v.priceMode,
+      })?.amount;
+      if (v.taxWithheld !== undefined && total !== undefined && v.taxWithheld >= total) {
         ctx.addIssue({ code: 'custom', path: ['taxWithheld'], params: { rule: 'bound' } });
       }
 

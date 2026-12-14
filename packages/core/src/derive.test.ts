@@ -34,6 +34,7 @@ import {
   shareTotal,
   soldAmount,
   soldAmountByAsset,
+  soldNetByAsset,
   taxesPaid,
   taxesPaidByAsset,
   topUpAmount,
@@ -319,6 +320,13 @@ describe('§1 free cash from ledger — the ledger’s signed sum, bounded by da
     expect(freeCashFromLedger([...base, taxed])).toBeCloseTo(138, 10);
     expect(freeCashFromLedger([...base, gross]) - freeCashFromLedger([...base, taxed])).toBeCloseTo(
       12,
+      10,
+    );
+  });
+
+  it('a sell credits amount − its withholding', () => {
+    expect(freeCashFromLedger([{ ...tx('s', 'sell', 1000), taxWithheld: 50 }])).toBeCloseTo(
+      950,
       10,
     );
   });
@@ -926,6 +934,34 @@ describe('the withholding is a field on the payout it was taken from', () => {
     });
     // The GROSS figure is untouched — it backs the pinned KPI.
     expect(incomeReceived(rows).total).toBeCloseTo(567.46, 2);
+  });
+});
+
+describe('a sell carries its withholding', () => {
+  const sell = { ...tx('s', 'sell', 1000), quantity: 10, taxWithheld: 50 };
+  const coupon = { ...tx('p', 'interest_payout', 100), taxWithheld: 18 };
+  const rows = [sell, coupon];
+
+  it('taxesPaid and taxesPaidByAsset count it beside a payout’s', () => {
+    expect(taxesPaid(rows)).toBeCloseTo(68, 10);
+    expect(taxesPaidByAsset(rows).a1).toBeCloseTo(68, 10);
+  });
+
+  it('the payout figures read the payouts’ own withholding alone', () => {
+    expect(payoutsNet(rows)).toBeCloseTo(82, 10);
+    expect(payoutsNetByAsset(rows).a1).toBeCloseTo(82, 10);
+    expect(incomeReceivedNet(rows).taxes).toBe(18);
+  });
+
+  it('soldNetByAsset takes it off a sell; soldAmountByAsset stays gross', () => {
+    const redemption = tx('rd', 'redemption', 200, 'a2');
+    expect(soldNetByAsset([sell, redemption])).toEqual({ a1: 950, a2: 200 });
+    expect(soldAmountByAsset([sell, redemption])).toEqual({ a1: 1000, a2: 200 });
+  });
+
+  it('soldNetByAsset ignores a withholding on a redemption, which the store forbids', () => {
+    const rogue = { ...tx('rd', 'redemption', 200, 'a2'), taxWithheld: 10 };
+    expect(soldNetByAsset([rogue])).toEqual({ a2: 200 });
   });
 });
 

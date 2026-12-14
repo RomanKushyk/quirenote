@@ -446,9 +446,10 @@ export const transaction = pgTable(
     // only spelling of "none", exactly as it is there — a withholding of zero
     // and no withholding are one state, and the bond half of this portfolio is
     // always in it.
+    // A sell carries the tax withheld from a sale, and `021` carries the wider check to the clusters.
     check(
       'transaction_tax_absent_ck',
-      sql`${t.type} IN ('dividend_payout', 'interest_payout') OR ${t.taxWithheld} IS NULL`,
+      sql`${t.type} IN ('dividend_payout', 'interest_payout', 'sell') OR ${t.taxWithheld} IS NULL`,
     ),
     check('transaction_tax_sign_ck', sql`${t.taxWithheld} IS NULL OR ${t.taxWithheld} > 0`),
     // STRICTLY below: a withholding that is the whole payout leaves nothing

@@ -102,7 +102,7 @@ describe('buildBackup', () => {
   it('assembles the pinned envelope shape', () => {
     const env = envelope();
     expect(env.format).toBe('quirenote-backup');
-    expect(env.formatVersion).toBe(18);
+    expect(env.formatVersion).toBe(19);
     expect(env.exportedAt).toBe('2026-07-28T12:00:00');
     expect(Object.keys(env)).not.toContain('dbVersion');
     expect(env.settings).toEqual(SETTINGS);
@@ -311,13 +311,13 @@ describe('parseBackup rejections', () => {
     expect(result.issues[0]).toMatch(/Not a quirenote-backup file/);
   });
 
-  it('rejects formatVersion 19 with a clear single issue', () => {
-    const result = parseBackup(mutated((env) => void (env.formatVersion = 19)));
+  it('rejects formatVersion 20 with a clear single issue', () => {
+    const result = parseBackup(mutated((env) => void (env.formatVersion = 20)));
     expect(result).toMatchObject({ ok: false });
     if (result.ok) return;
     expect(result.issues).toHaveLength(1);
-    expect(result.issues[0]).toMatch(/Unsupported formatVersion 19/);
-    expect(result.issues[0]).toMatch(/formatVersion 18/);
+    expect(result.issues[0]).toMatch(/Unsupported formatVersion 20/);
+    expect(result.issues[0]).toMatch(/formatVersion 19/);
   });
 
   // `String` of a parsed value can throw: an array joins itself once per level of nesting, and
@@ -351,19 +351,19 @@ describe('parseBackup rejections', () => {
 
     it('a formatVersion that is an array nested 20,000 deep', () => {
       expect(oneIssue(deepArrayAt('formatVersion'))).toMatch(
-        /^Unsupported formatVersion \(an array\) — this app reads formatVersion 18 only\./,
+        /^Unsupported formatVersion \(an array\) — this app reads formatVersion 19 only\./,
       );
     });
 
     it('a formatVersion whose toString is not callable', () => {
       expect(oneIssue(mutated((env) => void (env.formatVersion = { toString: 1 })))).toMatch(
-        /^Unsupported formatVersion \(an object\) — this app reads formatVersion 18 only\./,
+        /^Unsupported formatVersion \(an object\) — this app reads formatVersion 19 only\./,
       );
     });
 
     it('a formatVersion that is an array holding such an object', () => {
       expect(oneIssue(mutated((env) => void (env.formatVersion = [{ toString: 1 }])))).toMatch(
-        /^Unsupported formatVersion \(an array\) — this app reads formatVersion 18 only\./,
+        /^Unsupported formatVersion \(an array\) — this app reads formatVersion 19 only\./,
       );
     });
   });
@@ -499,7 +499,7 @@ describe('parseBackup rejections', () => {
       amount: 1000,
     };
     const env = buildBackup(ASSETS, PRICES, [legacy], SETTINGS, '2026-09-01T12:00:00');
-    expect(env.formatVersion).toBe(18);
+    expect(env.formatVersion).toBe(19);
     expect(env.transactions).toHaveLength(1);
     const readBack = parseBackup(JSON.stringify(env));
     expect(readBack.ok).toBe(false);
@@ -789,9 +789,9 @@ describe('the withholding and the note at the envelope door', () => {
     }
   });
 
-  it('refuses a withholding on every type that takes none, and accepts the two that do', () => {
+  it('refuses a withholding on every type that takes none, and accepts the three that do', () => {
     // What the reader lets each type carry, written out rather than read from
-    // `isPayout` / `targetsAsset` / `movesPosition` — it asks those predicates, so a
+    // `carriesWithholding` / `targetsAsset` / `movesPosition` — it asks those predicates, so a
     // fixture that asked them too would flip with them. A `Record<TxType, …>` and not a
     // list of six: a ninth type has no row here and the build stops before this loop
     // under-tests it.
@@ -802,7 +802,7 @@ describe('the withholding and the note at the envelope door', () => {
     // pinned exhaustively by `schemas.test.ts` and `import.test.ts` instead.
     const CARRIES: Record<TxType, { asset: boolean; quantity: boolean; withholding: boolean }> = {
       buy: { asset: true, quantity: true, withholding: false },
-      sell: { asset: true, quantity: true, withholding: false },
+      sell: { asset: true, quantity: true, withholding: true },
       deposit: { asset: false, quantity: false, withholding: false },
       withdrawal: { asset: false, quantity: false, withholding: false },
       dividend_accrual: { asset: true, quantity: false, withholding: true },
@@ -825,6 +825,37 @@ describe('the withholding and the note at the envelope door', () => {
       if (result.ok) continue;
       expect(result.issues.join(' '), type).toMatch(/transactions\.\d+\.taxWithheld/);
     }
+  });
+
+  it('round-trips a taxed sell through JSON', () => {
+    const sell: Transaction = {
+      id: 'sell-taxed',
+      date: '2026-07-01',
+      type: 'sell',
+      assetId: 'reit',
+      amount: 1000,
+      quantity: 10,
+      taxWithheld: 50,
+    };
+    const written = buildBackup(
+      ASSETS,
+      PRICES,
+      [...TRANSACTIONS, sell],
+      SETTINGS,
+      '2026-07-28T12:00:00',
+    );
+    const result = parseBackup(JSON.stringify(written));
+    if (!result.ok) throw new Error(`expected the file to pass: ${result.issues.join('; ')}`);
+    expect(result.data.transactions.find((t) => t.id === 'sell-taxed')?.taxWithheld).toBe(50);
+  });
+
+  it('refuses a sell’s withholding that is not BELOW its amount', () => {
+    const result = parseBackup(
+      withRow(payout({ type: 'sell', amount: 1000, quantity: 10, taxWithheld: 1000 })),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.issues.join(' ')).toMatch(/transactions\.\d+\.taxWithheld/);
   });
 
   it('refuses a withholding of zero or below — NULL is the only spelling of none', () => {
@@ -889,13 +920,13 @@ describe('the sentences `parseBackup` prints are a contract', () => {
 
   it('names the rule for a withholding on a type that carries none', () => {
     expect(rowIssue(payout({ type: 'deposit', assetId: '', taxWithheld: 5 }))).toMatch(
-      /only a dividend accrual or an interest payout carries a withholding/,
+      /only a dividend accrual, an interest payout or a sale carries a withholding/,
     );
   });
 
   it('names the rule for a withholding that is not below its amount', () => {
     expect(rowIssue(payout({ taxWithheld: 120 }))).toMatch(
-      /a withholding must be smaller than the payout it was taken from/,
+      /a withholding must be smaller than the amount it was taken from/,
     );
   });
 
@@ -1340,12 +1371,12 @@ describe('an asset’s colour key is its slot, c1 to c8', () => {
     return written;
   };
 
-  it('round-trips a format-18 file holding every key', () => {
+  it('round-trips a file of the current format holding every key', () => {
     const keys = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8'];
     const written = withKeys(keys);
     const parsed = parseBackup(JSON.stringify({ ...written, transactions: [], prices: [] }));
     if (!parsed.ok) throw new Error(`expected the file to pass: ${parsed.issues.join('; ')}`);
-    expect(parsed.data.formatVersion).toBe(18);
+    expect(parsed.data.formatVersion).toBe(BACKUP_FORMAT_VERSION);
     expect(parsed.data.assets.map((a) => a.colorKey)).toEqual(keys);
   });
 
@@ -1371,5 +1402,37 @@ describe('an asset’s colour key is its slot, c1 to c8', () => {
     if (result.ok) throw new Error('expected a refusal');
     expect(result.issues).toHaveLength(1);
     expect(result.issues[0]).toMatch(/^assets\.0\.colorKey: /);
+  });
+});
+
+// A SELL CARRIES ITS WITHHOLDING (#811): format 18's reader refused one, so a file this reader writes
+// is a newer format, and an 18 holding one is the older version the gate names.
+describe('a sell’s withholding moved the version', () => {
+  const LAST_REFUSING_IT = JSON.stringify({
+    format: 'quirenote-backup',
+    formatVersion: 18,
+    exportedAt: '2026-07-28T12:00:00',
+    assets: [],
+    prices: [],
+    transactions: [
+      {
+        id: 's',
+        date: '2026-07-01',
+        type: 'sell',
+        assetId: 'reit',
+        amount: 1000,
+        quantity: 10,
+        taxWithheld: 50,
+      },
+    ],
+    settings: { currency: 'UAH' },
+  });
+
+  it('refuses a format-18 file, whose reader refused a sell’s withholding, as the older version it is', () => {
+    const result = parseBackup(LAST_REFUSING_IT);
+    if (result.ok) throw new Error('expected a refusal');
+    expect(result.issues).toEqual([
+      `Unsupported formatVersion 18 — this app reads formatVersion ${BACKUP_FORMAT_VERSION} only.`,
+    ]);
   });
 });

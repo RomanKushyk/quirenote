@@ -1,6 +1,7 @@
 // Pure derivations — every displayed figure comes from these. No I/O.
 // *Derived figures and the seed* holds the reconciliation rules.
 import {
+  carriesWithholding,
   isPayout,
   movesPosition,
   PAYOUT_TYPES,
@@ -474,31 +475,38 @@ export function payoutsGross(txs: Transaction[]): number {
   return sumWhere(txs, PAYOUT_TYPES);
 }
 
-/**
- * Doc §2.1 TaxesPaid per asset. `isPayout` GATES IT AND THE DDL IS NOT A
- * SUBSTITUTE: a CHECK is unreachable from `core/`, the same reason
- * `POSITION_MOVING` is mirrored here. Ungated, a
- * `{ type: 'deposit', assetId: '', taxWithheld: 10 }` row counts in the total
- * and files under the EMPTY key, which nothing reads.
- */
-export function taxesPaidByAsset(txs: Transaction[]): Record<string, number> {
+function withheldByAsset(
+  txs: Transaction[],
+  carries: (type: Transaction['type']) => boolean,
+): Record<string, number> {
   const out: Record<string, number> = {};
   for (const t of txs) {
-    if (!isPayout(t.type) || t.taxWithheld === undefined) continue;
+    if (!carries(t.type) || t.taxWithheld === undefined) continue;
     out[t.assetId] = (out[t.assetId] ?? 0) + t.taxWithheld;
   }
   return out;
 }
 
-/** Doc §2.1 TaxesPaid, portfolio total. Gated as above, and for the same reason. */
-export function taxesPaid(txs: Transaction[]): number {
-  return txs.reduce((sum, t) => sum + (isPayout(t.type) ? (t.taxWithheld ?? 0) : 0), 0);
+/**
+ * Doc §2.1 TaxesPaid per asset, a sale's withholding included.
+ * `carriesWithholding` GATES IT AND THE DDL IS NOT A SUBSTITUTE: a CHECK is
+ * unreachable from `core/`, the same reason `POSITION_MOVING` is mirrored here.
+ * Ungated, a `{ type: 'deposit', assetId: '', taxWithheld: 10 }` row counts in the
+ * total and files under the EMPTY key, which nothing reads.
+ */
+export function taxesPaidByAsset(txs: Transaction[]): Record<string, number> {
+  return withheldByAsset(txs, carriesWithholding);
 }
 
-/** Doc §2.1 PayoutsNet per asset = PayoutsGross − TaxesPaid. */
+/** Doc §2.1 TaxesPaid, portfolio total. Gated as above, and for the same reason. */
+export function taxesPaid(txs: Transaction[]): number {
+  return txs.reduce((sum, t) => sum + (carriesWithholding(t.type) ? (t.taxWithheld ?? 0) : 0), 0);
+}
+
+/** Doc §2.1 PayoutsNet per asset = PayoutsGross − the PAYOUTS’ own withholding. */
 export function payoutsNetByAsset(txs: Transaction[]): Record<string, number> {
   const gross = payoutsGrossByAsset(txs);
-  const taxes = taxesPaidByAsset(txs);
+  const taxes = withheldByAsset(txs, isPayout);
   const out: Record<string, number> = { ...gross };
   for (const [assetId, tax] of Object.entries(taxes)) {
     out[assetId] = (out[assetId] ?? 0) - tax;
@@ -506,8 +514,11 @@ export function payoutsNetByAsset(txs: Transaction[]): Record<string, number> {
   return out;
 }
 
+/** A sale’s withholding is the sale’s, so it is not taken off the payouts here. */
 export function payoutsNet(txs: Transaction[]): number {
-  return payoutsGross(txs) - taxesPaid(txs);
+  return (
+    payoutsGross(txs) - txs.reduce((s, t) => s + (isPayout(t.type) ? (t.taxWithheld ?? 0) : 0), 0)
+  );
 }
 
 /** Doc §2.1 SoldAmount per asset — Σ sell + redemption. */
@@ -517,6 +528,17 @@ export function soldAmountByAsset(txs: Transaction[]): Record<string, number> {
 
 export function soldAmount(txs: Transaction[]): number {
   return sumWhere(txs, ['sell', 'redemption']);
+}
+
+/** SoldAmount per asset with a sale’s withholding taken off: what reached the account. */
+export function soldNetByAsset(txs: Transaction[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const t of txs) {
+    if (t.type !== 'sell' && t.type !== 'redemption') continue;
+    const withheld = carriesWithholding(t.type) ? (t.taxWithheld ?? 0) : 0;
+    out[t.assetId] = (out[t.assetId] ?? 0) + t.amount - withheld;
+  }
+  return out;
 }
 
 /** Doc §2.1 CapitalGain — the UNREALIZED move only, so it reads negative right
@@ -670,7 +692,8 @@ export function incomeReceivedNet(txs: Transaction[]): {
  *
  * The withholding is read off the payout rather than skipped, so it is not an
  * exclusion returning by another door: two columns of one row, nothing hidden.
- * Without it free cash overstates by every hryvnia ever withheld.
+ * Without it free cash overstates by every hryvnia ever withheld. A sell credits
+ * `amount − coalesce(taxWithheld, 0)` the same way.
  *
  * `asOf` is INCLUSIVE of its own day, like every other bound here, so a window
  * valued the day before it opens counts each row exactly once.
@@ -688,9 +711,9 @@ export function freeCashFromLedger(txs: Transaction[], asOf?: string): number {
       case 'buy':
       case 'reinvest':
         return s - t.amount;
-      case 'sell':
       case 'redemption':
         return s + t.amount;
+      case 'sell':
       case 'dividend_accrual':
       case 'interest_payout':
         return s + t.amount - (t.taxWithheld ?? 0);

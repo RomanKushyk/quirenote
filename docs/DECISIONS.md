@@ -114,7 +114,7 @@ write and `GET /me` the read (*Cloud target*); and the sanitiser of those fields
 rule for each, is core's (`settings.ts`), so both sides run it: the server on a write and on the
 read `GET /me` serves, and the app's `migrateSettings` for the account's ten. The backup's `settings` member is the default currency alone, with no per-device field and no
 rate: a restore the person opts into sets it as any other change of it does.
-The JSON backup envelope is format 18: it names no dataset, no database version and no rate, an asset's
+The JSON backup envelope is format 19: it names no dataset, no database version and no rate, an asset's
 colour key is its ordinal slot, `c1` to `c8`, and it refuses a newer, an
 older and an unreadable version, A `__proto__` KEY in any object the schemas read — the envelope, settings, a row, its
 `inzhur` — and AN ASSET ID THAT IS ANY OWN PROPERTY NAME OF `Object.prototype`
@@ -145,7 +145,8 @@ fields — which is why a projecting writer bumps nothing, and why dropping the 
 database version and then the rate from the envelope each bumped it: a file that still names one is
 an older build's. A colour key names a slot, never a holding (*Design pipeline*), so a file whose
 keys name holdings is format 16's, and format 17's reader stopped at `c4`; widening the keys is a
-reader change, so format 18 refuses both as older and never migrates either.
+reader change, so format 18 refuses both as older and never migrates either; format 18's reader
+refused a sell's withholding, so format 19 refuses a format-18 file as older, never migrated.
 A strict reader needs a strict writer, so the file is read back through the parser before it is
 saved and a download that fails it is shut, both destructive dialogs' backup and the import's
 safety backup with it. The export is terminal, the server the only truth and the file there to be
@@ -382,9 +383,11 @@ no row moves and no snapshot quotes, is worth 0; the close of Overview's capital
 `/yield`'s table counts units to the ledger's last row, where their flows end too, and the ledger
 `buildView` hands them ends on the caller's day (*Derived figures and the seed*), though its
 quotes stop at the window's end; free
-cash AT A DATE is the ledger's signed sum up to it, a payout contributing
+cash AT A DATE is the ledger's signed sum up to it, a payout or a sell contributing
 `amount − coalesce(tax_withheld, 0)`; a coupon derives from its RATE. A withholding is a FIELD on
-the payout it was taken from, never a row of its own. Nothing bounds free cash, so a share is taken
+the payout or the sell it was taken from, never a row of its own: taxes paid count both, the payout
+figures read the payouts' own withholding alone, and `/yield`'s capital gain, total return, XIRR and
+curve count a sell's proceeds net of it, while the sold amount stays gross. Nothing bounds free cash, so a share is taken
 only of a USABLE total, positive and finite, only while free cash is at or above zero, and only of a
 value at or above zero; otherwise it is ABSENT and renders «—» with the accessible name "cannot be computed", and the rebalance plan
 proposes nothing. Free cash below zero or unreadable carries a `warn` warning on every screen
@@ -437,7 +440,9 @@ next purchase where a rate does not; tax runs the other way, rates changing, so 
 withholding eventually lies where a recorded one cannot. The withholding is READ off the payout
 rather than skipped, which is two columns of one row and not an exclusion returning by another
 door; without it free cash overstates by every hryvnia ever withheld, and per-asset XIRR silently
-turns from net to gross. A share off a negative total reads in the hundreds of percent, a top-up
+turns from net to gross. The provider withholds income tax and the military levy on a sale and pays
+the net out (#810), so a sell carries its withholding as a payout does, and Portfolio Performance
+records taxes on the sell itself. A share off a negative total reads in the hundreds of percent, a top-up
 off one is a negative buy, and `Intl` prints `NaN` as a word — each keeps rendering and keeps being
 wrong, where an absent figure says it cannot be computed. Negative cash that leaves the total
 positive still shrinks it: the shares sum past 100 %, a deep enough shortfall puts one past it

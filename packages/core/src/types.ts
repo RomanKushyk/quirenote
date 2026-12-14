@@ -77,16 +77,23 @@ export function movesPosition(type: TxType): boolean {
   return (POSITION_MOVING as readonly TxType[]).includes(type);
 }
 
-/**
- * The only types that may carry `taxWithheld` — `transaction_tax_absent_ck`,
- * mirrored as `POSITION_MOVING` is. The schema spells the FIRST
- * `dividend_payout`; the migration maps the name and the MEMBERSHIP is the same
- * two. EXPORTED because `derive.ts` needs the LIST rather than the question.
- */
+/** The distributions, which `derive.ts` sums as income. EXPORTED because it needs the LIST. */
 export const PAYOUT_TYPES = ['dividend_accrual', 'interest_payout'] as const;
 
 export function isPayout(type: TxType): boolean {
   return (PAYOUT_TYPES as readonly TxType[]).includes(type);
+}
+
+/**
+ * The only types that may carry `taxWithheld` — `transaction_tax_absent_ck`,
+ * mirrored as `POSITION_MOVING` is. The schema spells the FIRST
+ * `dividend_payout`; the migration maps the name and the MEMBERSHIP is the same
+ * three. EXPORTED so `types.test.ts` can pin the membership.
+ */
+export const WITHHOLDING_TYPES = ['dividend_accrual', 'interest_payout', 'sell'] as const;
+
+export function carriesWithholding(type: TxType): boolean {
+  return (WITHHOLDING_TYPES as readonly TxType[]).includes(type);
 }
 
 /**
@@ -141,9 +148,9 @@ export interface Transaction {
    */
   unitPrice?: number;
   /**
-   * ₴ the provider withheld from THIS payout. Payout types only and strictly below
-   * `amount` — the three `transaction_tax_*` CHECKs, mirrored by the form and the
-   * backup envelope.
+   * ₴ the provider withheld from THIS row: the payout pair and `sell`
+   * (`WITHHOLDING_TYPES`), strictly below `amount` — the three `transaction_tax_*`
+   * CHECKs, mirrored by the form and the backup envelope.
    *
    * ONE FIGURE AND NOT TWO: a taxed distribution carries income tax and the
    * military levy, but the provider reports one withheld number, so splitting them

@@ -10,13 +10,13 @@ import {
 import type { TxType } from './types';
 
 // What the store lets each type carry — the W7 CHECKs this schema mirrors, written
-// out rather than read from `isPayout` / `movesPosition` / `targetsAsset`: a test that
+// out rather than read from `carriesWithholding` / `movesPosition` / `targetsAsset`: a test that
 // asks the predicates the schema asked cannot fail when one is wrong, because the row
 // it builds flips with them. A `Record<TxType, …>` and not a list — a list is short one
 // member when a ninth type arrives and nothing notices; this refuses to compile.
 const CARRIES: Record<TxType, { asset: boolean; quantity: boolean; withholding: boolean }> = {
   buy: { asset: true, quantity: true, withholding: false },
-  sell: { asset: true, quantity: true, withholding: false },
+  sell: { asset: true, quantity: true, withholding: true },
   deposit: { asset: false, quantity: false, withholding: false },
   withdrawal: { asset: false, quantity: false, withholding: false },
   dividend_accrual: { asset: true, quantity: false, withholding: true },
@@ -648,7 +648,7 @@ describe('the withholding and the note at the form door', () => {
     }
   });
 
-  it('refuses one on every type that takes none, and accepts it on the two that do', () => {
+  it('refuses one on every type that takes none, and accepts it on the three that do', () => {
     // `transaction_tax_absent_ck`. It REFUSES rather than normalizing, which is
     // `quantity`'s precedent and not `assetId`'s: the panel clears the value on a type
     // change, so the refusal never fires at a control nobody can see. Every type is PARSED
@@ -669,6 +669,33 @@ describe('the withholding and the note at the form door', () => {
         type,
       ).toContain('taxWithheld');
     }
+  });
+
+  it('accepts a sell’s withholding below its amount and refuses one at or above it', () => {
+    const sell = { ...base, type: 'sell' as const, amount: '1000', quantity: '10' };
+    expect(transactionSchema('uk').safeParse({ ...sell, taxWithheld: '50' }).success).toBe(true);
+    for (const value of ['1000', '1200']) {
+      const bad = transactionSchema('uk').safeParse({ ...sell, taxWithheld: value });
+      expect(bad.success, value).toBe(false);
+      if (bad.success) continue;
+      expect(
+        bad.error.issues.map((i) => i.path.join('.')),
+        value,
+      ).toContain('taxWithheld');
+    }
+  });
+
+  it('bounds a sell typed per unit against the total it stores', () => {
+    // 100 a unit × 10 units is the 1000 the row records, so 500 sits below it.
+    const sell = {
+      ...base,
+      type: 'sell' as const,
+      priceMode: 'unit' as const,
+      amount: '100',
+      quantity: '10',
+    };
+    expect(transactionSchema('uk').safeParse({ ...sell, taxWithheld: '500' }).success).toBe(true);
+    expect(transactionSchema('uk').safeParse({ ...sell, taxWithheld: '1000' }).success).toBe(false);
   });
 
   it('reads zero and a negative as the sign failure, not as absence', () => {

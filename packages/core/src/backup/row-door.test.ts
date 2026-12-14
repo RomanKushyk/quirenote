@@ -63,6 +63,13 @@ describe('a transaction at the row door', () => {
     expect([tx(BUY), tx({ ...PAYOUT, taxWithheld: 9 }), tx(DEPOSIT)]).toEqual([[], [], []]);
   });
 
+  it('accepts a sell carrying a withholding below its amount, and refuses one at it', () => {
+    expect(tx({ ...BUY, type: 'sell', taxWithheld: 5 })).toEqual([]);
+    expect(tx({ ...BUY, type: 'sell', taxWithheld: 1000 })).toEqual([
+      { field: 'taxWithheld', code: 'withholding-above-amount' },
+    ]);
+  });
+
   it('refuses a moving row without its count, at quantity', () => {
     const noCount: Record<string, unknown> = { ...BUY };
     delete noCount.quantity;

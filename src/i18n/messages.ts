@@ -132,8 +132,8 @@ export const en = {
       unitsMissingOnPositionRow: 'a buy, sell, reinvest or redemption must state its units',
       assetMissingOnAssetRow: 'only a deposit or a withdrawal may omit an asset',
       withholdingOnNonPayoutRow:
-        'only a dividend accrual or an interest payout carries a withholding',
-      withholdingAboveAmount: 'a withholding must be smaller than the payout it was taken from',
+        'only a dividend accrual, an interest payout or a sale carries a withholding',
+      withholdingAboveAmount: 'a withholding must be smaller than the amount it was taken from',
       noteLength: 'a note needs 1 to 100 characters of text',
       invalid: 'invalid value',
     },
@@ -1936,8 +1936,8 @@ export const uk: Dict = {
       // feminine nominative that forces the reader back. Number cannot
       // disambiguate here the way it does for «одиниці», so order must.
       withholdingOnNonPayoutRow:
-        'лише нарахування дивідендів або виплата відсотків має утриманий податок',
-      withholdingAboveAmount: 'утриманий податок має бути меншим за виплату, з якої його стягнули',
+        'лише нарахування дивідендів, виплата відсотків або продаж має утриманий податок',
+      withholdingAboveAmount: 'утриманий податок має бути меншим за суму, з якої його стягнули',
       noteLength: 'нотатка — від 1 до 100 символів тексту',
       invalid: 'некоректне значення',
     },

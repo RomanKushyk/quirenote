@@ -11,7 +11,7 @@ import {
   payoutsNetByAsset,
   portfolioStart,
   reinvestedByAsset,
-  soldAmountByAsset,
+  soldNetByAsset,
   totalReturnPct,
   valuedQuotes,
   yieldSinceStart,
@@ -55,6 +55,8 @@ function assetFlowAmount(t: Transaction): number | null {
       // `taxWithheld < amount` is a CHECK, so this never flips sign.
       return t.amount - (t.taxWithheld ?? 0);
     case 'sell':
+      // The proceeds that reached the account, as `soldNetByAsset` counts them.
+      return t.amount - (t.taxWithheld ?? 0);
     case 'redemption':
       return t.amount;
     case 'deposit':
@@ -195,7 +197,7 @@ export function yieldTableRowsIn(
   const investedOwn = investedOwnByAsset(flows);
   const reinvested = reinvestedByAsset(flows);
   const payoutsNet = payoutsNetByAsset(flows);
-  const sold = soldAmountByAsset(flows);
+  const sold = soldNetByAsset(flows);
   const now = w?.to;
   // A ZERO-LENGTH span is reachable with data present — `ytd` on 1 January. Annualizing
   // it returns a fabricated 0 that renders as a measurement, so it counts as no basis.
@@ -347,7 +349,7 @@ export function cumulativeYieldSeriesIn(
       // position that merely returned cash, directly above a table that does not.
       const soldToDate = transactions
         .filter((t) => upTo(t) && (t.type === 'sell' || t.type === 'redemption'))
-        .reduce((sum, t) => sum + t.amount, 0);
+        .reduce((sum, t) => sum + t.amount - (t.type === 'sell' ? (t.taxWithheld ?? 0) : 0), 0);
       const basis = (open[asset.id] ?? 0) + boughtToDate;
       if (basis === 0) continue;
       point[asset.id] = yieldSinceStart(quote + soldToDate, basis) * 100;

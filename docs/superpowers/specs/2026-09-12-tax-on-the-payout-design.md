@@ -96,7 +96,23 @@ and `incomeReceivedNet`'s comment about splitting tax by category goes with the 
 - **A tax that is not a withholding.** Retiring the type gives up the account-level levy the schema
   permitted; if one arrives it is a new decision, not a gap this one left.
 - **Tax on a disposal.** Nothing is withheld on a sale; it is declared and paid from a bank account.
+  - *Overturned by the owner on #810: a sale carries its withholding ([§6](#6--tax-on-a-disposal)).*
 - **The backup envelope's next version number.** A required member leaves a strict object, so the
   version moves; which number belongs to the issue that lands the change. Whether a settlement link
   could return is already answered: a screen needing to say which payout a withholding came from
   is reading one row, not two.
+
+## §6 — Tax on a disposal
+
+The provider withholds on a sale as it does on a distribution, and pays the net out: the offer
+page's «Сплата податку з продажу сертифікатів» and the Inzhur Energy page say so (#810). A sell
+therefore carries a withholding, and the rest of this document's model holds for it unchanged.
+
+- **The row.** `sell` joins the pair in `transaction_tax_absent_ck` (`021`) and in `WITHHOLDING_TYPES`,
+  under the same sign and the same strict bound. `buy`, `reinvest`, `redemption`, `deposit` and
+  `withdrawal` stay refused.
+- **The form's bound reads the stored total.** A sell may be typed per unit, and the CHECK compares
+  against the total the row stores, so the form does too.
+- **Free cash** credits `amount − coalesce(tax_withheld, 0)` on a sell, as it does on a payout.
+- **Taxes paid** count it. The payouts' figures do not move, and neither does the sold amount.
+- **`/yield`** counts a sell's proceeds net of it.

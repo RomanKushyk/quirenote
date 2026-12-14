@@ -483,8 +483,13 @@ describe('transaction', () => {
     await accepts(insertTx(nextId(), 'interest_payout', `${ASSET}, NULL, NULL, 18`));
   });
 
-  it('refuses a withholding on any of the six types that take none', async () => {
-    for (const type of ['buy', 'sell', 'reinvest', 'redemption']) {
+  // `021`: the tax withheld from a sale sits on the sell row, beside the payout pair.
+  it('accepts a withholding on a sell', async () => {
+    await accepts(insertTx(nextId(), 'sell', `${ASSET}, 5, NULL, 10`));
+  });
+
+  it('refuses a withholding on any of the five types that take none', async () => {
+    for (const type of ['buy', 'reinvest', 'redemption']) {
       await refuses(insertTx(nextId(), type, `${ASSET}, 5, NULL, 10`));
     }
     for (const type of ['deposit', 'withdrawal']) {
@@ -499,6 +504,8 @@ describe('transaction', () => {
     await refuses(insertTx(nextId(), 'interest_payout', `${ASSET}, NULL, NULL, 100`));
     await refuses(insertTx(nextId(), 'interest_payout', `${ASSET}, NULL, NULL, 654.40`, '467.46'));
     await accepts(insertTx(nextId(), 'interest_payout', `${ASSET}, NULL, NULL, 65.44`, '467.46'));
+    await refuses(insertTx(nextId(), 'sell', `${ASSET}, 5, NULL, 100`));
+    await accepts(insertTx(nextId(), 'sell', `${ASSET}, 5, NULL, 99`));
   });
 
   it('refuses a withholding of zero — NULL is the only spelling of none', async () => {

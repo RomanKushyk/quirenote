@@ -45,6 +45,10 @@ it('regenerating the schema reproduces the committed SQL', () => {
       '\tCONSTRAINT "asset_color_slot_ck" CHECK ("asset"."color_slot" >= 0 AND "asset"."color_slot" < 4),\n',
       '\tCONSTRAINT "asset_color_slot_ck" CHECK ("asset"."color_slot" >= 0 AND "asset"."color_slot" < 8),\n',
     ], // 020
+    [
+      '\tCONSTRAINT "transaction_tax_absent_ck" CHECK ("transaction"."type" IN (\'dividend_payout\', \'interest_payout\') OR "transaction"."tax_withheld" IS NULL),\n',
+      '\tCONSTRAINT "transaction_tax_absent_ck" CHECK ("transaction"."type" IN (\'dividend_payout\', \'interest_payout\', \'sell\') OR "transaction"."tax_withheld" IS NULL),\n',
+    ], // 021
   ];
   for (const [line, now] of CHANGED_SINCE_003) {
     expect(committed, 'CHANGED_SINCE_003 names a line 003 does not carry').toContain(line);

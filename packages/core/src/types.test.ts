@@ -1,22 +1,26 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  carriesWithholding,
   isPayout,
   movesPosition,
   PAYOUT_TYPES,
   POSITION_MOVING,
   targetsAsset,
   type TxType,
+  WITHHOLDING_TYPES,
 } from './types';
 
-/** The three questions `types.ts` answers about a row, one column each. */
+/** The four questions `types.ts` answers about a row, one column each. */
 interface TypeAnswers {
   /** `targetsAsset` — does the row belong to an asset, or to the portfolio? */
   asset: boolean;
   /** `movesPosition` — may the row carry a quantity? */
   moves: boolean;
-  /** `isPayout` — is the row a distribution, and so admit a withholding? */
+  /** `isPayout` — is the row a distribution? */
   payout: boolean;
+  /** `carriesWithholding` — may the row carry a withholding? */
+  withholding: boolean;
 }
 
 /**
@@ -26,14 +30,14 @@ interface TypeAnswers {
  * assertion below gets to compare two sets that both forgot it.
  */
 const ANSWERS: Record<TxType, TypeAnswers> = {
-  buy: { asset: true, moves: true, payout: false },
-  sell: { asset: true, moves: true, payout: false },
-  deposit: { asset: false, moves: false, payout: false },
-  withdrawal: { asset: false, moves: false, payout: false },
-  dividend_accrual: { asset: true, moves: false, payout: true },
-  interest_payout: { asset: true, moves: false, payout: true },
-  reinvest: { asset: true, moves: true, payout: false },
-  redemption: { asset: true, moves: true, payout: false },
+  buy: { asset: true, moves: true, payout: false, withholding: false },
+  sell: { asset: true, moves: true, payout: false, withholding: true },
+  deposit: { asset: false, moves: false, payout: false, withholding: false },
+  withdrawal: { asset: false, moves: false, payout: false, withholding: false },
+  dividend_accrual: { asset: true, moves: false, payout: true, withholding: true },
+  interest_payout: { asset: true, moves: false, payout: true, withholding: true },
+  reinvest: { asset: true, moves: true, payout: false, withholding: false },
+  redemption: { asset: true, moves: true, payout: false, withholding: false },
 };
 
 const TYPES = Object.keys(ANSWERS) as TxType[];
@@ -74,8 +78,15 @@ describe('a type-keyed site answers for every type, or it does not compile', () 
     for (const type of TYPES) expect(movesPosition(type), type).toBe(ANSWERS[type].moves);
   });
 
-  it('isPayout: exactly the two types that may carry a withholding', () => {
+  it('isPayout: exactly the two distributions', () => {
     expect([...PAYOUT_TYPES]).toEqual(['dividend_accrual', 'interest_payout']);
     for (const type of TYPES) expect(isPayout(type), type).toBe(ANSWERS[type].payout);
+  });
+
+  it('carriesWithholding: the payout pair and sell', () => {
+    expect([...WITHHOLDING_TYPES]).toEqual(['dividend_accrual', 'interest_payout', 'sell']);
+    for (const type of TYPES) {
+      expect(carriesWithholding(type), type).toBe(ANSWERS[type].withholding);
+    }
   });
 });

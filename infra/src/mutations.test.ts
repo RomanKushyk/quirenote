@@ -1233,7 +1233,7 @@ describe('GET /state', () => {
       amount: 1000.01,
       quantity: 1,
     },
-    sell(17, 1, '2026-03-23', 110, 1),
+    { ...sell(17, 1, '2026-03-23', 110, 1), taxWithheld: 25.3 },
     { id: u(18), date: '2026-03-24', type: 'withdrawal', assetId: '', amount: 500 },
   ];
   const SNAPSHOTS: Snapshot[] = [

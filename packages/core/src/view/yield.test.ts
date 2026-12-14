@@ -248,6 +248,40 @@ describe('yieldView at the full history — xirr column wiring (flow signs)', ()
     expect(allRows([asset], oneYearLater, [buy, full])[0].xirr!).toBeCloseTo(none, 9);
   });
 
+  // THE SAME PAIRED COMPARISON FOR A SALE: a sell's proceeds are what reached the account, so
+  // every figure that counts them reads the sell carrying a withholding below the one without.
+  describe('a sell nets by its withholding', () => {
+    const buy10: Transaction = { ...buy, quantity: 10 };
+    const sell = (taxWithheld?: number): Transaction => ({
+      id: 's1',
+      date: '2026-07-01',
+      type: 'sell',
+      assetId: 'a1',
+      amount: 500,
+      quantity: 5,
+      ...(taxWithheld === undefined ? {} : { taxWithheld }),
+    });
+    const held: Snapshot[] = [{ date: '2027-01-01', quotes: { a1: 540 } }];
+    const gross = allRows([asset], held, [buy10, sell()])[0];
+    const net = allRows([asset], held, [buy10, sell(50)])[0];
+
+    it('capital gain and total return fall by the withholding over the invested', () => {
+      expect(gross.deltaTotal! - net.deltaTotal!).toBeCloseTo(0.05, 9);
+      expect(gross.totalReturn! - net.totalReturn!).toBeCloseTo(0.05, 9);
+    });
+
+    it('xirr drops below the same sale untaxed', () => {
+      expect(net.xirr!).toBeLessThan(gross.xirr!);
+    });
+
+    it('the curve drops by the same five points at the last snapshot', () => {
+      const last = (txs: Transaction[]) =>
+        cumulativeYieldSeries(held, txs, [asset]).find((p) => p.date === '2027-01-01')!
+          .a1 as number;
+      expect(last([buy10, sell()]) - last([buy10, sell(50)])).toBeCloseTo(5, 9);
+    });
+  });
+
   it('deposit/withdrawal rows carrying the assetId are NOT asset flows (portfolio-level cash)', () => {
     const deposit: Transaction = {
       id: 'd1',
