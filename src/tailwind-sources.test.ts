@@ -93,4 +93,23 @@ describe('Tailwind scans src/ and nothing else', () => {
       'Tailwind pruned variables core hands out as var() strings',
     ).toEqual([]);
   }, 30_000);
+
+  // Test files are not markup; the scanner's own list, as the Vite plugin reads it, holds none.
+  it('scans no test file', async () => {
+    const compiler = await compile(CSS, { base: here, onDependency: () => {} });
+    if (typeof compiler.root !== 'object' || compiler.root === null) {
+      throw new Error('index.css sets no source() base');
+    }
+    const scanner = new Scanner({
+      sources: [{ ...compiler.root, negated: false }, ...compiler.sources],
+    });
+    scanner.scan();
+    expect(scanner.files, 'the scanner lists no file; the read no longer sees them').not.toEqual(
+      [],
+    );
+    expect(
+      scanner.files.filter((f) => /\.test\.tsx?$/.test(f)).map((f) => relative(here, f)),
+      'test files are in Tailwind’s scan',
+    ).toEqual([]);
+  }, 30_000);
 });

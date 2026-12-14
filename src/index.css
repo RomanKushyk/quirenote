@@ -5,7 +5,7 @@
 @source '../packages/core/src/colors.ts';
 /* Test files are not markup: a guard that names a utility in a regex would
    otherwise keep it alive in the bundle. */
-@source not '**/*.test.ts';
+@source not '**/*.test.{ts,tsx}';
 @import 'tw-animate-css';
 
 @theme {
