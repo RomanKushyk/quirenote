@@ -89,6 +89,7 @@ import { BODY as SETTINGS_BODY, MERGE_PATCH, RESPONSES as SETTINGS_RESPONSES } f
 import {
   BALANCES_ROUTE,
   DAY_ROUTE,
+  INSTRUMENTS_ROUTE,
   PARAMETERS as VIEW_PARAMETERS,
   QUOTES_ROUTE,
   RESPONSES as VIEW_RESPONSES,
@@ -560,7 +561,7 @@ describe('the routes, the authorizer, and the routes outside it', () => {
     PASSKEY_COMPLETE_ROUTE,
   ];
 
-  it('declares the thirty-seven routes and no others', () => {
+  it('declares the thirty-eight routes and no others', () => {
     expect(specRoutes(spec).sort()).toEqual(
       [
         APPLY_ROUTE,
@@ -579,6 +580,7 @@ describe('the routes, the authorizer, and the routes outside it', () => {
         BALANCES_ROUTE,
         DAY_ROUTE,
         QUOTES_ROUTE,
+        INSTRUMENTS_ROUTE,
         MUTATIONS_ROUTE,
         STATE_ROUTE,
         BEGIN_ROUTE,
@@ -627,6 +629,7 @@ describe('the routes, the authorizer, and the routes outside it', () => {
       BALANCES_ROUTE,
       DAY_ROUTE,
       QUOTES_ROUTE,
+      INSTRUMENTS_ROUTE,
       MUTATIONS_ROUTE,
       STATE_ROUTE,
       BEGIN_ROUTE,
@@ -846,6 +849,8 @@ describe('the routes, the authorizer, and the routes outside it', () => {
     ]);
     // Today's quotes take no query: the day is the caller's, as `/view`'s is.
     expect(paramsOf(QUOTES_ROUTE)).toEqual(preconditions);
+    // The archive's instruments are the latest capture's: no query names a day.
+    expect(paramsOf(INSTRUMENTS_ROUTE)).toEqual(preconditions);
   });
 
   it('gives the admin routes their path parameter', () => {

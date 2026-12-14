@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { addDays } from '@quirenote/core/dates';
 import type { InzhurPayment } from '@quirenote/core/inzhur/parse';
 import { normalizeRef } from '@quirenote/core/inzhur/ref';
-import type { ArchiveQuotes, QuoteRow } from '@quirenote/core/view/serve';
+import type { ArchiveInstruments, ArchiveQuotes, QuoteRow } from '@quirenote/core/view/serve';
 
 import type { SqlClient } from './migrate';
 import { OBSERVE_CAP_DAYS, observeWindowEnd } from './observe-window';
@@ -249,6 +249,80 @@ export async function readQuotes(
   ].sort();
   return {
     quotes,
+    digest: createHash('sha256').update(lines.join('\n'), 'utf8').digest('hex'),
+  };
+}
+
+type InstrumentSqlRow = { ref: string; kind: 'bond' | 'fund' };
+
+/** `GET /view/instruments`' read: the Inzhur instruments the latest capture saw, and each bond's
+ *  latest terms on or before that day. The day is the latest `sell` row's, as `instrument` is shared
+ *  with the national file, which moves its `last_seen_on` too. */
+export async function readInstruments(
+  client: SqlClient,
+  today: string,
+): Promise<{ instruments: ArchiveInstruments; digest: string }> {
+  const from = addDays(today, -OBSERVE_CAP_DAYS);
+  observeWindowEnd(from, today);
+  const latestDay = await client.query<{ day: string | null }>(
+    `SELECT to_char(max(as_of), 'YYYY-MM-DD') AS day
+       FROM price_observation
+      WHERE source = 'inzhur' AND basis = 'sell' AND as_of BETWEEN $1 AND $2`,
+    [from, today],
+  );
+  const day = latestDay.rows[0]?.day ?? null;
+  let seen: InstrumentSqlRow[] = [];
+  let terms: ArchiveInstruments['terms'][number][] = [];
+  if (day !== null) {
+    const listed = await client.query<InstrumentSqlRow>(
+      `SELECT o.instrument_ref AS ref, i.kind
+         FROM price_observation o
+         JOIN instrument i ON i.ref = o.instrument_ref
+        WHERE o.as_of = $1 AND o.source = 'inzhur' AND o.basis = 'sell'`,
+      [day],
+    );
+    seen = listed.rows;
+    const bonds = seen.filter((r) => r.kind === 'bond').map((r) => r.ref);
+    if (bonds.length > 0) {
+      // The latest row per spelling, each a backward walk of `(ref, as_of)` that stops at one.
+      const found = await client.query<QuoteTermsRow>(
+        `SELECT t.ref, to_char(t.as_of, 'YYYY-MM-DD') AS day,
+                to_char(t.maturity, 'YYYY-MM-DD') AS maturity, t.payment_schedule
+           FROM unnest($1::text[]) AS asked(ref)
+          CROSS JOIN LATERAL (
+            SELECT ref, as_of, maturity, payment_schedule
+              FROM bond_terms
+             WHERE ref = asked.ref AND as_of BETWEEN $2 AND $3
+             ORDER BY as_of DESC
+             LIMIT 1) t`,
+        [spellingsOf(bonds), addDays(day, -OBSERVE_CAP_DAYS), day],
+      );
+      // One per folded ref, the later day kept, then the lesser text, as `readQuotes` keeps it.
+      const latest = new Map<string, QuoteTermsRow>();
+      for (const row of found.rows) {
+        const kept = latest.get(normalizeRef(row.ref));
+        if (
+          kept === undefined ||
+          row.day > kept.day ||
+          (row.day === kept.day && row.payment_schedule < kept.payment_schedule)
+        )
+          latest.set(normalizeRef(row.ref), row);
+      }
+      terms = [...latest.values()].map((r) => ({
+        ref: r.ref,
+        maturity: r.maturity,
+        paymentSchedule: JSON.parse(r.payment_schedule) as InzhurPayment[],
+      }));
+    }
+  }
+  // Sorted, as `capture.ts`'s `digestOf` is: the rows come back in no promised order.
+  const lines = [
+    `d:${day}`,
+    ...seen.map((r) => `i:${r.ref}:${r.kind}`),
+    ...terms.map((r) => `t:${r.ref}:${r.maturity}:${JSON.stringify(r.paymentSchedule)}`),
+  ].sort();
+  return {
+    instruments: { day, seen, terms },
     digest: createHash('sha256').update(lines.join('\n'), 'utf8').digest('hex'),
   };
 }

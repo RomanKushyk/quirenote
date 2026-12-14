@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { addDays } from '../dates';
 import fixture from '../inzhur/__fixtures__/assets-sample.json';
 import { parseAssetsFeed } from '../inzhur/parse';
+import { normalizeRef } from '../inzhur/ref';
 import { PERIOD_OPTIONS } from '../period';
 import { buildSeedSnapshots, SEED_ASSETS, SEED_TRANSACTIONS } from '../seed';
 import type { Asset, Transaction } from '../types';
@@ -22,6 +23,8 @@ import {
   servedInput,
   viewBody,
   quotesBody,
+  instrumentsBody,
+  type ArchiveInstruments,
   type ArchiveQuotes,
   type ArchiveRow,
   type ServedRows,
@@ -1036,5 +1039,143 @@ describe('quotesBody — what GET /view/quotes answers', () => {
       entries: [],
       earlier: [],
     });
+  });
+});
+
+describe('instrumentsBody — what GET /view/instruments answers', () => {
+  const DAY = '2026-12-02';
+  const BOND = 'UA4000238976';
+  const SCHEDULE = [
+    { date: '2027-03-24', amount: 78.4 },
+    { date: '2027-09-22', amount: 1078.4 },
+  ];
+  const NONE: ArchiveInstruments = { day: null, seen: [], terms: [] };
+  const served = (instruments?: ArchiveInstruments): ServedRows => ({
+    assets: [],
+    transactions: [],
+    userPrices: [],
+    archiveRows: [],
+    paymentDates: [],
+    today: '2026-12-03',
+    ...(instruments === undefined ? {} : { instruments }),
+  });
+  const bySpelling = (a: { ref: string }, b: { ref: string }) =>
+    normalizeRef(a.ref) < normalizeRef(b.ref) ? -1 : 1;
+
+  it('answers a bond with its maturity and the schedule of its terms, amounts as stored', () => {
+    const body = instrumentsBody(
+      served({
+        day: DAY,
+        seen: [{ ref: BOND, kind: 'bond' }],
+        terms: [{ ref: BOND, maturity: '2027-09-22', paymentSchedule: SCHEDULE }],
+      }),
+    );
+    expect(body).toEqual({
+      date: DAY,
+      entries: [{ kind: 'bond', ref: BOND, maturity: '2027-09-22', paymentSchedule: SCHEDULE }],
+    });
+  });
+
+  it('answers a fund with no schedule, whatever row names its ref', () => {
+    const body = instrumentsBody(
+      served({
+        day: DAY,
+        seen: [{ ref: 'inzhur-reit', kind: 'fund' }],
+        terms: [{ ref: 'inzhur-reit', maturity: '2027-09-22', paymentSchedule: SCHEDULE }],
+      }),
+    );
+    expect(body.entries).toEqual([{ kind: 'fund', ref: 'inzhur-reit', paymentSchedule: [] }]);
+  });
+
+  it('answers a bond with no terms row an empty schedule and no maturity key', () => {
+    const [entry] = instrumentsBody(
+      served({ day: DAY, seen: [{ ref: BOND, kind: 'bond' }], terms: [] }),
+    ).entries;
+    expect(entry).toEqual({ kind: 'bond', ref: BOND, paymentSchedule: [] });
+    expect('maturity' in entry).toBe(false);
+  });
+
+  it('answers a bond whose terms name no maturity without the key', () => {
+    const [entry] = instrumentsBody(
+      served({
+        day: DAY,
+        seen: [{ ref: BOND, kind: 'bond' }],
+        terms: [{ ref: BOND, maturity: null, paymentSchedule: SCHEDULE }],
+      }),
+    ).entries;
+    expect(entry).toEqual({ kind: 'bond', ref: BOND, paymentSchedule: SCHEDULE });
+    expect('maturity' in entry).toBe(false);
+  });
+
+  it('answers one entry for two spellings of a ref, the lesser, whatever order they arrive in', () => {
+    const [upper, lower] = [BOND, BOND.toLowerCase()];
+    for (const seen of [
+      [
+        { ref: lower, kind: 'bond' as const },
+        { ref: upper, kind: 'bond' as const },
+      ],
+      [
+        { ref: upper, kind: 'bond' as const },
+        { ref: lower, kind: 'bond' as const },
+      ],
+    ]) {
+      const body = instrumentsBody(
+        served({
+          day: DAY,
+          seen,
+          terms: [
+            { ref: lower, maturity: '2027-09-22', paymentSchedule: SCHEDULE },
+            { ref: upper, maturity: '2027-09-22', paymentSchedule: SCHEDULE },
+          ],
+        }),
+      );
+      expect(body.entries.map((e) => e.ref)).toEqual([upper]);
+    }
+  });
+
+  it('sorts the entries by the folded ref, whatever order they arrive in', () => {
+    const seen = [
+      { ref: 'inzhur-reit', kind: 'fund' as const },
+      { ref: 'UA4000238976', kind: 'bond' as const },
+      { ref: 'UA4000236475', kind: 'bond' as const },
+      { ref: 'a-fund', kind: 'fund' as const },
+    ];
+    const refs = (rows: typeof seen) =>
+      instrumentsBody(served({ day: DAY, seen: rows, terms: [] })).entries.map((e) => e.ref);
+    expect(refs(seen)).toEqual(['a-fund', 'inzhur-reit', 'UA4000236475', 'UA4000238976']);
+    expect(refs([...seen].reverse())).toEqual(refs(seen));
+  });
+
+  it('answers no day and no entry for a read that found none, or no read', () => {
+    expect(instrumentsBody(served(NONE))).toEqual({ date: null, entries: [] });
+    expect(instrumentsBody(served())).toEqual({ date: null, entries: [] });
+  });
+
+  // The picker used to read the feed; its entries are what this body must stand in for.
+  it('answers the feed’s own entries in their shape, less what the picker never read', () => {
+    const { entries } = parseAssetsFeed(fixture);
+    expect(entries.some((e) => e.kind === 'bond' && e.paymentSchedule.length > 0)).toBe(true);
+    expect(entries.some((e) => e.kind === 'fund')).toBe(true);
+    const body = instrumentsBody(
+      served({
+        day: DAY,
+        seen: entries.map(({ ref, kind }) => ({ ref, kind })),
+        terms: entries.flatMap((e) =>
+          e.kind === 'bond'
+            ? [{ ref: e.ref, maturity: e.maturity ?? null, paymentSchedule: e.paymentSchedule }]
+            : [],
+        ),
+      }),
+    );
+    expect(body.entries).toEqual(
+      entries
+        .map(({ kind, ref, maturity, paymentSchedule }) => ({
+          kind,
+          ref,
+          ...(kind === 'bond' && maturity ? { maturity } : {}),
+          paymentSchedule: kind === 'bond' ? paymentSchedule : [],
+        }))
+        .sort(bySpelling),
+    );
   });
 });

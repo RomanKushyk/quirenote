@@ -109,6 +109,8 @@ export interface ServedRows {
   today: string;
   /** `GET /view/quotes`' own read, which no other body takes. */
   quotes?: ArchiveQuotes;
+  /** `GET /view/instruments`' own read, which no other body takes. */
+  instruments?: ArchiveInstruments;
 }
 
 /** One archived observation of the day, as the quotes read returns it. */
@@ -140,6 +142,24 @@ export interface QuotesBody {
   date: string;
   entries: ArchivedQuote[];
   earlier: { kind: InzhurQuote['kind']; ref: string; sellUAH: number; asOf: string }[];
+}
+
+/** The instruments the latest capture saw, and each bond's latest terms on or before its day. `day`
+ *  is null when no capture is in the window. Refs as the archive stores them. */
+export interface ArchiveInstruments {
+  day: string | null;
+  seen: readonly { ref: string; kind: InzhurQuote['kind'] }[];
+  terms: ArchiveQuotes['terms'];
+}
+
+/** An instrument as the provider feed gives its entry, less the price and the title: all the asset
+ *  form's picker reads of it. */
+export type ArchivedInstrument = Pick<InzhurQuote, 'kind' | 'ref' | 'maturity' | 'paymentSchedule'>;
+
+/** `GET /view/instruments`: every instrument of the latest capture, and that capture's day. */
+export interface InstrumentsBody {
+  date: string | null;
+  entries: ArchivedInstrument[];
 }
 
 /** Nothing when no asset is linked or no row is dated on or before today: a span then reads
@@ -359,4 +379,24 @@ export function quotesBody(rows: ServedRows): QuotesBody {
     });
   }
   return body;
+}
+
+/** `GET /view/instruments`: every instrument the latest capture saw, linked or not, by `kind` and
+ *  `ref`, a bond with its latest terms. A fund has no terms, whatever row names its ref. */
+export function instrumentsBody(rows: ServedRows): InstrumentsBody {
+  const listed = rows.instruments ?? { day: null, seen: [], terms: [] };
+  const bySpelling = (a: { ref: string }, b: { ref: string }) => compare(a.ref, b.ref);
+  const terms = firstPerRef(listed.terms, bySpelling);
+  const entries = [...firstPerRef(listed.seen, bySpelling)]
+    .sort(([a], [b]) => compare(a, b))
+    .map(([ref, seen]): ArchivedInstrument => {
+      const bond = seen.kind === 'bond' ? terms.get(ref) : undefined;
+      return {
+        kind: seen.kind,
+        ref: seen.ref,
+        ...(bond?.maturity == null ? {} : { maturity: bond.maturity }),
+        paymentSchedule: bond?.paymentSchedule ?? [],
+      };
+    });
+  return { date: listed.day, entries };
 }

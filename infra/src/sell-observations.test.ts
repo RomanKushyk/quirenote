@@ -8,6 +8,7 @@ import { gzipSync } from 'node:zlib';
 
 import type { PGlite } from '@electric-sql/pglite';
 import { addDays } from '@quirenote/core/dates';
+import { parseOfferPage } from '@quirenote/core/inzhur/offer-page';
 import { parseAssetsFeed } from '@quirenote/core/inzhur/parse';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,7 +18,12 @@ import { handler } from './capture';
 import { connect } from './dsql';
 import type { SqlClient } from './migrate';
 import { OBSERVE_CAP_DAYS } from './observe-window';
-import { readPaymentDates, readQuotes, readSellObservations } from './sell-observations';
+import {
+  readInstruments,
+  readPaymentDates,
+  readQuotes,
+  readSellObservations,
+} from './sell-observations';
 
 vi.mock('./dsql', () => ({ connect: vi.fn() }));
 
@@ -683,6 +689,220 @@ describe('readQuotes — the archive’s quotes of one day for the linked refs',
       expect((await readQuotes(client(), ['inzhur-reit', BOND], DAY)).digest).toBe(
         (await readQuotes(client(), [BOND, 'inzhur-reit'], DAY)).digest,
       );
+    });
+  });
+});
+
+describe('readInstruments — the Inzhur instruments the latest capture saw', () => {
+  const BOND = 'UA4000238976';
+  const FUND = 'inzhur-reit';
+  const TODAY = '2026-12-04';
+  const read = (today = TODAY) => readInstruments(client(), today);
+  const byRef = (a: { ref: string }, b: { ref: string }) => (a.ref < b.ref ? -1 : 1);
+
+  /** What the capture writes for an instrument it saw: its `instrument` row, once, and a `sell`. */
+  const seenOn = async (asOf: string, ref: string, kind: 'bond' | 'fund') => {
+    await db.query(
+      `INSERT INTO instrument (ref, kind, currency, listed_from, last_seen_on)
+       VALUES ($1, $2, 'UAH', $3, $3) ON CONFLICT (ref) DO NOTHING`,
+      [ref, kind, asOf],
+    );
+    await observe(asOf, ref);
+  };
+  const bondTerms = (asOf: string, ref: string, maturity: string, amounts: readonly number[]) =>
+    db.query(
+      `INSERT INTO bond_terms (as_of, ref, terms_sha256, maturity, payment_schedule, observed_at,
+                               parser_version)
+       VALUES ($1, $2, '', $3, $4, now(), '2')`,
+      [
+        asOf,
+        ref,
+        maturity,
+        JSON.stringify(amounts.map((amount, i) => ({ date: `2027-0${i + 3}-24`, amount }))),
+      ],
+    );
+  const recorded = () => {
+    const calls: string[] = [];
+    const recording: SqlClient = {
+      query: (sql, values) => {
+        calls.push(sql);
+        return db.query(sql, values) as never;
+      },
+    };
+    return { calls, recording };
+  };
+
+  it('reads what a real capture saw, linked or not, and the terms the capture wrote', async () => {
+    await schema();
+    await store('inzhur', '2026-09-25', PAGE, '2');
+    await handler({ observe: { source: 'inzhur', from: '2026-09-25', to: '2026-09-25' } });
+
+    const page = parseOfferPage(PAGE).entries;
+    const bonds = page.filter((q) => q.kind === 'bond' && q.paymentSchedule.length > 0);
+    expect(bonds.length).toBeGreaterThan(0);
+    expect(page.some((q) => q.kind === 'fund')).toBe(true);
+
+    const { instruments } = await read('2026-09-26');
+    expect(instruments.day).toBe('2026-09-25');
+    expect([...instruments.seen].sort(byRef)).toEqual(
+      page.map(({ ref, kind }) => ({ ref, kind })).sort(byRef),
+    );
+    expect([...instruments.terms].sort(byRef)).toEqual(
+      bonds
+        .map((q) => ({
+          ref: q.ref,
+          maturity: q.maturity ?? null,
+          paymentSchedule: q.paymentSchedule,
+        }))
+        .sort(byRef),
+    );
+  });
+
+  it('reads the latest day’s instruments and none a capture did not see on it', async () => {
+    await schema();
+    await seenOn('2026-12-01', 'inzhur-gone', 'fund');
+    await seenOn('2026-12-02', FUND, 'fund');
+    await seenOn('2026-12-02', BOND, 'bond');
+    // The national file's instrument: an `instrument` row and a fair value, no dealer quote.
+    await db.query(
+      `INSERT INTO instrument (ref, kind, currency, listed_from, last_seen_on)
+       VALUES ('UA4000111111', 'bond', 'UAH', '2026-12-02', '2026-12-03')`,
+    );
+    await observe('2026-12-02', 'UA4000111111', { basis: 'fair', source: 'nbu_fv' });
+    // A buy or a nav row a day later is no capture of its own: the chart imports write those alone.
+    await observe('2026-12-03', FUND, { basis: 'nav' });
+    await observe('2026-12-03', FUND, { basis: 'buy' });
+
+    const { instruments } = await read();
+    expect(instruments.day).toBe('2026-12-02');
+    expect([...instruments.seen].sort(byRef)).toEqual([
+      { ref: BOND, kind: 'bond' },
+      { ref: FUND, kind: 'fund' },
+    ]);
+  });
+
+  it('reads the last day that has a capture when none came after it', async () => {
+    await schema();
+    await seenOn(addDays(TODAY, -2), FUND, 'fund');
+    const { instruments } = await read();
+    expect([instruments.day, instruments.seen]).toEqual([
+      addDays(TODAY, -2),
+      [{ ref: FUND, kind: 'fund' }],
+    ]);
+  });
+
+  it('reads nothing when no day inside the window has a capture', async () => {
+    await schema();
+    await observe(addDays(TODAY, -OBSERVE_CAP_DAYS - 1), FUND);
+    await observe(addDays(TODAY, 1), FUND);
+    await observe('2026-12-02', BOND, { source: 'nbu_fv', basis: 'fair' });
+    expect((await read()).instruments).toEqual({ day: null, seen: [], terms: [] });
+    // The window's first day is read, so the absence above is the bound's.
+    await seenOn(addDays(TODAY, -OBSERVE_CAP_DAYS), FUND, 'fund');
+    expect((await read()).instruments.day).toBe(addDays(TODAY, -OBSERVE_CAP_DAYS));
+  });
+
+  it('refuses a day it cannot read as one', async () => {
+    await schema();
+    await expect(read('2026-9-1')).rejects.toThrow();
+  });
+
+  it('asks for a bond’s terms only when a bond was seen', async () => {
+    await schema();
+    const empty = recorded();
+    await readInstruments(empty.recording, TODAY);
+    const funds = recorded();
+    await seenOn('2026-12-02', FUND, 'fund');
+    await readInstruments(funds.recording, TODAY);
+    const bonds = recorded();
+    await seenOn('2026-12-02', BOND, 'bond');
+    await readInstruments(bonds.recording, TODAY);
+    expect([empty.calls.length, funds.calls.length, bonds.calls.length]).toEqual([1, 2, 3]);
+  });
+
+  it('reads a bond’s latest terms on or before the day, amounts and maturity kept, none after it', async () => {
+    await schema();
+    await seenOn('2026-12-02', BOND, 'bond');
+    await bondTerms('2026-11-30', BOND, '2027-09-22', [78.4, 1078.4]);
+    await bondTerms('2026-12-02', BOND, '2027-09-22', [78.5, 1078.5]);
+    await bondTerms('2026-12-03', BOND, '2027-09-22', [1, 2]);
+    expect((await read()).instruments.terms).toEqual([
+      {
+        ref: BOND,
+        maturity: '2027-09-22',
+        paymentSchedule: [
+          { date: '2027-03-24', amount: 78.5 },
+          { date: '2027-04-24', amount: 1078.5 },
+        ],
+      },
+    ]);
+  });
+
+  it('reads no terms for a fund, whatever row names its ref', async () => {
+    await schema();
+    await seenOn('2026-12-02', FUND, 'fund');
+    await bondTerms('2026-12-02', FUND, '2027-09-22', [78.4]);
+    expect((await read()).instruments.terms).toEqual([]);
+  });
+
+  // The lateral walk answers each spelling in no promised order; the digest must not flip with it.
+  it('keeps the lesser schedule text of two spellings on one day, whichever comes back first', async () => {
+    await schema();
+    await seenOn('2026-12-02', BOND, 'bond');
+    await bondTerms('2026-12-02', BOND.toLowerCase(), '2027-09-22', [78.5]);
+    await bondTerms('2026-12-02', BOND, '2027-09-22', [78.4]);
+    const amounts = async () =>
+      (await read()).instruments.terms.map((t) => t.paymentSchedule[0].amount);
+    expect(await amounts()).toEqual([78.4]);
+    await db.query(`DELETE FROM bond_terms`);
+    await bondTerms('2026-12-02', BOND.toLowerCase(), '2027-09-22', [78.4]);
+    await bondTerms('2026-12-02', BOND, '2027-09-22', [78.5]);
+    expect(await amounts()).toEqual([78.4]);
+  });
+
+  describe('its digest', () => {
+    const digest = async () => (await read()).digest;
+
+    it('moves with the day alone: the same instruments seen a day later', async () => {
+      await schema();
+      await seenOn('2026-12-02', FUND, 'fund');
+      const before = await digest();
+      await observe('2026-12-03', FUND);
+      expect(await digest()).not.toBe(before);
+    });
+
+    it('moves with an amount of a schedule, and with an instrument added', async () => {
+      await schema();
+      await seenOn('2026-12-02', BOND, 'bond');
+      await bondTerms('2026-12-02', BOND, '2027-09-22', [78.4]);
+      const before = await digest();
+      await db.query(
+        `UPDATE bond_terms SET payment_schedule = replace(payment_schedule, '78.4', '78.5')`,
+      );
+      const rewritten = await digest();
+      expect(rewritten).not.toBe(before);
+      await seenOn('2026-12-02', FUND, 'fund');
+      expect(await digest()).not.toBe(rewritten);
+    });
+
+    it('stands still when a buy or a nav row is added on the day', async () => {
+      await schema();
+      await seenOn('2026-12-02', FUND, 'fund');
+      const before = await digest();
+      await observe('2026-12-02', FUND, { basis: 'buy' });
+      await observe('2026-12-02', FUND, { basis: 'nav' });
+      expect(await digest()).toBe(before);
+    });
+
+    it('stands still whatever order the rows arrive in', async () => {
+      await schema();
+      await seenOn('2026-12-02', FUND, 'fund');
+      await seenOn('2026-12-02', BOND, 'bond');
+      const first = await digest();
+      await db.query(`DELETE FROM price_observation`);
+      await observe('2026-12-02', BOND);
+      await observe('2026-12-02', FUND);
+      expect(await digest()).toBe(first);
     });
   });
 });

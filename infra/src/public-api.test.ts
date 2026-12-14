@@ -39,6 +39,7 @@ import {
   BALANCES_ROUTE,
   DAY_ROUTE,
   EXPOSED,
+  INSTRUMENTS_ROUTE,
   QUOTES_ROUTE,
   ROUTE as VIEW_ROUTE,
   SERIES_ROUTE,
@@ -228,6 +229,7 @@ describe('every other route is behind the pool, and the pool is the only issuer'
       [BALANCES_ROUTE, 'PublicApi', AUTHORIZER],
       [DAY_ROUTE, 'PublicApi', AUTHORIZER],
       [QUOTES_ROUTE, 'PublicApi', AUTHORIZER],
+      [INSTRUMENTS_ROUTE, 'PublicApi', AUTHORIZER],
     ]);
     expect(props('ViewFunction').Handler).toBe('view.handler');
     expect(user.Resources.ViewLogGroup?.Type).toBe('AWS::Logs::LogGroup');

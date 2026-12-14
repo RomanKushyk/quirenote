@@ -526,8 +526,10 @@ jobs:
               if (!quotes.headers.etag.startsWith('W/') || quotes.headers.etag === tag) throw new Error('the quotes tag is not a weak tag of its own: ' + quotes.headers.etag);
               const pending = await v.view(deps('pending'), event({}));
               if (pending.statusCode !== 403 || JSON.parse(pending.body).error !== 'pending') throw new Error('a pending caller was admitted');
+              const listed = await v.view(deps('pending'), event({}, 'GET /view/instruments'));
+              if (listed.statusCode !== 403 || JSON.parse(listed.body).error !== 'pending') throw new Error('the instruments route is not dispatched behind the gate: ' + listed.statusCode);
               if (opened !== 0) throw new Error('the archive was opened for a ledger that links nothing');
-              console.log('view bundle loads, serves six periods and the editors rows under a weak tag, answers it 304 compared weakly, serves a day under a tag of its own and refuses a date that is no day, serves the quotes of the day under a tag of their own, refuses a pending caller and opens no archive');
+              console.log('view bundle loads, serves six periods and the editors rows under a weak tag, answers it 304 compared weakly, serves a day under a tag of its own and refuses a date that is no day, serves the quotes of the day under a tag of their own, refuses a pending caller on the instruments route too and opens no archive');
             })().catch((e) => { console.error(e); process.exit(1); });
           "
           # The export under a strong tag that names its account and no cache keeps, a bare 304 to

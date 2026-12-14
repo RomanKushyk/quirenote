@@ -39,6 +39,7 @@ import {
   BALANCES_ROUTE,
   DAY_ROUTE,
   EXPOSED,
+  INSTRUMENTS_ROUTE,
   QUOTES_ROUTE,
   RESPONSES,
   ROUTE,
@@ -134,7 +135,7 @@ const event = (headers: Record<string, string> = {}, sub = SUB, email = EMAIL): 
   requestContext: { authorizer: { jwt: { claims: { token_use: 'id', sub, email } } } },
 });
 
-/** A request to one of the five routes, each with a query it accepts unless given one; `null` is
+/** A request to one of the six routes, each with a query it accepts unless given one; `null` is
  *  no query string at all, which payload 2.0 sends as no field. */
 const ACCEPTED: Record<string, Record<string, string> | null> = {
   [ROUTE]: null,
@@ -142,6 +143,7 @@ const ACCEPTED: Record<string, Record<string, string> | null> = {
   [BALANCES_ROUTE]: {},
   [DAY_ROUTE]: { date: TODAY },
   [QUOTES_ROUTE]: null,
+  [INSTRUMENTS_ROUTE]: null,
 };
 const on = (
   routeKey: string,
@@ -154,7 +156,7 @@ const on = (
   routeKey,
   ...(query === null ? {} : { queryStringParameters: query }),
 });
-const ROUTES = [ROUTE, SERIES_ROUTE, BALANCES_ROUTE, DAY_ROUTE, QUOTES_ROUTE];
+const ROUTES = [ROUTE, SERIES_ROUTE, BALANCES_ROUTE, DAY_ROUTE, QUOTES_ROUTE, INSTRUMENTS_ROUTE];
 
 /** The rows the route reads, as core's bodies take them: the fixture and the archive's rows. */
 const rowsOf = (
@@ -487,10 +489,17 @@ describe('the read’s validator', () => {
 describe('the account’s settings are no part of the read', () => {
   const store = (text: string | null) =>
     db.query('UPDATE app_user SET settings = $2 WHERE user_id = $1', [SUB, text]);
-  const routes = [undefined, SERIES_ROUTE, BALANCES_ROUTE, DAY_ROUTE, QUOTES_ROUTE];
+  const routes = [
+    undefined,
+    SERIES_ROUTE,
+    BALANCES_ROUTE,
+    DAY_ROUTE,
+    QUOTES_ROUTE,
+    INSTRUMENTS_ROUTE,
+  ];
   const eventOf = (route?: string) => (route === undefined ? event() : on(route));
 
-  it('carries no settings in any of the five bodies, stored ones included', async () => {
+  it('carries no settings in any of the six bodies, stored ones included', async () => {
     await store('{"period":"3m","language":"en"}');
     for (const route of routes) {
       const body = JSON.parse(((await view(deps(), eventOf(route))) as ApiResult).body);
@@ -892,7 +901,7 @@ describe('a failure answers rather than throws', () => {
     expect(res).toEqual(expect.objectContaining({ statusCode: 500, body: '{"error":"internal"}' }));
   });
 
-  it.each([SERIES_ROUTE, BALANCES_ROUTE, DAY_ROUTE, QUOTES_ROUTE])(
+  it.each([SERIES_ROUTE, BALANCES_ROUTE, DAY_ROUTE, QUOTES_ROUTE, INSTRUMENTS_ROUTE])(
     'answers a refused archive on %s with a 500',
     async (route) => {
       const res = (await view(
@@ -1109,7 +1118,7 @@ describe('each parameterized read tags its own representation', () => {
     expect(res.statusCode).toBe(200);
     return res.headers.etag;
   };
-  const SIBLINGS = [SERIES_ROUTE, BALANCES_ROUTE, DAY_ROUTE, QUOTES_ROUTE];
+  const SIBLINGS = [SERIES_ROUTE, BALANCES_ROUTE, DAY_ROUTE, QUOTES_ROUTE, INSTRUMENTS_ROUTE];
 
   it('gives every route, period, page and day a tag of its own', async () => {
     const tags: string[] = [];
@@ -1122,6 +1131,7 @@ describe('each parameterized read tags its own representation', () => {
       on(DAY_ROUTE, { date: '2026-07-26' }),
       on(DAY_ROUTE, { date: '2026-07-27' }),
       on(QUOTES_ROUTE),
+      on(INSTRUMENTS_ROUTE),
     ]) {
       tags.push(await tagOn(e));
     }
@@ -1509,6 +1519,148 @@ describe('GET /view/quotes answers today’s archived quotes for the linked refs
     const before = await tagOf();
     await db.query(`UPDATE price_observation SET status = 'closed' WHERE as_of = $1`, [TODAY]);
     expect(await tagOf()).toBe(before);
+  });
+});
+
+// The asset form's picker lists the archive's instruments here, never the provider's feed (#846).
+describe('GET /view/instruments answers the Inzhur instruments the latest capture saw', () => {
+  type Instruments = { date: string | null; entries: Record<string, unknown>[] };
+  const UNLINKED = 'inzhur-unlinked';
+  const MATURITY = '2027-02-24';
+
+  // Every row below is the test's own, so the latest capture day is the one it names.
+  beforeEach(async () => {
+    await db.query('DELETE FROM price_observation');
+  });
+
+  /** What the capture writes for an instrument it saw: its `instrument` row, once, and a `sell`. */
+  const seen = async (asOf: string, ref: string, kind: 'bond' | 'fund') => {
+    await db.query(
+      `INSERT INTO instrument (ref, kind, currency, listed_from, last_seen_on)
+       VALUES ($1, $2, 'UAH', $3, $3) ON CONFLICT (ref) DO NOTHING`,
+      [ref, kind, asOf],
+    );
+    await observe(asOf, ref, 10);
+  };
+  const bondTerms = (asOf: string, ref: string) =>
+    db.query(
+      `INSERT INTO bond_terms (as_of, ref, terms_sha256, maturity, payment_schedule, observed_at,
+                               parser_version)
+       VALUES ($1, $2, '', $3, $4, now(), '2')`,
+      [asOf, ref, MATURITY, JSON.stringify(PAYMENT_DATES.map((date) => ({ date, amount: 39.46 })))],
+    );
+  const listed = (d = deps()) => bodyOf<Instruments>(on(INSTRUMENTS_ROUTE), d);
+
+  it('answers every instrument seen on the day, linked or not, a bond with its terms', async () => {
+    await seen(TODAY, ENERGY_REF, 'fund');
+    await seen(TODAY, UNLINKED, 'fund');
+    await seen(TODAY, BOND_REF, 'bond');
+    await bondTerms(TODAY, BOND_REF);
+    // Earlier than the day, or the national file's and no dealer's: neither is answered.
+    await seen('2026-07-27', 'inzhur-gone', 'fund');
+    await db.query(
+      `INSERT INTO instrument (ref, kind, currency, listed_from, last_seen_on)
+       VALUES ('UA4000111111', 'bond', 'UAH', $1, $1)`,
+      [TODAY],
+    );
+    await db.query(
+      `INSERT INTO price_observation (as_of, instrument_ref, basis, source, price, observed_at,
+                                      parser_version)
+       VALUES ($1, 'UA4000111111', 'fair', 'nbu_fv', 1000, now(), '1')`,
+      [TODAY],
+    );
+
+    expect(await listed()).toEqual({
+      date: TODAY,
+      entries: [
+        { kind: 'fund', ref: ENERGY_REF, paymentSchedule: [] },
+        { kind: 'fund', ref: UNLINKED, paymentSchedule: [] },
+        {
+          kind: 'bond',
+          ref: BOND_REF,
+          maturity: MATURITY,
+          paymentSchedule: PAYMENT_DATES.map((date) => ({ date, amount: 39.46 })),
+        },
+      ],
+    });
+  });
+
+  it('answers no day and no instrument for an archive no capture has filled', async () => {
+    expect(await listed()).toEqual({ date: null, entries: [] });
+  });
+
+  // The capture runs at 01:00 in Kyiv, so the first hour of a day has no capture of its own.
+  it('answers the last capture’s list between midnight and the capture', async () => {
+    await seen(TODAY, UNLINKED, 'fund');
+    const after = deps({ now: () => Date.parse(`${TODAY}T21:30:00Z`) });
+    const body = await listed(after);
+    expect([body.date, body.entries.map((e) => e.ref)]).toEqual([TODAY, [UNLINKED]]);
+  });
+
+  it('answers the last capture’s list after captures that failed', async () => {
+    await seen('2026-07-25', UNLINKED, 'fund');
+    const body = await listed();
+    expect([body.date, body.entries.map((e) => e.ref)]).toEqual(['2026-07-25', [UNLINKED]]);
+  });
+
+  it('opens the archive once and closes it, for a ledger that links nothing', async () => {
+    await db.query('UPDATE asset SET provider_kind = NULL, provider_ref = NULL');
+    await seen(TODAY, UNLINKED, 'fund');
+    expect((await listed()).entries.map((e) => e.ref)).toEqual([UNLINKED]);
+    expect([opened, ended]).toEqual([1, 1]);
+  });
+
+  it('answers its own tag 304', async () => {
+    await seen(TODAY, UNLINKED, 'fund');
+    const etag = await tagOf(deps(), on(INSTRUMENTS_ROUTE));
+    const res = await view(deps(), on(INSTRUMENTS_ROUTE, null, { 'if-none-match': etag }));
+    expect(res.statusCode).toBe(304);
+  });
+
+  // None of these touches a linked ref, so `/view`'s own digests stand still and the route's moves
+  // the tag alone.
+  it.each([
+    [
+      'the same instruments seen on a later day',
+      async () => {
+        await observe(TODAY, UNLINKED, 10);
+        await observe(TODAY, BOND_REF, 10);
+      },
+    ],
+    [
+      'a schedule revised in place',
+      () =>
+        db.query(
+          `UPDATE bond_terms SET payment_schedule = replace(payment_schedule, '39.46', '40')`,
+        ),
+    ],
+    ['an instrument added to the day', () => seen('2026-07-27', 'inzhur-added', 'fund')],
+  ])('answers the tag it gave in full after %s', async (_, change) => {
+    await seen('2026-07-27', UNLINKED, 'fund');
+    await seen('2026-07-27', BOND_REF, 'bond');
+    await bondTerms('2026-07-27', BOND_REF);
+    const etag = await tagOf(deps(), on(INSTRUMENTS_ROUTE));
+    await change();
+    const res = await view(deps(), on(INSTRUMENTS_ROUTE, null, { 'if-none-match': etag }));
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('leaves GET /view’s tag as it was when only an instrument is added', async () => {
+    const before = await tagOf();
+    await seen(TODAY, UNLINKED, 'fund');
+    expect(await tagOf()).toBe(before);
+  });
+
+  it('lists the body’s keys exactly, as the published example does', async () => {
+    const keys = ['date', 'entries'];
+    expect(Object.keys(await listed())).toEqual(keys);
+    const document = JSON.parse(
+      readFileSync(new URL('../../docs/reference/openapi.json', import.meta.url), 'utf8'),
+    );
+    const example =
+      document.paths['/view/instruments'].get.responses['200'].content['application/json'].examples
+        .instruments.value;
+    expect(Object.keys(example)).toEqual(keys);
   });
 });
 

@@ -1337,7 +1337,7 @@ CORS exposes beside `etag`. `/view`'S BODY IS CODED IN THE HANDLER by the reques
 `Accept-Encoding` — brotli at a middle quality, else gzip, else plain — under `Vary:
 Accept-Encoding`, the weak tag the same whatever the coding (RFC 9110 §8.8.1), and its 304 carries
 the tag, the policy and that `Vary` and nothing else (§15.4.5); the mobile figures' paint measured
-past the budget the rule set (#368 holds them). The other four reads go plain and name no `Vary`.
+past the budget the rule set (#368 holds them). The other five reads go plain and name no `Vary`.
 THE TWO WIDE FIGURES ARE READS OF THEIR OWN: the yield curve differs in each of six periods, and a
 Balances row carries each cell's state, the day's cash and its total, so `GET /view/series?period`
 answers the yield curve of one period and
@@ -1372,6 +1372,17 @@ stored market data). It reads a linked asset whatever its transactions. It goes 
 gate and read with its cache policy, 304 and `derivation-id`, its tag the read's seven inputs, its
 route and a digest of every field it serves: a check rewrites a rate or a status in place with the
 price unchanged (*The price archive*), so a digest of prices alone would answer 304 to a stale body.
+THE ARCHIVE'S INSTRUMENTS ARE A READ OF THEIR OWN: `GET /view/instruments` answers every Inzhur
+instrument the latest capture saw, linked or not, so the asset form's picker lists the archive and
+never the provider (Ghostfolio's client likewise asks its own API for a symbol lookup). The
+capture's day is the latest with an Inzhur `sell` row, because `instrument` is shared with NBU, whose
+file moves its `last_seen_on` too; between midnight and the capture, and after a failed one, it
+answers the last capture's list rather than an empty one. An entry is the feed's own shape less the
+price, the rates, the status and the title: `kind` and `ref`, and for a bond its maturity and the
+schedule of its latest terms with amounts. It goes through `/view`'s gate and read with its cache
+policy, 304 and `derivation-id`, its tag the read's seven inputs, its route and a digest of what it
+returns, so a capture day or a schedule revised in place answers 200 to the held tag, and it opens
+the archive whatever the ledger links.
 THE WRITE IS `POST /mutations` AND THE EXPORT `GET /state`, one function behind the same gate. A
 write is a list of ops — `asset.add`, `.patch`, `.delete`, `.prune`, `transaction.add`, `.patch`,
 `.delete`, `snapshot.patch`, `.delete`, `.move` and `dataset.clear`, and no `account.*` — applied in

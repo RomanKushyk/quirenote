@@ -1,7 +1,8 @@
 // `GET /view`, `buildView` for six periods, the day's rate and the rows the editors read, and its
 // siblings, the yield curve and the Balances table, too wide to send whole, the quotes of a day other
-// than the caller's, and the archive's quotes of the caller's day that the quotes screen's press
-// fills from: one gate and one read (*Cloud target*). The account's settings ride `GET /me`.
+// than the caller's, the archive's quotes of the caller's day that the quotes screen's press fills
+// from, and the archive's Inzhur instruments that the asset form's picker lists: one gate and one
+// read (*Cloud target*). The account's settings ride `GET /me`.
 //
 // The tag is WEAK, a wall-clock day being an input (RFC 9110 §8.8.3), so no `If-Match` accepts it;
 // COMPOSED, since under `no-cache` a body hash would rebuild the body to answer a 304.
@@ -14,6 +15,7 @@ import {
   archiveSpan,
   balancesBody,
   dayBody,
+  instrumentsBody,
   linkedRefs,
   quotesBody,
   seriesBody,
@@ -53,13 +55,19 @@ import { dataTag, readLedger } from './ledger';
 import { loggable } from './log';
 import type { SqlClient } from './migrate';
 import { createOfficialRate, type StoredRate } from './official-rate';
-import { readPaymentDates, readQuotes, readSellObservations } from './sell-observations';
+import {
+  readInstruments,
+  readPaymentDates,
+  readQuotes,
+  readSellObservations,
+} from './sell-observations';
 
 export const ROUTE = 'GET /view';
 export const SERIES_ROUTE = 'GET /view/series';
 export const BALANCES_ROUTE = 'GET /view/balances';
 export const DAY_ROUTE = 'GET /view/day';
 export const QUOTES_ROUTE = 'GET /view/quotes';
+export const INSTRUMENTS_ROUTE = 'GET /view/instruments';
 
 /** Stored by the browser alone, and revalidated on every use. Not `must-revalidate`, which binds
  *  only a stale response and lets a shared cache reuse one sent with `Authorization` (RFC 9111
@@ -150,6 +158,23 @@ const QUOTES = derived({
     earlier: [{ kind: 'fund', ref: 'fund-slug', sellUAH: 11.0288, asOf: '2026-12-01' }],
   },
 });
+const INSTRUMENTS = derived({
+  statusCode: 200,
+  name: 'instruments',
+  headers: ['etag', 'cache-control', 'derivation-id'],
+  example: {
+    date: '2026-12-02',
+    entries: [
+      {
+        kind: 'bond',
+        ref: 'UA4000241234',
+        maturity: '2027-03-24',
+        paymentSchedule: [{ date: '2027-03-24', amount: 1078.4 }],
+      },
+      { kind: 'fund', ref: 'fund-slug', paymentSchedule: [] },
+    ],
+  },
+});
 /** RFC 9110 §15.4.5: the validator, the cache policy and the `Vary` a 200 would carry, and no
  *  body — the siblings' 200 names no `Vary`, so theirs is the first. */
 const UNCHANGED = bodiless({ name: 'not_modified', headers: ['etag', 'cache-control'] });
@@ -193,6 +218,7 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
   [BALANCES_ROUTE]: [BALANCES, UNCHANGED, INVALID_QUERY, ...READ],
   [DAY_ROUTE]: [DAY, UNCHANGED, INVALID_DATE, ...READ],
   [QUOTES_ROUTE]: [QUOTES, UNCHANGED, ...READ],
+  [INSTRUMENTS_ROUTE]: [INSTRUMENTS, UNCHANGED, ...READ],
 };
 
 type Parameter = {
@@ -257,6 +283,8 @@ export const PARAMETERS: Record<string, Parameter[]> = {
   ],
   // The caller's day, as `/view`'s is: no query.
   [QUOTES_ROUTE]: [...PRECONDITIONS],
+  // The latest capture's, as no query names a day.
+  [INSTRUMENTS_ROUTE]: [...PRECONDITIONS],
 };
 
 const refused = (
@@ -317,6 +345,7 @@ async function readArchive(
   deps: ViewDeps,
   span: ReturnType<typeof archiveSpan>,
   quoted: { refs: string[]; today: string } | undefined,
+  listed: string | undefined,
 ) {
   const client = await deps.archive();
   try {
@@ -324,6 +353,7 @@ async function readArchive(
     const sell = span && (await readSellObservations(client, span.refs, span.from, span.to));
     const terms = span && (await readPaymentDates(client, span.refs, span.from, span.to));
     const quotes = quoted && (await readQuotes(client, quoted.refs, quoted.today));
+    const instruments = listed === undefined ? undefined : await readInstruments(client, listed);
     return {
       rows: sell?.rows ?? [],
       digest: sell?.digest ?? null,
@@ -331,6 +361,8 @@ async function readArchive(
       datesDigest: terms?.digest ?? null,
       quotes: quotes?.quotes,
       quotesDigest: quotes?.digest,
+      instruments: instruments?.instruments,
+      instrumentsDigest: instruments?.digest,
     };
   } finally {
     await client
@@ -352,6 +384,8 @@ type Route = {
   variant: readonly unknown[];
   /** Reads the archive's quotes of the caller's day for every linked ref, traded or not. */
   quotes?: true;
+  /** Reads the archive's Inzhur instruments of the latest capture, whatever the ledger links. */
+  instruments?: true;
   unchanged: (etag: string) => EmptyResult;
   answer: (
     rows: ServedRows,
@@ -425,13 +459,21 @@ export async function view(deps: ViewDeps, event: ApiEvent): Promise<ApiResult |
         answer: (rows, _fx, _version, headers) =>
           respond(QUOTES, headers, JSON.stringify(quotesBody(rows))),
       }));
+    case INSTRUMENTS_ROUTE:
+      return read(deps, event, () => ({
+        variant: [INSTRUMENTS_ROUTE],
+        instruments: true,
+        unchanged,
+        answer: (rows, _fx, _version, headers) =>
+          respond(INSTRUMENTS, headers, JSON.stringify(instrumentsBody(rows))),
+      }));
     default:
       console.error('view answered a route it does not serve', event.routeKey);
       return INTERNAL;
   }
 }
 
-/** The read the five routes share, each precondition answered before the route builds its body.
+/** The read the six routes share, each precondition answered before the route builds its body.
  *  The route's query is checked once the gate admits the caller (AIP-211), before the ledger. */
 async function read(
   deps: ViewDeps,
@@ -450,11 +492,14 @@ async function read(
     const span = archiveSpan(ledger.assets, ledger.transactions, today);
     const refs = route.quotes ? linkedRefs(ledger.assets) : [];
     const quoted = refs.length > 0 ? { refs, today } : undefined;
+    const listed = route.instruments ? today : undefined;
     // Settled, not raced: the user connection ends once this answers, and a missing rate is being
     // stored on it.
     const [rated, archived] = await Promise.allSettled([
       deps.rate.served(deps.user, today),
-      span === undefined && quoted === undefined ? undefined : readArchive(deps, span, quoted),
+      span === undefined && quoted === undefined && listed === undefined
+        ? undefined
+        : readArchive(deps, span, quoted, listed),
     ]);
     if (rated.status === 'rejected') {
       if (archived.status === 'rejected') {
@@ -479,6 +524,7 @@ async function read(
       ...route.variant,
       // Only where read, so every other route's tag stays as it was.
       ...(archive?.quotesDigest === undefined ? [] : [archive.quotesDigest]),
+      ...(archive?.instrumentsDigest === undefined ? [] : [archive.instrumentsDigest]),
     ]);
 
     // RFC 9110 §13.2.2's order, If-Match first, each only once the answer would otherwise be a 200.
@@ -494,6 +540,7 @@ async function read(
       paymentDates: archive?.dates ?? [],
       today,
       ...(archive?.quotes === undefined ? {} : { quotes: archive.quotes }),
+      ...(archive?.instruments === undefined ? {} : { instruments: archive.instruments }),
     };
     return route.answer(rows, fx, writeTag, {
       etag,

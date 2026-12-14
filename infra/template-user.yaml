@@ -508,6 +508,9 @@ Resources:
         'GET /view/quotes':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
+        'GET /view/instruments':
+          ThrottlingRateLimit: 2
+          ThrottlingBurstLimit: 5
         'POST /mutations':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
@@ -1263,6 +1266,14 @@ Resources:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /view/quotes
+            Auth:
+              Authorizer: CognitoJwt
+        Instruments:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PublicApi
+            Method: GET
+            Path: /view/instruments
             Auth:
               Authorizer: CognitoJwt
 
