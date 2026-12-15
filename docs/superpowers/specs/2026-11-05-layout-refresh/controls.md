@@ -33,15 +33,20 @@ The selected segment's label, three ways, in light at 2×: T1 `accent`, T2 `acce
   - The state cue is the raised tinted knob and its coloured bold label. The knob has no 3:1 boundary against the well, which falls short of the brief's WCAG 1.4.11 goal; the owner accepted that cost of D2.
   - Radii come from the shape system, the segment round(h × .26) and the track concentric: 28 → 7 / 12; the sidebar's 22 → 6 / 9; PriceMode's 16 → 4 / 7.
     - *Overturned by wave 26: PriceMode's segments are 24 px, so 24 → 6 / 9 ([open-values-shell-controls.md](open-values-shell-controls.md#signed)).*
+    - *Overturned by wave 42: the sidebar's sets and PriceMode take 24 px segments in `md`'s padding 5 and gap 4, so 24 → 6 / 11 ([Wave 42](#wave-42-one-look-for-toggles)).*
   - Motion: the knob slides in 300 ms on `ease-soft`, with a press of .97.
   - Semantics: a radiogroup with arrow keys. PriceMode alone stays a single `aria-pressed` toggle, and gains `TAP_44`.
     - *Overturned by wave 26: PriceMode joins the radiogroup, with 24 px segments and no `TAP_44` ([open-values-shell-controls.md](open-values-shell-controls.md#signed)).*
 - **The switch (S2 with D2's knob).**
   - 40 × 22 r6, padding 2, the knob 16 r4, travel 18.
+    - *Overturned by wave 42: 46 × 26, inset 5, the knob 16 r4, the track concentric r9, travel 20 ([Wave 42](#wave-42-one-look-for-toggles)).*
   - On: an `accent` fill and edge, and a 10 px `accent` check in the knob.
+    - *Overturned by wave 42 for the check: no symbol in either state ([Wave 42](#wave-42-one-look-for-toggles)).*
   - Off: the well, a 1 px `field-border` edge and the inset shadow.
+    - *Overturned by wave 42: the well's own `ink` 8 % ring replaces `field-border` ([Wave 42](#wave-42-one-look-for-toggles)).*
   - The knob is the glass knob tinted: `accent` 16 % light / 22 % dark mixed into `card`, at 94 %, with a `0 1px 4px` drop. The off knob takes the tint too.
     - *Overturned by wave 38: the knob takes the family's lit top edge and soft drop ([Wave 38](#wave-38-the-disabled-filled-button-and-the-glass-knob)).*
+    - *Overturned by wave 42: the knob is `glass-knob-tint`, the selected segment's knob ([Wave 42](#wave-42-one-look-for-toggles)).*
 - **Buttons (B4).** The secondary (today's `outline`) becomes the glass knob at button scale with `ink` text. Held: the primary `accent` fill, ghost, `outlineDanger`, `danger`, the sizes (md 40 / r10, 44 / r11 below md) and wave 16's stacking. The hand-rolled buttons are each mapped against this set, or the reason is recorded: TransactionPanel's delete-confirm and cancel, QuoteRow's dashed pill, `GoogleButton`'s 1 px edge.
 - **The popover (P2).** The Select list and the DatePicker take the dialogs' glass.
   - *Answered by wave 26: the popover keeps `card` 70 % / 80 %; the thicker fill is the dialogs' alone ([open-values-shell-controls.md](open-values-shell-controls.md#signed)).*
@@ -55,6 +60,7 @@ The selected segment's label, three ways, in light at 2×: T1 `accent`, T2 `acce
 - **Hover (H2).** Neutral controls (ghost, B4, unselected segments, list rows) take an `ink` 5 % overlay; the primary steps to `accent-hover`.
 - **Disabled and busy.** Disabled is 50 % and busy 70 %, now also on the Select and the Switch.
   - *Overturned by wave 38 for the primary and the danger: disabled is the variant's own hue in `card` with a `muted` label ([Wave 38](#wave-38-the-disabled-filled-button-and-the-glass-knob)).*
+  - *Overturned by wave 42 for the Switch: on takes `accent-disabled`, off keeps 50 % ([Wave 42](#wave-42-one-look-for-toggles)).*
 - **Records superseded.** `appearance-language` and `settings` (the `panel` track), `parchment-sidebar` (the sidebar's `accent` chip), `switch-border` (the `ink` on-fill).
 - **New copy.** None.
 
@@ -327,6 +333,93 @@ The owner ruled at #113's planning that the scroll thumb follows the knob family
 #### Settled by research
 
 - **No platform draws a shadow or a highlight on a scroll thumb:** Chromium's Mac and Fluent thumbs are one rounded fill; WinUI's thumb stroke is transparent and its ScrollBar resources name no shadow; Chromium Aura, Android and Flutter draw none; GNOME's overlay bar sets `box-shadow: none`. Where a thumb has an edge, it is a 1 px contrast ring (Apple's default knob, "a dark knob with a light border"). The lit edge is the family's own cue, kept by the owner's ruling.
+
+## Wave 42: one look for toggles
+
+Brief #796, under #795. The owner asked for the sidebar's theme and currency sets and the transaction form's «Σ / 1» to look like Settings' language switch, "same colors, same paddins", and to "try to use same for plain toggles". The colours were already shared; the geometry and the switch were not. Three steps settled it on the live app over the seed: the segments' size, the switch's look (with a second round on its state symbol), and the switch's geometry. The owner added the disabled switch's colours during step 2 and its off state at the sign-off.
+
+It overturns D2's sidebar and PriceMode radii and the switch S2 (§ Signed), the 50 % disabled switch (§ Signed, Disabled and busy), and wave 26's PriceMode line ([open-values-shell-controls.md](open-values-shell-controls.md#signed)). It moves the «Ще» sheet's foot offset ([mobile-bar-and-sheet.md](mobile-bar-and-sheet.md#implementation-amendment-the-sheet-over-the-scrim-721)), which follows the segments' reach. Each of those lines points here. The switches are drawn in Settings' «Автоматизація» card, where they live, with «Вигляд» below it.
+
+### Renders
+
+At 1440 and a true 360, light and dark, on the seed.
+
+![/transactions, 1440, light: the sidebar foot and «Σ / 1»](renders/w42f-transactions-1440-light.jpeg)
+
+![/transactions, 1440, dark](renders/w42f-transactions-1440-dark.jpeg)
+
+![/transactions, 360, light and dark: the amount row](renders/w42f-transactions-360-light.jpeg) ![](renders/w42f-transactions-360-dark.jpeg)
+
+![The «Ще» sheet, 360, light and dark: the theme and currency sets](renders/w42f-sheet-360-light.jpeg) ![](renders/w42f-sheet-360-dark.jpeg)
+
+![/settings, 1440, light: the switches and «Вигляд»](renders/w42f-settings-1440-light.jpeg)
+
+![/settings, 1440, dark](renders/w42f-settings-1440-dark.jpeg)
+
+![/settings, 360, light and dark](renders/w42f-settings-360-light.jpeg) ![](renders/w42f-settings-360-dark.jpeg)
+
+![Disabled: «Пропозиції котирувань» on and «Нагадування» off, beside an enabled switch, 1440, light](renders/w42f-disabled-1440-light.jpeg)
+
+![Disabled, 1440, dark](renders/w42f-disabled-1440-dark.jpeg)
+
+Every round's variants, and the readings below, stay on the review page.
+
+### Signed
+
+- **The segments (step 1, C).** The sidebar's theme and currency sets and «Σ / 1» take one size: 24 px segments, well padding 5, gap 4, as `md`'s. Radii by *Shape system*: the segment `round(24 × .26)` = 6, the well concentric, 6 + 5 = 11. Labels `text-small` (12 / 16); the theme glyphs keep 14 px. The wells are 34 tall.
+  - Colours, knob, motion and semantics are D2's as signed: `glass-well`, the `glass-knob-tint` knob, `segment-label` 700 when selected, `muted` 600 otherwise; «Σ / 1» stays a radiogroup with no `TAP_44`.
+  - `md` is unchanged: Settings, Seasonality, Repairs and /yield.
+- **The switch (step 2, S-A; step 2b, Y3; step 3, G2).** The switch is drawn from the segmented control's parts.
+  - Geometry: 46 × 26. The inset is 5, the 1 px border and padding 4. The knob is 16, r4 (`round(16 × .26)`). The track is concentric with it, 4 + 5 = 9, as the well is. Travel 20. `TAP_44` stays below md.
+  - The 1 px border is the edge in both states, so the ring sits at the outer edge as the well's does: off, the well's `ink` 8 % ring colour; on, `accent`.
+  - Off: the well's fill and inset shadow (`glass-well`'s colour and `shadow-glass-well`). `field-border` leaves the switch. The root takes focus, so its shadow list ends with the focus halo, and on and off keep lists of one shape, as `switch-well` and `switch-on` do now.
+  - On: the `accent` fill, as S2.
+  - The knob is `glass-knob-tint`, the selected segment's knob, in both states. It is less opaque than `switch-knob`, so on the `accent` track it takes more of the copper than S2's knob did; the renders draw it so.
+  - No symbol in either state: the check goes. The state is the track's fill and the knob's side.
+  - Motion is as each knob ships.
+- **Disabled and busy (the owner's rulings).**
+  - A disabled switch that is on takes `accent-disabled`, the variant's own hue 26 % into `card`, as wave 38's disabled primary; opaque, the knob held.
+  - A disabled switch that is off fades to 50 %, as wave 38 kept for the outline and the ghost, which have no hue to mix.
+  - Busy keeps 70 % in both states.
+- **New copy.** None.
+
+### Rejected
+
+- **Step 1.**
+  - **A, `md` everywhere (28 / 5 / 4, r7 / 12):** a 38 px well rides «Σ / 1»'s label row and the sidebar foot grows most; no system read puts a field-height control in a label row.
+  - **B, `md`'s padding and gap at each site's own height (22 and 24):** the two small sites still differ, and «Σ / 1» keeps an 11 px label, under every system's smallest.
+- **Step 2.**
+  - **S-B, Radix Themes' soft on, the well tinted `accent-tint`:** on and off take one colour in light, so the knob's side and the check alone carry the state.
+  - **S-C, the segmented control itself, «Вимк. / Увімк.»:** it stops being a switch, and every row at 360 grows; no system read ships its switch this way.
+- **Step 2b, the symbol in both states.**
+  - **Y1, Material 3's check and ✕ in the knob:** the ✕ in `muted` falls under 3 : 1 on its knob in dark.
+  - **Y2, iOS's and Primer's line and ring in the track:** the ring is the one round mark on a control.
+- **Step 3.**
+  - **G1, S2's 40 × 22 at inset 3:** a tighter inset than the segmented controls around it.
+  - **G3, inset 5 at 22 tall, a 12 knob:** the knob reads small beside 24 and 28 px segments.
+  - The brief's third reading, a 24 px knob, was not drawn: a 34 px switch grows every Settings row, the cost that refused S4.
+- **The disabled off switch drawn as enabled:** a disabled off switch would read exactly as an enabled one.
+
+### Settled by research
+
+- **The inset holds across sizes.** Every well-and-knob control read keeps one inset at every size and scales the height and the label: Ant Design's `trackPadding` (2), Mantine's root padding (4), Radix Themes' `inset: 1px`. Primer's knob has no inset, and its hover inset, `--segmented-control-button-bg-inset` (4), is one value at both sizes. Their smallest label is 12.
+- **One family, sized per context.** Carbon sizes its content switcher by the layout's density; Apple sets `controlSize` per region.
+- **A switch built from the segmented control's tokens** is Primer's: `ToggleSwitch` draws its off track from `--controlTrack-bgColor-rest` and its knob from `--controlKnob-bgColor-rest`, its `SegmentedControl`'s well and knob, and keeps a filled on track.
+- **No symbol.** Material 3, Fluent, Ant Design, Mantine and iOS without its On/Off Labels setting draw none. WCAG 1.4.1's Understanding counts colours "that have a significant difference in lightness" of 3 : 1 or more as "an additional visual distinction"; the track's on and off fills reach that in both themes, and the knob changes side.
+- **Target size.** WCAG 2.5.8 is met at 24 × 24 with no overlay, which «Σ / 1» relies on; the switch and the sidebar's sets keep `TAP_44`.
+- **Disabled is exempt from contrast** (WCAG 2.2's Understanding 1.4.3 and 1.4.11, as wave 38 records), so a disabled on and a disabled off switch are told apart by the hue, the fade and the knob's side, with no ratio asked of them.
+
+### Implementation checks
+
+- #797 builds it.
+- `SegmentedControl`'s `sm` and `field` become one size; `segmented-control.test.tsx` moves its sidebar and field cases to 24 / 5 / 4, r6 / 11, `text-small`.
+- The sidebar foot's `TAP_44` arithmetic (`Sidebar.tsx`, `max-md:mb-[11px]`, `gap-y-[22px]`, the segments' `44 − gap` width) is redone for 24 px segments 4 apart.
+- `Switch.tsx`: the geometry above; its comment that a switch's radii are never concentric is overturned; the check goes; the knob takes `glass-knob-tint`, and whether `switch-knob` then has a reader is checked. `switch.test.tsx`, `switch-border.test.ts`, `glass-material.test.ts` and `focus-ring.test.ts` move with it.
+- The disabled switch's fills, and the track's on-against-off and knob readings in both themes, are pinned by a test through `src/__fixtures__/palette.ts`.
+- `docs/DECISIONS.md` records the switch built from the segmented control's parts, in the same branch.
+- The «Ще» sheet's foot offset ([mobile-bar-and-sheet.md](mobile-bar-and-sheet.md#implementation-amendment-the-sheet-over-the-scrim-721), the pitch: "8 under the last row") is the segments' `TAP_44` reach, and is re-derived for 24 px segments in a 5 px well, with the sheet's fit at 360 × 740 checked again.
+- `navigation-map.md`'s «Σ / 1» line (its well, its label row and the row and form heights) moves with the 34 px well.
+- The browser walk of #795's criteria: the sidebar's sets, «Σ / 1» and every switch, at 1440 and 360, in both themes, the asset form's Inzhur group and Repairs included.
 
 ## Перенесено
 
