@@ -80,7 +80,7 @@ const MERGED = {
 const PARKED = { type: 'object', required: ['branchKept', 'cardMoved', 'commented'], properties: { branchKept: { type: 'string' }, cardMoved: { type: 'boolean' }, commented: { type: 'boolean' } } }
 
 // A gate is judged by its last run: a stage that fixed a failure and re-ran it may report both.
-const gateKey = name => name.replace(/s*(.*)s*$/, '').replace(/^pnpms+/, '').trim()
+const gateKey = name => name.replace(/\s*\(.*\)\s*$/, '').replace(/^pnpm\s+/, '').trim()
 const red = gates => [...new Map(gates.map(g => [gateKey(g.name), g])).values()].filter(g => g.exit !== 0).map(g => g.name)
 const head = it => `Issue #${it.n} ("${it.title}"). Its approved plan, with the acceptance criteria: \`${it.plan}\`.`
 
