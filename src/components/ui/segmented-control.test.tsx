@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // The one segmented control (controls.md § Signed, D2): a radiogroup on the glass well, the
 // selected segment the tinted knob, sliding.
+import { __unstable__loadDesignSystem } from '@tailwindcss/node';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { stripCss } from '../../__fixtures__/palette';
 import { SegmentedControl } from './SegmentedControl';
@@ -14,7 +15,21 @@ import { SegmentedControl } from './SegmentedControl';
 const here = dirname(fileURLToPath(import.meta.url));
 const CSS = stripCss(readFileSync(join(here, '..', '..', 'index.css'), 'utf8'), 'index.css');
 
+let DS: Awaited<ReturnType<typeof __unstable__loadDesignSystem>>;
+beforeAll(async () => {
+  DS = await __unstable__loadDesignSystem(CSS, { base: join(here, '..', '..') });
+});
+
 afterEach(cleanup);
+
+/** The selected label's forced-colors classes and what each declares: the Highlight pair, and the
+ *  ring the browser forces on every other segment (Highlight, no halo). */
+const SELECTED_FORCED = {
+  'forced-colors:text-[HighlightText]': 'color: HighlightText',
+  'forced-colors:forced-color-adjust-none': 'forced-color-adjust: none',
+  'forced-colors:outline-[Highlight]': 'outline-color: Highlight',
+  'forced-colors:[--focus-halo:0_0_#0000]': '--focus-halo: 0 0 #0000',
+};
 
 const OPTIONS = [
   { value: 'a', label: 'Alpha' },
@@ -227,6 +242,43 @@ describe('the segmented control is drawn as signed', () => {
       />,
     );
     expect(radios().map((r) => r.getAttribute('title'))).toEqual(['Total', null]);
+  });
+
+  // Forced colors would leave a Canvas knob: the platform's selected pair takes over (controls.md §
+  // Implementation amendment: the segmented knob under forced colours).
+  it('fills the knob Highlight under forced colors, the selected label HighlightText', () => {
+    render(<Harness />);
+    const knob = document.querySelector('[data-owns-motion]')!;
+    expect(classes(knob).filter((t) => t.startsWith('forced-colors:'))).toEqual([
+      'forced-colors:bg-[Highlight]',
+    ]);
+    const [on, ...off] = radios();
+    expect(
+      classes(on)
+        .filter((t) => t.startsWith('forced-colors:'))
+        .sort(),
+    ).toEqual(Object.keys(SELECTED_FORCED).sort());
+    // Unselected labels keep the browser's forcing, and its Highlight ring with it.
+    for (const r of off) expect(r.className).not.toMatch(/forced/);
+    // The selection follows the value.
+    fireEvent.click(screen.getByRole('radio', { name: 'Gamma' }));
+    expect(radios().map((r) => r.className.includes('forced-color-adjust-none'))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it('writes each forced-colors class as the declaration it stands for', () => {
+    const tokens = {
+      'forced-colors:bg-[Highlight]': 'background-color: Highlight',
+      ...SELECTED_FORCED,
+    };
+    for (const [token, decl] of Object.entries(tokens)) {
+      const css = DS.candidatesToCss([token])[0]?.replace(/\s+/g, ' ') ?? '';
+      expect(css, token).toMatch(/^@media \(forced-colors: active\) \{ \S+ \{ [^{}]+; \} \}/);
+      expect(css, token).toContain(`{ ${decl}; }`);
+    }
   });
 
   // The knob's slide is a transition, so the global reduced-motion rule is what stops it.

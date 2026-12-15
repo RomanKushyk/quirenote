@@ -3270,7 +3270,9 @@ is held elsewhere. CSS a library injects and inline styles are outside what it r
 list, which hides its outline and takes focus on the toaster's hotkey, carries `focus-ring-none` by
 hand, and its toast, which it also draws with `outline: 0`, takes the ring back with important
 `focus-visible:` outline classes and its halo last in its own `--shadow-glass`, held by a test of
-its own.
+its own. Under forced colours the browser draws one tone: the outline in `Highlight`, the shadow
+gone. An element that opts out with `forced-color-adjust: none`, the selected segment, restores
+that by hand, the outline `Highlight` and `--focus-halo` zeroed.
 **Why.** A single accent ring on an `accent` or `neg` fill has only the backdrop between ring and
 fill. Two colours keep the ring readable on any fill: WCAG technique C40 combines "the outline and
 box-shadow properties", and GOV.UK draws its focus the same way. WCAG 2.4.13 asks for "a solid 2

@@ -80,7 +80,7 @@ export function SegmentedControl<T extends string>({
       <div
         aria-hidden
         data-owns-motion
-        className={`absolute glass-knob-tint transition-transform duration-300 ease-soft ${knob}`}
+        className={`absolute glass-knob-tint transition-transform duration-300 ease-soft forced-colors:bg-[Highlight] ${knob}`}
         style={{
           top: pad,
           bottom: pad,
@@ -96,9 +96,11 @@ export function SegmentedControl<T extends string>({
           title={o.title}
           // Radix moves its tab stop only on focus; a value written elsewhere would leave it behind.
           tabIndex={o.value === value ? 0 : -1}
+          // Forced colors: the selected pair on the Highlight knob. The label is unforced, or Chromium's
+          // backplate hides it, so it owes the forced ring, and its content must paint in currentColor.
           className={`z-10 transition-control active:scale-[.97] ${segment} ${tap} ${
             o.value === value
-              ? 'font-bold text-segment-label'
+              ? 'font-bold text-segment-label forced-colors:text-[HighlightText] forced-colors:outline-[Highlight] forced-colors:forced-color-adjust-none forced-colors:[--focus-halo:0_0_#0000]'
               : `font-semibold ${onBare ? 'text-ink' : 'text-muted'} hover:bg-ink/5`
           }`}
         >

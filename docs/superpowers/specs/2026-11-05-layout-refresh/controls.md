@@ -421,6 +421,20 @@ Every round's variants, and the readings below, stay on the review page.
 - `navigation-map.md`'s «Σ / 1» line (its well, its label row and the row and form heights) moves with the 34 px well.
 - The browser walk of #795's criteria: the sidebar's sets, «Σ / 1» and every switch, at 1440 and 360, in both themes, the asset form's Inzhur group and Repairs included.
 
+### Implementation amendment: the segmented knob under forced colours (#910)
+
+Under `forced-colors: active` the knob was forced to `Canvas` at its own alpha and lost its shadow, so the selection was told only by the label's weight. The owner ruled for the platform's selected pair. Nothing changes outside forced colours, and the switch keeps its `CanvasText` knob: its side carries the state, where a segment's knob marks a selected item.
+
+- The knob fills `Highlight`; the selected label is `HighlightText`. Unselected labels keep the forced default.
+- The selected label takes `forced-color-adjust: none`. Without it Chromium draws its `Canvas` text backplate over the knob and the label vanishes.
+- That opt-out also stops the forcing of its focus ring, which went back to the `focus` accent with the `card` halo. It takes what the browser forces on every other segment: the outline `Highlight`, `--focus-halo` zeroed.
+- The opt-out is inherited, so whatever a caller puts in a label paints in `currentColor`; today's labels are text and the sidebar's `currentColor` glyphs.
+- Sources:
+  - CSS Color 4 lists "Highlight background with HighlightText foreground" among the legible pairs.
+  - CSS Color Adjust 1 forces `outline-color`, computes `box-shadow` to none, and says of `none`: "Authors should only use this value when they are themselves adjusting the colors".
+  - Microsoft Learn, *Contrast themes*: Highlight is the "Background or accent color of UI that is selected, interacted with (hover, pressed), or in progress".
+  - Adobe React Spectrum S2's `SegmentedControl` does the same: slider `Highlight`, selected item `HighlightText`, `forcedColorAdjust: 'none'` on the item, and its `focusRing` takes `outlineColor` `Highlight` under forced colours. Fluent UI v9's checked `ToggleButton` takes the same pair.
+
 ## Перенесено
 
 Rules of the scroll surface that no code, test or decision records.
