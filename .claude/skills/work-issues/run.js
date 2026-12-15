@@ -114,7 +114,7 @@ const mergePrompt = (it, branch, declined) => `${RULES}
 You are the merger. ${head(it)} Branch \`${branch}\` passed review.
 
 1. On the branch, run the gates yourself. Any red: return \`merged: false\` with the output, and change nothing.
-2. Read the issue's comments (\`gh api repos/RomanKushyk/investment-tracker/issues/${it.n}/comments\`). A hold or a change of scope from the owner: return \`merged: false\` quoting it.
+2. Read the issue's comments (\`gh api repos/RomanKushyk/quirenote/issues/${it.n}/comments\`). A hold or a change of scope from the owner: return \`merged: false\` quoting it.
 3. Step 9 of \`.claude/skills/work-issue/SKILL.md\`: tick the criteria in the issue body (edit the bytes with \`sed -b\`; the body may be CRLF), squash-merge into \`dev\`, push \`dev\`, delete the branch. The squash body says what and why, carries the plan's Research line${declined.length ? ', the declined findings below' : ''} and ends with \`Closes #${it.n}\`. No other issue number may follow a closing keyword (close, fix, resolve in any form).
 4. End on \`dev\` with a clean tree, and report the squash sha.${declined.length ? `\n\nDeclined findings:\n${declined.map(d => `- ${d.summary} — ${d.reason}`).join('\n')}` : ''}`
 

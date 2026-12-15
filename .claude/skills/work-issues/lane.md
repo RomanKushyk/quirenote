@@ -40,7 +40,7 @@ export GH_CONFIG_DIR="$HOME/.quirenote/gh-config"; N=<issue>; S="In progress"
 PID=$(gh project view 2 --owner RomanKushyk --format json --jq .id)
 FID=$(gh project field-list 2 --owner RomanKushyk --format json --jq '.fields[]|select(.name=="Status")|.id')
 OPT=$(gh project field-list 2 --owner RomanKushyk --format json --jq ".fields[]|select(.name==\"Status\")|.options[]|select(.name==\"$S\")|.id")
-ITEM=$(gh api graphql -f o=RomanKushyk -f r=investment-tracker -F n=$N -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){projectItems(first:20){nodes{id project{number}}}}}}' --jq '.data.repository.issue.projectItems.nodes[]|select(.project.number==2)|.id')
+ITEM=$(gh api graphql -f o=RomanKushyk -f r=quirenote -F n=$N -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){projectItems(first:20){nodes{id project{number}}}}}}' --jq '.data.repository.issue.projectItems.nodes[]|select(.project.number==2)|.id')
 gh project item-edit --project-id "$PID" --id "$ITEM" --field-id "$FID" --single-select-option-id "$OPT"
 ```
 

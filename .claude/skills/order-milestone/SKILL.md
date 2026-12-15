@@ -9,7 +9,7 @@ model: opus
 The project board carries the pick order of the lowest open version milestone: in every column its cards sit on top, in the order they are picked. Nothing else records that order, and this skill changes no file. Shell state does not survive between tool calls: save the block to a scratch file and `source` it in each one.
 
 ```bash
-export GH_CONFIG_DIR="$HOME/.quirenote/gh-config"; P=2; O=RomanKushyk; R=investment-tracker
+export GH_CONFIG_DIR="$HOME/.quirenote/gh-config"; P=2; O=RomanKushyk; R=quirenote
 PID=$(gh project view $P --owner $O --format json --jq .id)
 # The lowest open version milestone's title.
 MT=$(gh api "repos/$O/$R/milestones?state=open&per_page=100" --jq '[.[].title|select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))]|sort_by(.[1:]|split(".")|map(tonumber))|.[0]')

@@ -75,7 +75,7 @@ The app version lives in **one place: `package.json` → `"version"`**. The side
 7. **Carry the milestone's still-open issues to the next one, then close it.** Every open issue, once triaged, sits in the version milestone it is planned for ([`DECISIONS.md`](../DECISIONS.md), *Work tracking and documentation*), so a milestone closed with issues in it strands them — the dated observations in the last one among them, which ride forward until their date. The next is the lowest open version above it; a milestone is created only at the end of the roadmap, when there is none, and with a theme, because triage places issues by it. Over REST, which spares the GraphQL budget:
 
    ```sh
-   export GH_CONFIG_DIR="$HOME/.quirenote/gh-config"; R=repos/RomanKushyk/investment-tracker; V=vX.Y.Z
+   export GH_CONFIG_DIR="$HOME/.quirenote/gh-config"; R=repos/RomanKushyk/quirenote; V=vX.Y.Z
    MS=$(gh api "$R/milestones?per_page=100" --jq '.[]|"\(.number) \(.title)"' | sort -V -k2)   # the open ones, in version order
    CUR=$(printf '%s\n' "$MS" | awk -v v="$V" '$2==v{print $1}')
    NEXT=$(printf '%s\n' "$MS" | awk -v v="$V" 'f{print $1; exit} $2==v{f=1}')

@@ -200,7 +200,7 @@ Then add one **Custom trust policy** role per environment, `quirenote-frontend-d
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:RomanKushyk@97728952/investment-tracker@1313804031:environment:<env>",
+          "token.actions.githubusercontent.com:sub": "repo:RomanKushyk@97728952/quirenote@1313804031:environment:<env>",
           "token.actions.githubusercontent.com:ref": "refs/heads/<branch>"
         }
       }

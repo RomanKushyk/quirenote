@@ -367,8 +367,8 @@ these, read from AWS or shown by PGlite:
   (`OC000`), AWS's "Two transactions attempted to modify the same row"; each side retries. READ
   FROM AWS, UNMEASURED.
 
-[run 35599249065]: https://github.com/RomanKushyk/investment-tracker/actions/runs/35599249065
-[run 35599318279]: https://github.com/RomanKushyk/investment-tracker/actions/runs/35599318279
+[run 35599249065]: https://github.com/RomanKushyk/quirenote/actions/runs/35599249065
+[run 35599318279]: https://github.com/RomanKushyk/quirenote/actions/runs/35599318279
 
 ## Roles and IAM mappings
 

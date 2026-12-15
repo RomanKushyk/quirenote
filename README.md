@@ -1,6 +1,6 @@
 # Quirenote — Investment Portfolio Tracker
 
-[![Deploy](https://github.com/RomanKushyk/investment-tracker/actions/workflows/deploy-frontend.yml/badge.svg?branch=main)](https://github.com/RomanKushyk/investment-tracker/actions/workflows/deploy-frontend.yml)
+[![Deploy](https://github.com/RomanKushyk/quirenote/actions/workflows/deploy-frontend.yml/badge.svg?branch=main)](https://github.com/RomanKushyk/quirenote/actions/workflows/deploy-frontend.yml)
 
 A single-user tracker for a Ukrainian portfolio: government bonds (ОВДП) and Inzhur real-estate funds. Every figure on every screen — capital, income, yield, XIRR, allocation — is derived from stored quotes, transactions and assets; no total is ever typed in. Ukrainian first, English second; light and dark; desktop and phone.
 

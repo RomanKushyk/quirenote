@@ -5,7 +5,7 @@
 #                          sub-issue, in the lowest open version milestone or labelled observation
 set -euo pipefail
 export GH_CONFIG_DIR="$HOME/.quirenote/gh-config"
-P=2; O=RomanKushyk; R=investment-tracker
+P=2; O=RomanKushyk; R=quirenote
 
 items() {
   gh api graphql --paginate -f o=$O -F p=$P -f query='query($o:String!,$p:Int!,$endCursor:String){user(login:$o){projectV2(number:$p){items(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} content{... on Issue{number state title milestone{title} parent{number} labels(first:20){nodes{name}} blockedBy(first:50){nodes{number state}} subIssues(first:100){nodes{number state}}}}}}}}}' --jq "$1"

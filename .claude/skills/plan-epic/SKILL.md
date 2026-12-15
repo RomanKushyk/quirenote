@@ -20,7 +20,7 @@ Every `gh` call runs with `GH_CONFIG_DIR="$HOME/.quirenote/gh-config"`. Reuse `P
 ## Procedure
 
 ### 0. Look before planning
-`gh issue list --repo RomanKushyk/investment-tracker --state open --limit 200 --json number,title,labels` and read `docs/DECISIONS.md`'s headings. An open issue that already covers the ask becomes the epic — continue as if `--into N` had been given; an issue that covers one part becomes a sub-issue by relation, not a copy: at step 7 it gets the standard body, the parent link and `Ready`, like the new ones. Say what you found in one line.
+`gh issue list --repo RomanKushyk/quirenote --state open --limit 200 --json number,title,labels` and read `docs/DECISIONS.md`'s headings. An open issue that already covers the ask becomes the epic — continue as if `--into N` had been given; an issue that covers one part becomes a sub-issue by relation, not a copy: at step 7 it gets the standard body, the parent link and `Ready`, like the new ones. Say what you found in one line.
 
 ### 1. Decompose
 Write the goal in one sentence, then a numbered table — `# | Item | What must be learned | Unknown that changes the plan`. An item is one deliverable a session could finish on one branch. Collect the unknowns and ask the four that change the plan most in ONE `AskUserQuestion` batch (a recommended option first); the remaining unknowns, and anything you decided without asking, are assumptions written down. A step-1 question is about intent — what only the owner knows. A choice of design, formula, convention, number or default is never asked here: it goes through step 2's research and step 3's table.
@@ -64,7 +64,7 @@ Print: the epic title and goal; the sub-issue titles with one-line acceptance su
 
 ### 7. Create (only after yes)
 ```bash
-R=RomanKushyk/investment-tracker; D="$SCRATCH/plan-epic/<slug>"; M="--milestone vX.Y.Z"   # the version from step 4, never empty
+R=RomanKushyk/quirenote; D="$SCRATCH/plan-epic/<slug>"; M="--milestone vX.Y.Z"   # the version from step 4, never empty
 E=$(gh issue create --repo $R --title "<epic title>" --body-file "$D/epic.md" --label epic --label "area:<x>" $M | sed 's#.*/##')
 # with --into N instead: E=N; gh issue edit $E --repo $R --body-file "$D/epic.md" --add-label epic --add-label "area:<x>" $M
 S1=$(gh issue create --repo $R --title "<Epic>: <change 1>" --body-file "$D/sub-1.md" --label enhancement --label "area:<x>" $M | sed 's#.*/##')
