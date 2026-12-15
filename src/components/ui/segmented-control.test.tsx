@@ -162,31 +162,30 @@ describe('the segmented control is drawn as signed', () => {
     for (const r of radios()) expect(classes(r)).toContain('active:scale-[.97]');
   });
 
-  // The sidebar's 22 (controls.md § Signed): radii 6 / 9 make the padding 3, and the gap is the
-  // 28 size's 4 : 5 of it, as the signed render draws.
-  it('draws the sidebar size: a 9-round well 3 in, 22-tall 6-round segments 2 apart', () => {
+  // The sidebar's sets (controls.md § Wave 42, C): 24 px segments in `md`'s padding 5 and gap 4,
+  // radii 6 / 11 by the shape rule, 12 px labels.
+  it('draws the sidebar size: an 11-round well 5 in, 24-tall 6-round segments 4 apart', () => {
     render(<Harness size="sm" />);
     const well = screen.getByRole('radiogroup');
-    expect(classes(well)).toEqual(expect.arrayContaining(['glass-well', 'rounded-[9px]']));
-    expect(well.style.padding).toBe('3px');
-    expect(well.style.gap).toBe('2px');
+    expect(classes(well)).toEqual(expect.arrayContaining(['glass-well', 'rounded-[11px]']));
+    expect(well.style.padding).toBe('5px');
+    expect(well.style.gap).toBe('4px');
     for (const r of radios())
-      expect(classes(r)).toEqual(
-        expect.arrayContaining(['h-[22px]', 'rounded-[6px]', 'text-body']),
-      );
+      expect(classes(r)).toEqual(expect.arrayContaining(['h-6', 'rounded-[6px]', 'text-small']));
     const knob = document.querySelector<HTMLElement>('[data-owns-motion]')!;
     expect(classes(knob)).toContain('rounded-[6px]');
-    expect(knob.style.top).toBe('3px');
-    expect(knob.style.width).toMatch(/^calc\(0\.333+ \* \(100% - 6px - 4px\)\)$/);
+    expect(knob.style.top).toBe('5px');
+    expect(knob.style.width).toMatch(/^calc\(0\.333+ \* \(100% - 10px - 8px\)\)$/);
     fireEvent.click(screen.getByRole('radio', { name: 'Gamma' }));
-    expect(knob.style.transform).toBe('translateX(calc(2 * (100% + 2px)))');
+    expect(knob.style.transform).toBe('translateX(calc(2 * (100% + 4px)))');
   });
 
   // tap-target.ts: two neighbours that both carry the 44 overlay owe `gap >= 44 − w`, so the
-  // sidebar's 2 px gap asks each segment for 42 below the breakpoint.
+  // sidebar's 4 px gap asks each segment for 40 below the breakpoint.
   it('gives each sidebar segment 44 − gap of width below the breakpoint', () => {
     render(<Harness size="sm" />);
     const gap = parseInt(screen.getByRole('radiogroup').style.gap, 10);
+    expect(gap).toBe(4);
     for (const r of radios()) {
       expect(classes(r)).toContain(`max-md:min-w-[${44 - gap}px]`);
       expect(classes(r), 'a segment lost its overlay').toContain('max-md:after:size-11');
@@ -198,21 +197,21 @@ describe('the segmented control is drawn as signed', () => {
     expect(well.style.gridTemplateColumns).toBe('repeat(3, minmax(0, 1fr))');
   });
 
-  // PriceMode's 24 (open-values-shell-controls.md § Signed, item 14): 24 → 6 / 9 by the shape rule,
-  // and no 44 overlay — 24 meets WCAG 2.5.8, and two neighbouring overlays would overlap.
-  it('draws the field size: a 9-round well 3 in, 24 × 24 6-round segments 2 apart, no overlay', () => {
+  // «Σ / 1» (controls.md § Wave 42, C): the sidebar's geometry, and no 44 overlay — 24 meets
+  // WCAG 2.5.8, and two neighbouring overlays would overlap.
+  it('draws the field size: an 11-round well 5 in, 24 × 24 6-round segments 4 apart, no overlay', () => {
     render(<Harness size="field" />);
     const well = screen.getByRole('radiogroup');
-    expect(classes(well)).toEqual(expect.arrayContaining(['glass-well', 'rounded-[9px]']));
-    expect(well.style.padding).toBe('3px');
-    expect(well.style.gap).toBe('2px');
+    expect(classes(well)).toEqual(expect.arrayContaining(['glass-well', 'rounded-[11px]']));
+    expect(well.style.padding).toBe('5px');
+    expect(well.style.gap).toBe('4px');
     for (const r of radios()) {
-      expect(classes(r)).toEqual(expect.arrayContaining(['size-6', 'rounded-[6px]']));
+      expect(classes(r)).toEqual(expect.arrayContaining(['size-6', 'rounded-[6px]', 'text-small']));
       expect(r.className, 'a 24 segment took the 44 overlay').not.toMatch(/after:/);
     }
     const knob = document.querySelector<HTMLElement>('[data-owns-motion]')!;
     expect(classes(knob)).toContain('rounded-[6px]');
-    expect(knob.style.top).toBe('3px');
+    expect(knob.style.top).toBe('5px');
   });
 
   it('gives a segment its title, a hint beside the name it already has', () => {

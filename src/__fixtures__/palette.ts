@@ -199,18 +199,17 @@ export function apca(text: string, bg: string): number {
   return s > -0.1 ? 0 : (s + 0.027) * 100;
 }
 
-/** A tinted knob (the segmented `glass-knob-tint`, the switch's `switch-knob`), `accent` mixed into
+/** A tinted knob (`glass-knob-tint`, the segmented control's and the switch's), `accent` mixed into
  *  `card` and that at an alpha, as the veil it paints; one level deeper than `mixOf` reads. */
 export function knobTintOf(
   blocks: Blocks,
   theme: Theme,
-  name = 'glass-knob-tint',
 ): { ch: number[]; alpha: number } {
-  const value = inTheme(blocks, theme, name).replace(/\s+/g, ' ');
+  const value = inTheme(blocks, theme, 'glass-knob-tint').replace(/\s+/g, ' ');
   const m = value.match(
     /^color-mix\( ?in srgb, color-mix\(in srgb, var\(--color-accent\) ([0-9.]+)%, var\(--color-card\)\) ([0-9.]+)%, transparent ?\)$/,
   );
-  expect(m, `--color-${name} is not accent into card at an alpha (got ${value})`).not.toBeNull();
+  expect(m, `--color-glass-knob-tint is not accent into card at an alpha (got ${value})`).not.toBeNull();
   const tint = composite(
     { ch: channels(resolve(blocks, theme, 'accent')), alpha: +m![1] / 100 },
     resolve(blocks, theme, 'card'),

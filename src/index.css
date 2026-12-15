@@ -363,12 +363,6 @@
     color-mix(in srgb, var(--color-accent) 16%, var(--color-card)) 88%,
     transparent
   );
-  /* The switch's knob (controls.md § Signed, S2): the same tint, thicker, in both states. */
-  --color-switch-knob: color-mix(
-    in srgb,
-    color-mix(in srgb, var(--color-accent) 16%, var(--color-card)) 94%,
-    transparent
-  );
   /* The selected segment's label: `accent` is under AA for 12 px on the tinted knob in light. */
   --color-segment-label: var(--color-accent-pressed);
   /* The knob's hover (H2): an `ink` 5 % veil over `glass-button`'s `card` 92 %, folded into one
@@ -579,11 +573,6 @@
     color-mix(in srgb, var(--color-accent) 22%, var(--color-card)) 92%,
     transparent
   );
-  --color-switch-knob: color-mix(
-    in srgb,
-    color-mix(in srgb, var(--color-accent) 22%, var(--color-card)) 94%,
-    transparent
-  );
   --color-segment-label: var(--color-accent);
   --color-glass-button-hover: color-mix(
     in srgb,
@@ -762,19 +751,12 @@
     var(--focus-halo);
 }
 
-/* The switch's knob: the tinted glass knob, at the family's edge and drop. */
-@utility switch-knob {
-  background-color: var(--color-switch-knob);
-  background-image: linear-gradient(180deg, var(--color-glass-knob-sheen) 0%, transparent 40%);
-  box-shadow:
-    inset 0 1px 0 var(--color-glass-bevel-top),
-    var(--shadow-glass-knob);
-}
-
-/* The switch's off track: the well's fill and inset, its edge a `field-border` border instead of
-   the well's ring. The root takes focus, so the halo is listed last (*Focus ring*). */
+/* The switch's off track: the well's fill and inset, and the well's ring as the 1 px border, so it
+   sits at the outer edge as the well's does (controls.md § Wave 42). The root takes focus, so the
+   halo is listed last (*Focus ring*). */
 @utility switch-well {
   background-color: var(--color-glass-well);
+  border-color: color-mix(in srgb, var(--color-ink) 8%, transparent);
   box-shadow: var(--shadow-glass-well), var(--focus-halo);
 }
 

@@ -116,7 +116,6 @@ describe('a control with a shadow of its own', () => {
   // NOT FOCUSABLE, or focused only as a fallback with its own edge: each owner is named, and the
   // map is compared exactly, so a new shadow on a control fails until it lists the halo.
   const NO_HALO: Record<string, [owner: string, count: number]> = {
-    'switch-knob': ['the Switch thumb, a span inside the focusable root', 1],
     'shadow-(--shadow-popover)': ['Tooltip', 1],
     'shadow-[0_0_0_1px_var(--color-card)]': ['Coverage KEYLINE, on divs', 1],
     'shadow-[1px_0_0_var(--color-table-band)]': ['the table head, a th', 1],
@@ -131,7 +130,10 @@ describe('a control with a shadow of its own', () => {
       1,
     ],
     'glass-well': ['the segmented root, which hands its focus to the checked radio at once', 1],
-    'glass-knob-tint': ['the segmented knob, an aria-hidden div', 1],
+    'glass-knob-tint': [
+      'the segmented knob, an aria-hidden div; the Switch thumb, a span inside the focusable root',
+      2,
+    ],
     'scroll-thumb': ['the Scroller thumb, a div; its viewport takes the focus', 1],
     'before:scroll-rail': ['the Scroller rail, a pseudo-element of the bar, a div', 1],
   };

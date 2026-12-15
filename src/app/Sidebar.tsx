@@ -349,9 +349,9 @@ function SidebarPanel({
     return (
       <Scroller>
         {nav}
-        {/* 8 under the last row: the segments' `TAP_44` reach, 11 past a 22 segment 3 inside its
+        {/* 5 under the last row: the segments' `TAP_44` reach, 10 past a 24 segment 5 inside its
             well, and the row drawn 44 with none, so the sheet fits 360 × 740 whole. */}
-        <PanelFoot className={nav === null ? '' : 'mt-2'} held={held} />
+        <PanelFoot className={nav === null ? '' : 'mt-[5px]'} held={held} />
       </Scroller>
     );
   }
@@ -395,12 +395,13 @@ function PanelFoot({ className, held }: { className: string; held: boolean }) {
   return (
     <div className={className}>
       {/* Every utility past `flex gap-2` is `TAP_44` arithmetic: below the breakpoint the
-            22 px segments' overlays reach 11 past them, and Settings, drawn 44, has none, so
-            the margin is 11; the row wraps 22 apart where a safe-area inset narrows the foot. */}
+            24 px segments' overlays reach 10 past them, and Settings, drawn 44, has none, so
+            the margin is 10; the row wraps 20 apart where a safe-area inset narrows the foot.
+            Counted from the segment, as `tap-target.ts` counts, so the well's 5 is slack. */}
       {/* Held at a user's layout, unseen, while the role is unknown; the super-admin's theme
             track alone takes the row. */}
       <div
-        className={`mb-2 flex gap-2 max-md:mb-[11px] max-md:flex-wrap max-md:gap-y-[22px] ${held ? 'invisible' : ''}`}
+        className={`mb-2 flex gap-2 max-md:mb-[10px] max-md:flex-wrap max-md:gap-y-[20px] ${held ? 'invisible' : ''}`}
       >
         {/* The one segmented control at the sidebar's size (controls.md § Signed, D2). The
               glyph's word and the symbol's ISO code are `sr-only`, so each name CONTAINS

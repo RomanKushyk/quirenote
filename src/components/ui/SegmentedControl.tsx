@@ -3,10 +3,10 @@ import type { ReactNode } from 'react';
 
 import { TAP_44 } from './tap-target';
 
-/** Each size's well padding and segment gap, in px, which place the knob too. `sm` is the
- *  sidebar's 22: radii 6 / 9 make its padding 3, and its gap keeps `md`'s 4 : 5 of it. `field`
- *  is PriceMode's 24, beside a field's label: 24 → 6 / 9 by the same rule, and no `TAP_44`, because
- *  24 meets WCAG 2.5.8 and two neighbouring overlays would hand each other taps. */
+/** Each size's well padding and segment gap, in px, which place the knob too. `sm` and `field` are
+ *  one geometry (controls.md § Wave 42): 24 px segments in `md`'s padding 5 and gap 4, so 6 / 11.
+ *  `sm` is the sidebar's, with `TAP_44`; `field` is «Σ / 1» beside a field's label, with none,
+ *  because 24 meets WCAG 2.5.8 and two neighbouring overlays would hand each other taps. */
 const SIZES = {
   md: {
     pad: 5,
@@ -17,23 +17,22 @@ const SIZES = {
     tap: TAP_44,
   },
   sm: {
-    pad: 3,
-    gap: 2,
+    pad: 5,
+    gap: 4,
     // `min-w-max` keeps a `flex-1` parent from shrinking the well under its segments, while the
     // columns stay equal for the knob.
-    well: 'rounded-[9px] min-w-max',
+    well: 'rounded-[11px] min-w-max',
     knob: 'rounded-[6px]',
     // `44 − gap` below the breakpoint, so two neighbours' 44 overlays tile (tap-target.ts).
-    segment:
-      'flex h-[22px] items-center justify-center rounded-[6px] text-body max-md:min-w-[42px]',
+    segment: 'flex h-6 items-center justify-center rounded-[6px] text-small max-md:min-w-[40px]',
     tap: TAP_44,
   },
   field: {
-    pad: 3,
-    gap: 2,
-    well: 'rounded-[9px]',
+    pad: 5,
+    gap: 4,
+    well: 'rounded-[11px]',
     knob: 'rounded-[6px]',
-    segment: 'flex size-6 items-center justify-center rounded-[6px] text-label',
+    segment: 'flex size-6 items-center justify-center rounded-[6px] text-small',
     tap: '',
   },
 } as const;

@@ -198,12 +198,6 @@ describe('the glass knob and its well', () => {
     expect(ownDeclarations(rule)).toEqual(signed);
     expect(rule.slice(rule.indexOf('{') + 1), `${name} nests a block`).not.toMatch(/[@{]/);
   });
-
-  it('gives the switch knob the same edge and drop', () => {
-    expect(ownDeclarations(utility('switch-knob'))['box-shadow']).toBe(
-      [LIT_TOP, 'var(--shadow-glass-knob)'].join(', '),
-    );
-  });
 });
 
 // controls.md § Wave 38, The thumb follows the knob: one lit edge along the long side, turned with
@@ -342,6 +336,7 @@ describe('only the surfaces whose issue has landed wear the glass', () => {
       'components/ui/Scroller.tsx',
       'components/ui/SegmentedControl.tsx',
       'components/ui/Select.tsx',
+      'components/ui/Switch.tsx',
       'components/ui/button-variants.ts',
       'screens/DailyQuotes.tsx',
       'screens/daily-quotes/CouponDueCard.tsx',

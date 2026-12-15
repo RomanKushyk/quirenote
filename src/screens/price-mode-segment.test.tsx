@@ -105,10 +105,15 @@ describe('PriceMode is a radiogroup on the segmented control', () => {
     expect(document.querySelector('main [aria-pressed]')).toBeNull();
   });
 
-  it('draws 24 × 24 segments at radius 6 with no 44 overlay', async () => {
+  // controls.md § Wave 42, C: 24 × 24 segments in `md`'s padding 5, the well 11 round.
+  it('draws 24 × 24 segments at radius 6 in an 11-round well 5 in, with no 44 overlay', async () => {
     await filled();
+    expect(group().className.split(/\s+/)).toContain('rounded-[11px]');
+    expect(group().style.padding).toBe('5px');
     for (const r of within(group()).getAllByRole('radio')) {
-      expect(r.className.split(/\s+/)).toEqual(expect.arrayContaining(['size-6', 'rounded-[6px]']));
+      expect(r.className.split(/\s+/)).toEqual(
+        expect.arrayContaining(['size-6', 'rounded-[6px]', 'text-small']),
+      );
       expect(r.className).not.toContain('max-md:after:size-11');
     }
   });

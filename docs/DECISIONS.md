@@ -750,7 +750,10 @@ string every other surface prints.
 **Decision.** Nothing in the app is a capsule. A standalone control takes `round(min(w, h) × 0.26)`
 off its SHORT side; a box nested against a parent's corner takes `outer = inner + gap`, the gap
 being padding plus any border. A segmented control is both at once — segment proportional, track
-concentric. A full-bleed bar takes square corners. Only asset avatars and colour dots stay round.
+concentric. The switch is built from the segmented control's parts, so it is too: the knob
+proportional, the track concentric with it. Its off track is the well, its knob the selected
+segment's knob, and its on track `accent`; it draws no symbol, because the two fills stand 3 : 1
+apart in lightness and the knob changes side. A full-bleed bar takes square corners. Only asset avatars and colour dots stay round.
 The logo's plate takes the rule; the «q» inside it is drawn geometry. The rule binds controls
 and surfaces, not data marks: a chart's bar takes a fixed 4 on the corners its wave rounds, and
 its baseline stays square. A placeholder's chart block stands in for the plot, not a surface: it
@@ -761,7 +764,9 @@ of its one-line height, as Primer's wrapping button keeps its own.
 wrong one gives an answer that looks derived while being arbitrary. A data mark's radius is read as
 data, so it stays small and does not grow with the mark (eBay Playbook, Polaris Viz). A skeleton
 takes one small radius whatever it nests in (MUI, Ant Design, Chakra), as Apple's concentric corner
-falls back to a minimum.
+falls back to a minimum. Primer's `ToggleSwitch` draws its off track and knob from its
+`SegmentedControl`'s tokens; WCAG 1.4.1's Understanding counts a 3 : 1 difference in lightness as
+a distinction beyond colour.
 **Rejected.** A track given its own proportional value: the two curves then diverge at every corner.
 A chart's parts at the proportional value: parts of one bar would take different radii.
 

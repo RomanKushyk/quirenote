@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// The switch (controls.md § Signed, S2 with D2's knob): an `accent` track with a check in the
-// tinted knob when on, the well when off, and disabled and busy on the component.
+// The switch (controls.md § Wave 42): drawn from the segmented control's parts — the well off, an
+// `accent` track on, the segmented knob in both — with no symbol, and disabled and busy on the
+// component.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -18,7 +19,6 @@ afterEach(cleanup);
 const classes = (el: Element) => (el.getAttribute('class') ?? '').split(/\s+/);
 const root = () => screen.getByRole('switch');
 const knob = () => root().querySelector('span')!;
-const check = () => knob().querySelector('svg')!;
 
 function draw(props: Partial<Parameters<typeof Switch>[0]> = {}) {
   const onCheckedChange = vi.fn();
@@ -27,52 +27,91 @@ function draw(props: Partial<Parameters<typeof Switch>[0]> = {}) {
 }
 
 describe('the switch', () => {
-  it('is an accent fill and edge when on, the well with a field-border edge when off', () => {
+  it('is an accent fill and edge when on, the well when off', () => {
     draw({ checked: true });
     expect(classes(root())).toEqual(expect.arrayContaining(['switch-on', 'border-accent']));
     expect(classes(root())).not.toContain('switch-well');
     cleanup();
     draw({ checked: false });
-    expect(classes(root())).toEqual(expect.arrayContaining(['switch-well', 'border-field-border']));
+    expect(classes(root())).toContain('switch-well');
     expect(classes(root())).not.toContain('switch-on');
+    expect(root().className).not.toMatch(/\bborder-field-border\b/);
   });
 
-  it.each([true, false])('wears the tinted knob when checked is %s', (checked) => {
+  // G2: 46 × 26, inset 5 (the 1 px border and padding 4), the 16 knob r4, the track r9 concentric.
+  it('draws 46 × 26 at r9 with a 1 px border and 4 px padding', () => {
+    draw();
+    expect(classes(root())).toEqual(
+      expect.arrayContaining(['h-[26px]', 'w-[46px]', 'rounded-[9px]', 'border', 'p-1']),
+    );
+    expect(root().className, 'the switch lost its 44 overlay').toContain('max-md:after:size-11');
+  });
+
+  it.each([true, false])('wears the segmented knob, 16 at r4, when checked is %s', (checked) => {
     draw({ checked });
-    expect(classes(knob())).toContain('switch-knob');
+    expect(classes(knob())).toEqual(
+      expect.arrayContaining(['glass-knob-tint', 'size-4', 'rounded-[4px]']),
+    );
   });
 
-  it('shows the 10 px accent check only when on, so state is never colour alone', () => {
-    draw({ checked: true });
-    expect(classes(check())).toEqual(expect.arrayContaining(['opacity-100', 'text-accent']));
-    expect(check().getAttribute('width')).toBe('10');
-    cleanup();
-    draw({ checked: false });
-    expect(classes(check())).toContain('opacity-0');
-    expect(classes(check())).not.toContain('opacity-100');
-    expect(check().getAttribute('aria-hidden')).toBe('true');
+  // Y3: the track's fill and the knob's side carry the state.
+  it.each([true, false])('draws no symbol when checked is %s', (checked) => {
+    draw({ checked });
+    expect(root().querySelector('svg')).toBeNull();
   });
 
-  it('reads 50 % when disabled and ignores a press', () => {
+  // Forced colors flatten both tracks to one system fill and drop the knob's, so with no symbol the
+  // knob alone carries the state there: it takes `CanvasText`, as the Scroller's thumb does.
+  it.each([true, false])(
+    'draws the knob in CanvasText under forced colors when checked is %s',
+    (checked) => {
+      draw({ checked });
+      expect(classes(knob())).toContain('forced-colors:bg-[CanvasText]');
+    },
+  );
+
+  it('takes accent-disabled when disabled and on, opaque', () => {
+    const onChange = draw({ disabled: true, checked: true });
+    expect((root() as HTMLButtonElement).disabled).toBe(true);
+    expect(classes(root())).toEqual(
+      expect.arrayContaining(['disabled:bg-accent-disabled', 'disabled:border-accent-disabled']),
+    );
+    expect(root().className).not.toMatch(/disabled:opacity-/);
+    fireEvent.click(root());
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('reads 50 % when disabled and off, and ignores a press', () => {
     const onChange = draw({ disabled: true });
     expect((root() as HTMLButtonElement).disabled).toBe(true);
     expect(classes(root())).toContain('disabled:opacity-50');
+    expect(root().className).not.toMatch(/accent-disabled/);
     fireEvent.click(root());
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it('reads 70 % when busy, and ignores a press too', () => {
-    const onChange = draw({ busy: true });
-    expect((root() as HTMLButtonElement).disabled).toBe(true);
-    expect(classes(root())).toContain('disabled:opacity-70');
-    expect(classes(root())).not.toContain('disabled:opacity-50');
-    fireEvent.click(root());
-    expect(onChange).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    'reads 70 %% when busy and checked is %s, and ignores a press',
+    (checked) => {
+      const onChange = draw({ busy: true, checked });
+      expect((root() as HTMLButtonElement).disabled).toBe(true);
+      expect(classes(root())).toContain('disabled:opacity-70');
+      expect(classes(root())).not.toContain('disabled:opacity-50');
+      expect(root().className, 'a pending switch reads as one you may never press').not.toMatch(
+        /accent-disabled/,
+      );
+      fireEvent.click(root());
+      expect(onChange).not.toHaveBeenCalled();
+    },
+  );
 
-  it('reads 50 % when both disabled and busy: a switch you may never press says so', () => {
+  it('reads as disabled when both disabled and busy: a switch you may never press says so', () => {
     draw({ disabled: true, busy: true });
     expect(classes(root())).toContain('disabled:opacity-50');
+    expect(classes(root())).not.toContain('disabled:opacity-70');
+    cleanup();
+    draw({ disabled: true, busy: true, checked: true });
+    expect(classes(root())).toContain('disabled:bg-accent-disabled');
     expect(classes(root())).not.toContain('disabled:opacity-70');
   });
 
@@ -83,10 +122,11 @@ describe('the switch', () => {
     expect(onChange).toHaveBeenCalledWith(true);
   });
 
-  it('slides the knob 18 on ease-soft', () => {
+  // Travel 46 − 2 × 5 − 16 = 20.
+  it('slides the knob 20 on ease-soft', () => {
     draw({ checked: true });
     expect(classes(knob())).toEqual(
-      expect.arrayContaining(['transition-transform', 'ease-soft', 'translate-x-[18px]']),
+      expect.arrayContaining(['transition-transform', 'ease-soft', 'translate-x-[20px]']),
     );
     cleanup();
     draw({ checked: false });

@@ -126,7 +126,7 @@ describe('the panel is one surface, ruled by two hairlines', () => {
   // segment's region crossed into the pill's DRAWN box and won the tap at `z-10` — a thumb
   // aimed at the top of Settings flipped the currency. Above the breakpoint `TAP_44` does not
   // apply and the drawn gap stands, which is why the utility is `max-md:`. Settings is drawn 44,
-  // so it brings no overlay of its own: the margin is the 22 px segments' 11 alone.
+  // so it brings no overlay of its own: the margin is the 24 px segments' (44 − 24) / 2 = 10 alone.
   //
   // ON THE ROW, NOT ON A TRACK: the two tracks sit side by side and the margin belongs to
   // what holds them. Asserted as "no track carries one" as well, or the pair drifts back to
@@ -137,7 +137,7 @@ describe('the panel is one surface, ruled by two hairlines', () => {
     for (const track of tracks) {
       expect(track, 'a track took the row’s own bottom margin').not.toMatch(/\bmb-\d/);
     }
-    const row = linesWith(/max-md:mb-\[11px\]/);
+    const row = linesWith(/max-md:mb-\[10px\]/);
     expect(row.length, 'the clearance is not on one element').toBe(1);
     expect(row[0], 'the clearance left the row that holds the two tracks').toMatch(
       /\bflex\b[\s\S]*\bgap-2\b/,
@@ -202,11 +202,20 @@ describe('the foot carries two segmented controls on one row', () => {
     );
     // A safe-area inset narrows the sheet in landscape, and its `overflow-hidden` would clip an
     // overflowing row; it wraps, with room between its lines.
-    const row = linesWith(/max-md:mb-\[11px\]/)[0] ?? '';
+    const row = linesWith(/max-md:mb-\[10px\]/)[0] ?? '';
     expect(row, 'the row cannot wrap, so a narrower band clips it').toMatch(/max-md:flex-wrap\b/);
     expect(row, 'a wrapped row has no clearance between its two lines').toMatch(
-      /max-md:gap-y-\[22px\]/,
+      /max-md:gap-y-\[20px\]/,
     );
+  });
+
+  // In the «Ще» sheet the foot follows the last nav row by the segments' reach past their well:
+  // the overlay reaches (44 − 24) / 2 = 10 past a segment drawn 5 inside it, so 5
+  // (controls.md § Wave 42; mobile-bar-and-sheet.md, the sheet over the scrim).
+  it("sets the sheet's foot 5 under the last row, the segments' reach past their well", () => {
+    const sheet = linesWith(/<PanelFoot\b.*\bnav === null\b/);
+    expect(sheet.length, 'the sheet foot moved off its one line').toBe(1);
+    expect(sheet[0], 'the sheet foot lost its offset').toMatch(/'mt-\[5px\]'/);
   });
 });
 

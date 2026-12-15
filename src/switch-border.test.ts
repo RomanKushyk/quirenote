@@ -9,6 +9,7 @@ import {
   composite,
   declaredIn,
   knobTintOf,
+  mixInto,
   mixOf,
   ratio,
   resolve,
@@ -17,9 +18,10 @@ import {
   themeBlocks,
 } from './__fixtures__/palette';
 
-// THE SWITCH, AS SIGNED (controls.md § Signed, S2 with D2's knob): on, an `accent` fill and edge
-// with an `accent` check in the knob; off, the glass well with a 1 px `field-border` edge. Every
-// state reaches 3 : 1 (WCAG 1.4.11) and the check carries the state beside the colour.
+// THE SWITCH, AS SIGNED (controls.md § Wave 42): drawn from the segmented control's parts. Off, the
+// well's fill, inset and `ink` 8 % ring, the ring on the 1 px border; on, an `accent` fill and
+// edge; the knob is the selected segment's `glass-knob-tint` in both. No symbol: the track's two
+// fills stand 3 : 1 apart (WCAG 1.4.1's distinction in lightness) and the knob changes side.
 //
 // A GUARD OF ITS OWN ON PURPOSE: folding this into `field-border.test.ts` would put the switch
 // inside the FIELD guard, whose sites are fields and whose edge is a field's state.
@@ -77,21 +79,9 @@ const BLOCKS = themeBlocks(CSS);
 const SURFACES = ['page', 'card', 'panel'] as const;
 const THEMES = ['light', 'dark'] as const;
 
-describe('the off edge clears 3 : 1 on every surface, in both themes', () => {
-  // All three bind, and neither known site is the whole census: a switch is a component
-  // wherever it is drawn, which is what 1.4.11 measures.
-  for (const theme of THEMES) {
-    it(`${theme} \`field-border\` is at or above 3 : 1 on page, card and panel`, () => {
-      const edge = resolve(BLOCKS, theme, 'field-border');
-      for (const surface of SURFACES) {
-        expect(
-          ratio(edge, resolve(BLOCKS, theme, surface)),
-          `field-border on ${surface}`,
-        ).toBeGreaterThanOrEqual(3);
-      }
-    });
-  }
-});
+/** The off track as it paints on `surface`: the well's veil over it. */
+const offOn = (theme: (typeof THEMES)[number], surface: string) =>
+  composite(mixOf(BLOCKS, theme, 'glass-well'), resolve(BLOCKS, theme, surface));
 
 describe('the on fill clears 3 : 1 on every surface, in both themes', () => {
   // The on arm's boundary is its `accent` fill and edge; a re-valued `accent` must not take it under.
@@ -102,6 +92,16 @@ describe('the on fill clears 3 : 1 on every surface, in both themes', () => {
         ratio(on, resolve(BLOCKS, theme, surface)),
         `accent on ${surface}`,
       ).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('on and off are told apart by the fill, with no symbol', () => {
+  // WCAG 1.4.1's Understanding counts a 3 : 1 difference in lightness as a distinction beyond
+  // colour; the knob's side is the other.
+  it.each(THEMES)('%s `accent` stands 3 : 1 from the off well on page, card and panel', (theme) => {
+    const on = resolve(BLOCKS, theme, 'accent');
+    for (const surface of SURFACES)
+      expect(ratio(on, offOn(theme, surface)), `on vs off on ${surface}`).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -128,61 +128,68 @@ describe('the two arms keep one shadow shape, so a focused toggle fades', () => 
   );
 });
 
-describe('the knob is the glass knob tinted, at 94 %', () => {
-  const SIGNED = { light: 16, dark: 22 } as const;
+describe("the off track is the segmented control's well", () => {
+  it("fills with the well's colour and draws the well's `ink` 8 % ring on the border", () => {
+    const body = ruleBody(CSS, '@utility switch-well');
+    expect(body).toMatch(/background-color:\s*var\(--color-glass-well\);/);
+    // The well's own ring, as `glass-well` writes it, so the two cannot drift apart.
+    const ring = ruleBody(CSS, '@utility glass-well').match(
+      /inset 0 0 0 1px (color-mix\(in srgb, var\(--color-ink\) 8%, transparent\))/,
+    );
+    expect(ring, "the well's ring moved").not.toBeNull();
+    expect(body).toContain(`border-color: ${ring![1]};`);
+  });
+});
 
-  it('declares `switch-knob` in `@theme` AND in the dark block', () => {
-    expect(declaredIn(BLOCKS.light, 'switch-knob'), 'missing from @theme').toBeDefined();
-    expect(declaredIn(BLOCKS.dark, 'switch-knob'), 'missing from the dark block').toBeDefined();
+describe("the knob is the selected segment's, in both states", () => {
+  it('leaves no knob token or utility of its own', () => {
+    for (const block of [BLOCKS.light, BLOCKS.dark])
+      expect(declaredIn(block, 'switch-knob')).toBeUndefined();
+    expect(CSS).not.toMatch(/@utility switch-knob\b/);
   });
 
-  it.each(THEMES)('%s mixes the signed share of `accent` into `card`, at 94 %%', (theme) => {
-    const knob = knobTintOf(BLOCKS, theme, 'switch-knob');
-    expect(knob.alpha).toBe(0.94);
-    const tint = composite(
-      { ch: channels(resolve(BLOCKS, theme, 'accent')), alpha: SIGNED[theme] / 100 },
+  // DESCRIPTIVE, not a floor: the readings the signed recipe gives, so a change cannot be quiet.
+  // `glass-knob-tint` is less opaque than the old switch knob, so on `accent` it takes more copper.
+  it.each([
+    ['light', 3.72],
+    ['dark', 4.88],
+  ] as const)('%s reads the knob against the on track as recorded', (theme, at) => {
+    const accent = resolve(BLOCKS, theme, 'accent');
+    const knob = composite(knobTintOf(BLOCKS, theme), accent);
+    expect(ratio(knob, accent)).toBeCloseTo(at, 2);
+  });
+
+  // Under 3 : 1, the glass knob's recorded shortfall against its well (`index.css`, THE GLASS KNOB):
+  // off, the fill's 3 : 1 against on and the knob's side carry the state.
+  it.each([
+    ['light', 1.09],
+    ['dark', 1.58],
+  ] as const)('%s reads the knob against the off track on `card` as recorded', (theme, at) => {
+    const off = offOn(theme, 'card');
+    const knob = composite(knobTintOf(BLOCKS, theme), off);
+    expect(ratio(knob, off)).toBeCloseTo(at, 2);
+  });
+});
+
+// controls.md § Wave 42, Disabled and busy: on takes wave 38's `accent-disabled`, opaque, the knob
+// held. Disabled is exempt from contrast (1.4.3, 1.4.11), so these are readings, not floors.
+describe('a disabled switch that is on is the primary’s disabled fill', () => {
+  it.each(THEMES)('%s `accent-disabled` is `accent` 26 %% into `card`, opaque', (theme) => {
+    const fill = mixInto(BLOCKS, theme, 'accent-disabled');
+    const signed = composite(
+      { ch: channels(resolve(BLOCKS, theme, 'accent')), alpha: 0.26 },
       resolve(BLOCKS, theme, 'card'),
     );
-    expect(knob.ch).toEqual(channels(tint));
+    expect(fill).toBe(signed);
   });
 
-  // controls.md § Implementation checks: "The check on the tinted switch knob was not checked for
-  // contrast." The check shows only when on, where the 94 % knob sits over the `accent` track.
-  // DESCRIPTIVE, not a floor: the readings the signed recipe gives, so a change cannot be quiet.
   it.each([
-    ['light', 4.0],
-    ['dark', 5.11],
-  ] as const)(
-    '%s reads the `accent` check against the knob on the track as recorded',
-    (theme, at) => {
-      const accent = resolve(BLOCKS, theme, 'accent');
-      const knob = composite(knobTintOf(BLOCKS, theme, 'switch-knob'), accent);
-      expect(ratio(accent, knob)).toBeCloseTo(at, 2);
-    },
-  );
-
-  // The sheen fades out by 40 % of the knob, so the check's top meets it; its peak bounds that.
-  it.each([
-    ['light', 5.09],
-    ['dark', 4.37],
-  ] as const)('%s reads the check against the sheen at its peak as recorded', (theme, at) => {
-    const accent = resolve(BLOCKS, theme, 'accent');
-    const knob = composite(knobTintOf(BLOCKS, theme, 'switch-knob'), accent);
-    const peak = composite(mixOf(BLOCKS, theme, 'glass-knob-sheen'), knob);
-    expect(ratio(accent, peak)).toBeCloseTo(at, 2);
-  });
-
-  // controls.md § Wave 38: the switch knob takes the knob family's drop.
-  it("drops the knob family's shadow under the knob, and lists no focus halo, being no focus target", () => {
-    const body = ruleBody(CSS, '@utility switch-knob');
-    expect(body).toMatch(/var\(--shadow-glass-knob\)/);
-    expect(body).not.toMatch(/--focus-halo/);
-    for (const block of [BLOCKS.light, BLOCKS.dark])
-      expect(block).not.toMatch(/--shadow-switch-knob:/);
-  });
-
-  it("puts the root's focus halo last on the off well", () => {
-    expect(ruleBody(CSS, '@utility switch-well')).toMatch(/var\(--focus-halo\);\s*\}$/);
+    ['light', 1.13],
+    ['dark', 1.1],
+  ] as const)('%s reads the held knob against the disabled on track as recorded', (theme, at) => {
+    const fill = mixInto(BLOCKS, theme, 'accent-disabled');
+    const knob = composite(knobTintOf(BLOCKS, theme), fill);
+    expect(ratio(knob, fill)).toBeCloseTo(at, 2);
   });
 });
 
@@ -191,15 +198,16 @@ describe('the knob is the glass knob tinted, at 94 %', () => {
 describe('the markup points at the recipe', () => {
   // ON THE ARM, not merely in the file: a whole-file match stays green with the edge on any
   // sibling of the track.
-  it('`Switch.tsx` wears `field-border` on the off arm and `accent` on the on arm', () => {
+  it('`Switch.tsx` wears `accent` on the on arm and no `field-border` anywhere', () => {
     const src = stripTs(read('components/ui/Switch.tsx'), 'components/ui/Switch.tsx');
     const off = src.split('\n').filter((l) => /\bswitch-well\b/.test(l));
     expect(off.length, 'the off arm vanished').toBeGreaterThan(0);
-    for (const line of off) expect(line).toMatch(/\bborder-field-border\b/);
     const on = src.split('\n').filter((l) => /\bswitch-on\b/.test(l));
     expect(on.length, 'the on arm vanished').toBeGreaterThan(0);
     for (const line of on) expect(line).toMatch(/\bborder-accent\b/);
+    expect(src, '`field-border` is back on the switch').not.toMatch(/\bborder-field-border\b/);
     expect(src, 'the `ink` on-fill is back').not.toMatch(/\bbg-ink\b/);
     expect(src, 'the switch is back on `panel-border`').not.toMatch(/\bborder-panel-border\b/);
+    expect(src, 'the knob is not the segmented knob').toMatch(/\bglass-knob-tint\b/);
   });
 });
