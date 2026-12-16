@@ -45,7 +45,7 @@ gh pr checkout <n>
 git fetch origin
 git rebase origin/dev
 pnpm install --frozen-lockfile
-pnpm lint && pnpm typecheck && pnpm test && pnpm format:check && pnpm build
+pnpm gates && pnpm build
 # /code-review <n>                 <- the PR number, not the local branch; see below
 git checkout dev && git pull --ff-only          # <- NOT optional; see below
 git merge-base --is-ancestor dev @{-1}   || echo 'STOP: dev moved since the rebase — rebase again and re-run the gates'
@@ -59,13 +59,13 @@ pnpm install --frozen-lockfile
 Steps that fail silently if skipped, not merely redundant:
 
 - `git fetch` + `git rebase origin/dev` — without it the gates run against a stale base; `pnpm-lock.yaml` is where that diverges.
-- The `pnpm install --frozen-lockfile` right after checkout — without it `node_modules` still holds the pre-bump tree and all four gates pass green against the version being replaced.
+- The `pnpm install --frozen-lockfile` right after checkout — without it `node_modules` still holds the pre-bump tree and every gate passes green against the version being replaced.
 - `git merge-base --is-ancestor dev @{-1}` — without it, if `dev` moved while the gates ran, the squash silently becomes a three-way merge no gate has seen.
-- `pnpm build` in the gate line — it is not one of the four repo gates; an `exports`/ESM shape change passes lint/typecheck/test/format and breaks only at build, after the merge.
+- `pnpm build` in the gate line — it is not one of the repo gates; an `exports`/ESM shape change passes lint/typecheck/test/format and breaks only at build, after the merge.
 - The final `pnpm install --frozen-lockfile` — without it `node_modules` can still hold the branch's tree rather than `dev`'s lockfile, the same mismatch in the opposite direction.
 - `git branch -D @{-1}`, not `git branch -D -` — `git branch -D -` does not work; `@{-1}` is what `-` expands to elsewhere.
 
-For an `infra/` or `packages/core/` alert, add `pnpm exec tsc --noEmit -p infra` to the gate line — the four gates do not read `infra/`, so without it a `pg` or `@aws-sdk/*` bump merges unverified. The install above already covers those trees: they are workspace members.
+`pnpm gates` includes `tsc --noEmit -p infra`, which the root typecheck does not cover, so a `pg` or `@aws-sdk/*` bump is typechecked too. The install above already covers those trees: they are workspace members.
 
 ## Without a PR
 

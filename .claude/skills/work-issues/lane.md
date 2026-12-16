@@ -48,7 +48,7 @@ One attempt. If the permission layer refuses it, do not retry or rephrase: go on
 
 ## Gates
 
-`pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm format:check`, each as its own command read by its own exit code, never through a pipe. `pnpm exec tsc --noEmit -p infra` from the root as well when `infra/` or `packages/` changed. Report each gate once, with the exit code of its last run on the final tree; a failure you fixed shows in that gate's `output`, not as a second entry.
+`pnpm gates` runs lint, typecheck, test, `format:check` and `tsc --noEmit -p infra` together and prints each one's exit code; a clean tree that already passed today under the same inputs is reported reused. Commit before you run it: a tree that moves during the run is red, and a dirty tree is never reused. Report each gate once, from the table of its last run on the final tree; a failure you fixed shows in that gate's `output`, not as a second entry.
 
 ## Browser
 

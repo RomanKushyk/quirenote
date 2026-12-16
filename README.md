@@ -13,7 +13,7 @@ React 19 · Vite · TypeScript · Tailwind 4 · TanStack Query · Radix UI · vi
 ```sh
 pnpm install
 pnpm dev                                                    # http://localhost:3300
-pnpm lint && pnpm typecheck && pnpm test && pnpm format:check
+pnpm gates                                                  # lint, typecheck, test, format:check, infra tsc
 ```
 The portfolio lives on the server, so the app needs an account: `pnpm dev` proxies `/relay` to the dev API, and a signed-in account that has no data opens to an empty portfolio that nothing seeds. `/settings → Data` imports a backup or erases the data; `navigation-map.md` says how to import the reference seed.
 

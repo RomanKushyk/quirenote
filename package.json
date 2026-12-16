@@ -12,10 +12,11 @@
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/root.tsbuildinfo",
     "openapi": "tsx infra/scripts/generate-openapi.ts",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "gates": "tsx scripts/gates.ts"
   },
   "dependencies": {
     "@fontsource/google-sans": "^5.3.1",

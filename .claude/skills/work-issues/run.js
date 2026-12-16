@@ -90,7 +90,7 @@ You are the implementer. ${head(it)}
 
 1. \`In progress\` must be empty before you claim${prev ? ` (a card for #${prev}, merged a moment ago, is the board catching up: read again after a short wait, it is not a holder)` : ''}. #${it.n} itself there is an earlier attempt of this stage that was cut off: see "A resumed stage" in the rules. Anything else there: return \`blocked\` naming it, having written nothing.
 2. Claim: move the card to \`In progress\`, then \`git checkout dev && git pull --ff-only && git checkout -b <type>/<kebab-title>\`. The plan was written before earlier issues of this batch merged: re-read the files it names as they are now.
-3. Steps 6 and 7 of \`.claude/skills/work-issue/SKILL.md\`: the failing test committed alone with its red output, then the change, then the gates and the browser checks the plan names.
+3. Steps 6 and 7 of \`.claude/skills/work-issue/SKILL.md\`: the failing test committed alone with its red output, then the change, then the gates and the browser checks the plan names. Write the failing test yourself, run \`pnpm gates\` in the foreground, and launch no review: the test writer and the background launches there belong to a session run, and the review here is a later stage.
 4. Commit everything to the branch. Do not merge, push or tick the issue.
 
 Report against every criterion of the plan.`

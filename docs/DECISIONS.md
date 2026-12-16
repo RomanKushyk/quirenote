@@ -2688,7 +2688,10 @@ the owner names no issue, its topmost `Ready` card with no open blocker the pick
 triage, a planned epic and a version cut, and an unnamed pick takes the board as it stands. An issue
 is read, explored and planned in plan mode, every plan item tied to a criterion and naming its
 check, and the plan is approved before the first write for it — the board move, the branch —
-however small the diff. Delete, never archive; a figure lives in a test or not at
+however small the diff. Inside an issue the session is the one writer: a Sonnet test writer drafts
+the failing tests from the criteria alone while the session writes nothing, the review and the
+checks of its claims only read, and the gates, the review and the browser check start together on
+the committed change. Delete, never archive; a figure lives in a test or not at
 all; `CLAUDE.md` is rules.
 **Why.** A task list in two places disagrees with itself. An issue with no milestone has no place in
 that order, and the sort decays one triage at a time; an observation waits for its day, not its
@@ -2697,9 +2700,17 @@ board's topmost `Ready` card with no open blocker, where a pass by label could t
 it; the rewrites after the events that change the order keep it current, and a drag between them
 is the owner's choice, which a rewrite before every pick would undo. A triaged issue is
 criteria, not a diff, and the gap between the two is cheaper to close in a ten-line plan than in a
-finished change, and nothing claimed or branched before that plan has to be undone. A figure
+finished change, and nothing claimed or branched before that plan has to be undone. Agents side by
+side pay where they read and judge; writers side by side act on implicit decisions that conflict
+(Cognition, "Don't Build Multi-Agents"), and Anthropic finds coding has fewer truly parallel parts
+than research. A test written apart from the code is not shaped by it (ISTQB CTFL 1.5.3; AgentCoder's
+ablation); a model of the same family shares blind spots (Knight and Leveson's coincident failures),
+so the session still reads and completes the tests. A figure
 written into prose goes stale in silence and passes every gate; a test fails.
-**Rejected.** Jira or ticket keys: one person, no board. · A `Backlog` milestone: it holds exactly
+**Rejected.** A change split across parallel implementers, parallel fixers, or the best of several
+attempts: at one issue's size coordination costs more than it saves, and best-of-N buys a little
+quality for a second run's tokens and no time. · Several issues at once: the review, the fixes and
+the merges do not overlap, so the trial saved little end to end and spent a review round more. · Jira or ticket keys: one person, no board. · A `Backlog` milestone: it holds exactly
 the issues nobody has ordered. · A pick-order file in the repository: a closed issue stays in it
 until the next rewrite, where a closed card leaves its column by itself. · Documentation ratchets:
 a guard bumped on every routine edit is a rehearsal for bumping it unread. · Skipping the plan for
@@ -2710,8 +2721,15 @@ holding, the way "too small to review" did.
 **Decision.** `/code-review` runs on the whole branch diff before every squash-merge, documentation
 included; findings are fixed, or declined in the squash commit body with the reason. One round is
 the norm and three is the cap; a fourth means the branch is wrong, so a root-cause comment on the
-issue comes first. The gates are lint, typecheck, test and `format:check`, which skips Markdown on
-purpose, plus `tsc --noEmit -p infra` when `infra/` or the domain package changes. A site that
+issue comes first. The gates are lint, typecheck, test, `format:check`, which skips Markdown on purpose,
+and `tsc --noEmit -p infra`, run together by `pnpm gates`, each read by its own exit code. A green
+run is recorded only from a committed, clean tree, and an edit during such a run makes it red; it is
+reused under the same tree, ignored files (a whole ignored directory and any `.claude/` aside), Node,
+installed packages, gate environment, owner's workbooks and day. A dirty tree's run is never reused,
+and a second edit to a file it already changed goes unseen, so the session commits before it runs
+the gates. The gates read the live tree, so an edit undone before a run ends is not seen: nothing
+writes to the tree while they run, and the review beside them is read-only. Both typechecks
+keep their caches under `node_modules/.cache`; lint and Prettier keep none. A site that
 DISPATCHES on a transaction type answers for every type or it does not compile, and a suite iterates
 a `Record<TxType, …>` rather than a literal array; `unnamedType` returns its fallback rather than
 throwing, that arm being reachable by a row an unmigrated store still holds. A CloudFormation
@@ -2736,7 +2754,12 @@ one test sends such a request to keep the option live. `src/lib/writes.test.ts` 
 user API the same way, which applies the ops with core's schemas and merge patch, a request landing
 whole or not at all, so that a list the builders make is read back from the day or the export.
 **Why.** These documents carry figures, contracts and instructions no type checker reads, and a gate
-whose verdict moves with whether an agent happens to be running is not a gate. `toJS()` discards an
+whose verdict moves with whether an agent happens to be running is not a gate. Bazel and Nx reuse a
+result only when every input hashes the same: untracked and ignored files are inputs because census
+tests walk the directories and Vite loads `.env*` into the suite, the owner's workbooks because a
+local suite reads them, and the day because tests read the clock. ESLint's cache key leaves out the
+version of a plugin that declares none, and Prettier's holds neither its plugins nor the stylesheet
+the Tailwind plugin sorts by, so after a bump a cached pass can be the old version's. `toJS()` discards an
 unknown tag and keeps the scalar, so a `!GetAtt` and a literal spelt the same way are one value to a
 parsed template. A pattern over SQL re-derives a grammar it never finishes: each construct it learns
 to skip, a nested query or a quoted name, is one more it can misread. A PGlite keeps the memory it
@@ -2758,7 +2781,9 @@ under Vitest's it polls on a clock nothing advances. Vitest's guide recommends M
 shows `onUnhandledRequest: 'error'`, which halts a request no handler names; the test that sends one
 fails under a version that renames the option, where the request would otherwise go through.
 **Rejected.** Exempting a one-line docs branch: "too small to review" drifts to the size of whatever
-the author is holding. · Asking the planner (`EXPLAIN` in PGlite) which sort keys are expressions:
+the author is holding. · `vitest related` or `--changed` as a gate: they follow imports, and much
+of the suite reads files as text. · Sharding the suite on one machine: it steps around the worker
+cap below. · Asking the planner (`EXPLAIN` in PGlite) which sort keys are expressions:
 `SELECT DISTINCT` and `count(DISTINCT …)` sort on expressions by design, so every query would need
 an approved plan to compare against. · A cluster, or a `clone()`, per test: each keeps its memory. ·
 Refusing a built-in edited in place by hashing every catalogue row: every row `initdb` made would

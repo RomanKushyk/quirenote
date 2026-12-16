@@ -14,19 +14,21 @@ Progress, copied and ticked as you go:
 - [ ] 3 Working tree and branch state read
 - [ ] 4 Code explored, choices researched, one question round, plan approved
 - [ ] 5 Issue claimed, branch ready
-- [ ] 6 Failing test committed alone, then the change
-- [ ] 7 Gates green, UI verified, evidence shown
+- [ ] 6 Test writer's red tests read and completed, committed alone, then the change
+- [ ] 7 Gates, review and UI check started together on the commit; gates green, UI verified, evidence shown
 - [ ] 8 Reviewed within the cap
 - [ ] 9 Criteria ticked, squash-merged, dev pushed
 ```
 
-Three things run through every step.
+Four things run through every step.
 
 **Nothing of the issue's is written before the plan is approved.** Steps 1 to 4 move no card, change no status and touch nothing in the working tree, so they run in plan mode: `EnterPlanMode` first, `ExitPlanMode` with the plan last, and the first write for the issue — the board move, the branch — comes after approval. A triaged issue is criteria, not a diff, and the gap between the two is cheaper to close in a ten-line plan than in a finished change. A harness with no plan mode gets the plan in chat and waits for an explicit yes.
 
 **One question round.** Everything the issue, the tree and the code leave open goes to the owner together, once, inside plan mode. A choice the issue leaves open — a package, an approach, a default, a number — is researched before it is asked or made: standards, the tool's documentation and installed source, how mature projects do it, each option carrying its source. An option list built from the codebase alone is an opinion and invites a second round.
 
 **The criteria are the contract.** Every plan item ties to an acceptance criterion and names its check. An item with no criterion is scope creep or a missing criterion; the plan says which.
+
+**One writer.** Helpers read, judge, and write only the test files they are handed while this session writes nothing; every other edit and every commit is this session's. Agents side by side help where they read and judge; side-by-side writers act on implicit decisions that conflict, so a change is never split across them, nor its fixes.
 
 `GH_CONFIG_DIR="$HOME/.quirenote/gh-config"` on every `gh` call. `set_status` comes from the helper block in `triage-issue/SKILL.md`, `facts` from `order-milestone/SKILL.md`; shell state does not survive between tool calls, so source what a call needs.
 
@@ -79,6 +81,7 @@ A resume, or a confirmed branch: read `git log origin/dev..<branch>` and its dif
    > 3. ...
    > n. [a step no criterion asks for] (no criterion: the claim and branch | docs the change needs | a criterion the issue lacks — say which)
    > Files: `...`
+   > Test writer: [the items whose failing tests Step 6's test writer drafts, and the test files it may write; or none, and why: docs, a skill, a browser-only criterion]
    > Not doing: [out of scope, the other slices of a split, already done]
    > Research: [choice → the source opened and what it says; or the search run and that it found no practice]
    > Answers: [what the round settled]
@@ -98,15 +101,27 @@ A resume checks its branch out and rebases on `origin/dev` (local `dev` was only
 
 ## Step 6: Failing test first, then the change
 
+**The test writer drafts the red tests.** For the items the plan's `Test writer:` line names, one `Agent` on `model: "sonnet"`, in the background, writes the failing tests from the criteria alone, before any line of the change exists. Its prompt carries the plan file's path, the acceptance criteria word for word, the names the plan fixes (files, exports, signatures, fixtures) and the test files it may write, and these rules: write those files and nothing else; no `git` write, no `checkout`, `restore` or `stash`; run only those test files; return the red output and, per criterion, the test that pins it. While it runs, this session reads the code it will change and writes nothing. A test written apart from the code is not shaped by it (ISTQB CTFL 1.5.3; AgentCoder's ablation), but a model of the same family shares blind spots (Knight & Leveson's coincident failures), so this session then reads every test, adds what a criterion still lacks, and runs them red itself.
+
 The failing test is committed alone, its red output shown. Then the change, surgical: every changed line traces to a plan item, existing patterns are followed, and a refactoring is proposed out loud or not done. A requirement that forks mid-way is one more question with researched options, not a guess. A comment says why in one or two lines; history, dates and measurements come out of the comments you touch. `docs/DECISIONS.md` is rewritten in place when a decision changed, `navigation-map.md` when a route's values changed.
 
-## Step 7: Gates and evidence
+## Step 7: Gates, review and the UI check, together
 
-`pnpm lint && pnpm typecheck && pnpm test && pnpm format:check`, each read by its own exit code, never through a pipe; `pnpm exec tsc --noEmit -p infra` from the root when `infra/` or `packages/` changed. UI: the running dev server (check the port before starting one), the chrome-devtools MCP, desktop and 360, each criterion looked at. Report results as they came out, failures included, with the output or the screenshot; a check that could not run is reported as not run.
+The change is committed before any check starts: the review reads a commit, and `pnpm gates` calls a tree that moves under it red. `pnpm typecheck` runs first; it is cached, and no review is spent on code that does not compile. Then three at once:
+
+- **`pnpm gates`**, with `run_in_background`: lint, typecheck, test, `format:check` and `tsc --noEmit -p infra` together, each with its own exit code and its log under `node_modules/.cache/gates/`. A clean tree that passed under the same inputs today is reported reused, not run again.
+- **Step 8's review round**, launched in the background on that commit.
+- **The UI check**, by this session: the running dev server (check the port before starting one), the chrome-devtools MCP, desktop and 360, each criterion looked at. One browser serves one user, so it is never handed to a helper.
+
+Nothing is written to the tree until all three have reported; a fix the gates or the browser call for joins the review's fixes. Report results as they came out, failures included, with the output or the screenshot; a check that could not run is reported as not run.
 
 ## Step 8: Review
 
-`/code-review` on the branch diff, launched through an Agent on `opus` — a review does not run on this skill's model. Fix, or decline in writing in the squash body. A second or third round only when a fix changed behaviour in `packages/core/**`, `src/lib/repository.ts`, `infra/**`, `.github/workflows/**`, or a defect class surfaced. Three is the cap; a fourth wanted means the branch is wrong: a root-cause comment on the issue first, then split or redesign, no merge before that comment exists. A fix that keeps failing review is a heuristic: before offering patch, merge or redesign, research the principled tool (the repo's own precedents included) and prototype it against every finding.
+`/code-review` on the branch diff at that commit, launched through an Agent on `opus` in the background — a review does not run on this skill's model. Its args carry the ban, so the skill's own subagents get it too: no `git checkout`, `restore`, `stash`, `apply`, `add` or `commit`; another ref is read with `git show <ref>:<path>`; a replacement is quoted, never applied. Only this launch names the review skill; a helper's prompt never does.
+
+A finding that asserts a fact — what a tool prints, what a test does without the change, a figure — goes to a read-only `Agent` on `model: "sonnet"`, one per finding, all launched together. It reads files, `git show <ref>:<path>`, the installed package's source and one documentation page; it runs no test, edits nothing and checks nothing out, and returns holds, does not hold or needs a run, with what it read. A run — a counterfactual — is this session's, one at a time once the round is in. A finding about structure is acted on as it stands. Every helper reports before the first fix is written, and this session alone writes the fixes, commits them, then runs `pnpm gates` again.
+
+Fix, or decline in writing in the squash body. A second or third round only when a fix changed behaviour in `packages/core/**`, `src/lib/repository.ts`, `infra/**`, `.github/workflows/**`, or a defect class surfaced. Three is the cap; a fourth wanted means the branch is wrong: a root-cause comment on the issue first, then split or redesign, no merge before that comment exists. A fix that keeps failing review is a heuristic: before offering patch, merge or redesign, research the principled tool (the repo's own precedents included) and prototype it against every finding.
 
 ## Step 9: Done, merge
 
