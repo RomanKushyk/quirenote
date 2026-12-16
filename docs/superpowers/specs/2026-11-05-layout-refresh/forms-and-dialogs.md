@@ -145,6 +145,79 @@ Wave 16 settles all three ([dialog-buttons-and-radii.md](dialog-buttons-and-radi
 - At 360 the asset form keeps its field pairs side by side, so «Раз на півроку» truncates. The record says pairs "stack at narrow widths; the form fits 360px unclipped".
 - In dark the scrim (the page colour at 64 %) barely dims a dark page.
 
+## Wave 43: the import's safety backup becomes a box in the footer, ticked on every open
+
+Brief #802, on the issue. The import preview downloaded `quirenote-before-import-<date>.json` on every press, said so in one muted line, and offered no way to decline it. The owner asked for the backup to be optional and on by default. The owner ruled that the box is ticked on every open and nothing is remembered: Microsoft's "safest … value by default" and NN/g's *The Danger of Defaults*. Four steps settled it, drawn on the live preview. #801 builds it.
+
+It amends K2's "Used by" line ([controls-and-overlays.md](controls-and-overlays.md#signed)), which points here. It overturns no other signed line. Wave 8 never drew the import dialog, so the safety backup's line had no spec line. Nothing else in the preview changes: the banner, the diff, the warnings, the settings opt-in and the buttons stay as built.
+
+### Renders
+
+The preview at 1280, ticked and unticked, in both themes, for a file that carries settings and one that does not, and English.
+
+![The import preview at 1280: dark and light, ticked and unticked, with and without settings, and English](renders/w43f1.jpeg)
+
+At a true 360, the same states.
+
+![The import preview at 360: dark and light, ticked and unticked, with and without settings](renders/w43f2.jpeg)
+
+The rounds: [step 1, the place](renders/w43s1.jpeg); [step 2, the label and helper](renders/w43s2.jpeg); [step 3, the unticked state](renders/w43s3.jpeg); [step 4, a done line, refused](renders/w43s4.jpeg).
+
+### Signed
+
+- **Where (step 1, P3).** The box stands in the footer band, its own row above the buttons; the row's `p-2` box ends 12 above them. The footer never scrolls, so the box is in view on open at 360, where the body scrolls and a box in it would sit below the fold. At md and up the footer band reads as before, with the row above the buttons.
+- **The box.** It is K2 as built: 16 at r4, a 1 px `field-border` edge on `page`, and when on, an `accent` fill and edge with a 10 `accent-fg` check. The row is the settings opt-in's own anatomy: a `<label>` row with `p-2`, r12 and the `page` 60 % hover. Its label is `text-body` in `ink`, with a `text-small` `muted` helper 3 below. The box is ticked on every open, the settings opt-in stays unticked, and neither is remembered.
+- **The copy (step 2, the owner's label with R1).**
+
+  | | uk | en |
+  | --- | --- | --- |
+  | Label | «Зберегти резервну копію даних» | "Save a backup of your data" |
+  | Helper | «Файл quirenote-before-import-<дата>.json завантажиться, перш ніж щось буде замінено.» | "quirenote-before-import-<date>.json downloads before anything is replaced." |
+  | Unticked | «Поточні дані буде втрачено.» | "Your current data will be lost." |
+
+- **The helper never changes (step 3).** It describes the option in both states. An unticked box raises a separate warning in its own line under the helper: a 12 `TriangleAlert` in `warn` with the sentence in `ink`, `text-small`, a 5 gap. This is the app's glyph-and-word sentence line, the one RunLog's `Stale` line draws (`src/screens/archive/RunLog.tsx`). The slot is the `role="status"` element and is always rendered, so the region exists before the warning appears in it, as sign-in's held line does.
+- **The warning's line is held (step 3, W1).** The slot keeps its height while the box is ticked and stays empty. Toggling the box moves nothing: neither button and nothing above them, at 1280 and 360, in both languages, with a file that carries settings and one that does not. Measured on the renders. The cost is one empty line above the buttons while the box is ticked.
+- **No "downloaded" line (step 4).** The press shows «Заміна…» as before. The dialog says nothing about the download, so it never reports a result while the import is still under way.
+- **While pending.** The box is disabled and the row takes the settings row's `opacity-70` and `pointer-events-none`.
+- **What it does.** Ticked, the press reads the export again, compares the tag, downloads the backup and then commits, as today. A backup that fails stops the import with the failure toast. Unticked, the press reads and compares the same way, skips the download, and commits. Toggling writes nothing.
+- **Motion.** The warning fades in and out over 200 ms on `ease-soft`, and its slot never changes height. K2 keeps its `transition-control` and the check's fade. The global reduced-motion kill-switch makes both instant.
+- **The two opt-ins are not grouped.** They stand apart, one in the body and one in the footer, with no legend and no box around them.
+
+### Rejected
+
+- **Step 1.**
+  - P1, under the settings row where today's line stands: at 360 it is the body's last item, below the fold on open.
+  - P2, above the settings row: also below the fold at 360, and it pushes the settings row down.
+- **Step 2.** L1 «Спершу завантажити копію поточних даних», L2 «Спершу завантажити страхувальну копію» and L3 «Зберегти копію поточних даних». The owner wrote the label. With it, R2 «Ваші поточні дані — …» and R3 «Завантажується як …» lost to R1, which says what happens and when.
+- **Step 3, a helper that swaps.** U1, U3 and U4 rewrote the helper when the box was unticked. The owner refused the swap itself: a description that changes with the state reads as a flipped label. The warning comes as an element of its own.
+- **Step 3, W2 and W3.**
+  - W2, a third «!» item in the warnings block: it moved both buttons at 1280 when the box was toggled, and at 360 it sits in the scrolled body, out of view and far from the box.
+  - W3, a warning line that takes space only when shown: it moved both buttons at 1280.
+- **Step 4, a done line.** D1 (a muted check), D2 (the toast's circle-check) and D3 (the line with the file name) each reported the download while «Заміна…» was still running, a result shown before the import has finished.
+
+### Settled by research
+
+- **On by default, never remembered.** This is the owner's ruling (above). Hexagon I-Configure's restore keeps "Keep backup of the current Project data" on by default. Kaspersky's vault reset says "By default, this checkbox is selected". Home Assistant's remembered "Backup preference when updating" was weighed and declined.
+- **A positive label.** Microsoft's check boxes: "Use positive phrasing."
+- **No legend for the two boxes.** Microsoft: "A group of check boxes is used for independent choices", and "Reconsider using group boxes … this often results in unnecessary screen clutter". W3C H71: "A set of radio buttons or checkboxes is related when they all submit values for a single named field." These two submit to different things.
+- **The helper names the file.** Six of the nine products read name the backup's file or location: Hexagon, Kaspersky, PrestaShop, KeePassXC, Money Manager Ex and Visual Studio.
+- **The warning's tone.** deceptive.design defines confirmshaming as "The user is emotionally manipulated into doing something that they would not otherwise have done". The sentence states the consequence and nothing more. GOV.UK's warning text is for "legal consequences of an action, or lack of action".
+- **The warning is a status.** WCAG 2.2's *status message* is a "change in content that is not a change of context", so it is announced without taking focus (SC 4.1.3).
+
+### Implementation checks
+
+- #801:
+  - The box is K2's `Checkbox` inside a `<label>` in `DialogFooter`, before `DialogActions`.
+  - The helper uses the settings row's classes and keeps today's `[overflow-wrap:anywhere]`, so the long file name wraps at 360 instead of being clipped by the footer, which does not scroll. The slot is the always-rendered `role="status"` element; the warning inside it is `visibility`-hidden while ticked, never `display: none`, so the slot holds its height.
+  - Today's muted line with the `Download` glyph goes. With it go `safetyBackupLine` in `import-labels.ts`, `importing.safetyBackupPending` and `safetyBackupDone` in `messages.ts`, and the `backedUp` state that fed only that line.
+  - `messages.ts` gains the label, the helper and the warning in both languages; `messages.test.ts` holds the parity.
+  - The failure toast (`safetyFailed`) takes the label's term in both languages: «резервна копія», "backup". The Settings Import row's helper takes it too («…страхувальна копія завантажується автоматично», "…a safety backup downloads automatically"), and says the backup can be declined.
+  - In the chrome-devtools MCP at 1280 and 360, both themes and both languages: toggling the box moves neither button.
+  - The decision and the routes this reverses, rewritten in #801:
+    - `docs/DECISIONS.md` *Persistence today*'s import sentence, "after a safety backup … that cannot be cancelled", and *Cloud target*'s safety-backup sentence;
+    - `navigation-map.md`'s */settings* Data → Import row ("an automatic safety backup"), checkpoint 23 (the safety-backup line) and the export → erase → import recipe ("A safety backup lands in Downloads");
+    - the SAFETY FIRST header comment in `ImportDialog.tsx`.
+
 ## Перенесено
 
 Rules that no code, test or decision records: of the re-authentication and deletion dialogs on /profile, the asset and transaction forms and their field edges, Settings with its appearance, its Data card with the import's drop zone, and the import dialog, and the targets on /allocation.

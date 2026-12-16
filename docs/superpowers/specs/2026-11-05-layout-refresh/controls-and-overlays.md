@@ -31,6 +31,7 @@ The nested container (S1): the quick-create inside «Транзакція», sta
   - Focus: wave 17's F2 ring; Space toggles; the box and the check each hold 3:1.
   - Used by the coupon card's reinvest and the import opt-in.
     - *Amended by wave 40: the passkey offer's «Більше не питати» uses it too ([signed-out.md](signed-out.md#wave-40-a-box-that-stops-the-passkey-offer)).*
+    - *Amended by wave 43: the import's safety backup uses it too, ticked on every open ([forms-and-dialogs.md](forms-and-dialogs.md#wave-43-the-imports-safety-backup-becomes-a-box-in-the-footer-ticked-on-every-open)).*
 - **The quote row's offer (O1, the dashed pill).**
   - 11 px `ink` in a 1 px dashed `field-border` pill, r7, padding 4 / 12, with `TAP_44`; hover: the dash `ink` over `page`.
   - Stale: the dash and the words in `warn` («Взяти 4 377,67 (станом на 25.07)?»).
