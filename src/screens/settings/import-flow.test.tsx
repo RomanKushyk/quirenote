@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
-// The import over the API, driven through the row and its dialog (*Cloud target*): the safety backup
-// comes from the API's export and goes to the browser before anything is staged, the diff is the
-// file against what the API holds now, and a dataset that moved since the person looked is shown
-// again, not replaced behind their back. A rejected file sends nothing.
+// The import over the API, driven through the row and its dialog (*Cloud target*): the safety backup,
+// which the dialog's box keeps ticked unless the person clears it, comes from the API's export and
+// goes to the browser before anything is staged, the diff is the file against what the API holds
+// now, and a dataset that moved since the person looked is shown again, not replaced behind their
+// back. A rejected file sends nothing.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { toast } from 'sonner';
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildBackup } from '@quirenote/core/backup/json';
 import { buildSeedBackup } from '@quirenote/core/seed';
+import { todayIso } from '@quirenote/core/dates';
 import type { Asset, Transaction } from '@quirenote/core/types';
 import { fakeApi, type FakeApi } from '../../__fixtures__/fake-api';
 import { uk } from '../../i18n/messages';
@@ -57,6 +60,7 @@ vi.mock('../../lib/download', () => ({
 afterAll(() => vi.unstubAllGlobals());
 
 const { ImportRow } = await import('./ImportRow');
+const { saveTextFile } = await import('../../lib/download');
 const { session } = await import('../../auth/app');
 const { useSettings } = await import('../../state/settings');
 
@@ -81,6 +85,8 @@ beforeEach(async () => {
     { today: TODAY },
   );
   saved.length = 0;
+  // Back to the stub above, calls and any one-off answer a failed test left unspent.
+  vi.mocked(saveTextFile).mockReset();
   await session.restore();
 });
 afterEach(() => {
@@ -105,6 +111,12 @@ function mount() {
 }
 
 const confirm = () => screen.findByRole('button', { name: uk.importing.preview.confirm });
+const cancel = () => screen.getByRole('button', { name: uk.importing.preview.cancel });
+// The dialog holds two boxes when the file carries settings, so each is found by its label.
+const checkbox = (label: string) =>
+  screen.getByRole('checkbox', { name: (name) => name.startsWith(label) }) as HTMLInputElement;
+const backupBox = () => checkbox(uk.importing.preview.backupOptIn);
+const dialogGone = () => waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 const requests = (method: string, prefix: string) =>
   api.seen.filter((r) => r.method === method && r.path.startsWith(prefix));
 
@@ -358,7 +370,7 @@ describe('confirming', () => {
     await pick(fileOf(JSON.stringify({ ...SEED, settings: { currency: 'USD' } })));
     expect(await screen.findByText(uk.importing.settingsOptInHelper('$ USD'))).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(checkbox(uk.importing.preview.settingsOptIn));
     fireEvent.click(await confirm());
 
     await waitFor(() => expect(useSettings.getState().defaultCurrency).toBe('USD'));
@@ -436,5 +448,155 @@ describe('confirming', () => {
     fireEvent.click(await confirm());
     await waitFor(() => expect(api.rows.assets).toHaveLength(4));
     expect(api.rows.transactions).toHaveLength(25);
+  });
+});
+
+// forms-and-dialogs.md § Wave 43: the safety backup is a box in the footer, ticked on every open and
+// remembered nowhere, so one import can decline it and the next starts safe again.
+describe('the safety backup box', () => {
+  const open = async () => {
+    const view = mount();
+    await view.pick(fileOf());
+    await screen.findByRole('alertdialog');
+    return view;
+  };
+
+  it('is ticked on every open, also after it was cleared, cancelled and the same file picked again', async () => {
+    const { pick } = mount();
+    const file = fileOf();
+    await pick(file);
+    await screen.findByRole('alertdialog');
+    expect(backupBox().checked).toBe(true);
+
+    fireEvent.click(backupBox());
+    expect(backupBox().checked).toBe(false);
+    fireEvent.click(cancel());
+    await dialogGone();
+
+    await pick(file);
+    await screen.findByRole('alertdialog');
+    expect(backupBox().checked).toBe(true);
+  });
+
+  it('names in its helper the file the press then downloads', async () => {
+    await open();
+    const stem = `quirenote-before-import-${todayIso()}`;
+    expect(screen.queryByText(uk.importing.preview.backupOptInHelper(stem))).toBeTruthy();
+
+    fireEvent.click(await confirm());
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].name).toBe(`${stem}.json`);
+  });
+
+  // The hook answers false for a refusal and for a throw alike, so both are pinned.
+  it.each([
+    ['the browser does not take it', async () => 'cancelled' as const],
+    [
+      'saving it throws',
+      async () => {
+        throw new Error('disk full');
+      },
+    ],
+  ])('replaces nothing when ticked and %s', async (_, outcome) => {
+    const toastError = vi.spyOn(toast, 'error');
+    onTestFinished(() => toastError.mockRestore());
+    await open();
+    expect(backupBox().checked).toBe(true);
+    vi.mocked(saveTextFile).mockImplementationOnce(outcome);
+
+    fireEvent.click(await confirm());
+
+    // The press has settled once the button reads its idle word again, on the same difference.
+    expect(await confirm()).toBeTruthy();
+    expect(saveTextFile).toHaveBeenCalledTimes(1);
+    expect(toastError).toHaveBeenCalledWith(uk.importing.toast.safetyFailed);
+    expect(requests('POST', '/imports')).toEqual([]);
+    expect(api.rows.assets).toHaveLength(2);
+    expect(api.rows.transactions).toHaveLength(2);
+  });
+
+  it('sends no download and commits the import when it is cleared', async () => {
+    await open();
+    fireEvent.click(backupBox());
+
+    fireEvent.click(await confirm());
+
+    await waitFor(() => expect(api.rows).toEqual(seedRows()));
+    expect(saveTextFile).not.toHaveBeenCalled();
+    expect(saved).toEqual([]);
+    expect(requests('POST', '/imports/')).toHaveLength(1);
+  });
+
+  it('shows the diff again, and replaces nothing, when it is cleared and the dataset moved since the pick', async () => {
+    await open();
+    fireEvent.click(backupBox());
+    api.rows.transactions.push(SEED.transactions[2] as Transaction);
+    api.version += 1;
+
+    fireEvent.click(await confirm());
+
+    expect(await screen.findByText(uk.importing.warning.dataMoved)).toBeTruthy();
+    expect(requests('POST', '/imports')).toEqual([]);
+    expect(saved).toEqual([]);
+    expect(api.rows.transactions).toHaveLength(3);
+
+    // The difference shown again keeps the person's choice: confirmed now, it commits with no download.
+    expect(backupBox().checked).toBe(false);
+    fireEvent.click(await confirm());
+    await waitFor(() => expect(api.rows).toEqual(seedRows()));
+    expect(saveTextFile).not.toHaveBeenCalled();
+  });
+
+  it('leaves the dataset byte-identical when it is toggled and the dialog cancelled', async () => {
+    await open();
+    const before = structuredClone(api.rows);
+    const version = api.version;
+
+    fireEvent.click(backupBox());
+    expect(backupBox().checked).toBe(false);
+    fireEvent.click(cancel());
+    await dialogGone();
+
+    expect(api.seen.every((r) => r.method === 'GET')).toBe(true);
+    expect(api.rows).toEqual(before);
+    expect(api.version).toBe(version);
+    expect(saved).toEqual([]);
+  });
+
+  it('is disabled while the import is pending', async () => {
+    await open();
+    expect(backupBox().disabled).toBe(false);
+    // A download that never answers holds the press in its pending state.
+    vi.mocked(saveTextFile).mockImplementationOnce(() => new Promise(() => {}));
+
+    fireEvent.click(await confirm());
+
+    await waitFor(() => expect(backupBox().disabled).toBe(true));
+  });
+
+  // jsdom computes no style, so the drawn line's held room is pinned by its `invisible` class; the
+  // region announces text inserted into it, and the box's name never takes the warning in.
+  it('keeps the loss warning in an always-present status slot, hidden while ticked and shown when cleared', async () => {
+    await open();
+    const p = uk.importing.preview;
+    // jsdom has no block layout, so the label and helper join with no space between them.
+    const name = `${p.backupOptIn}${p.backupOptInHelper(`quirenote-before-import-${todayIso()}`)}`;
+    const label = backupBox().closest('label')!;
+    const slot = label.nextElementSibling as HTMLElement;
+    expect(slot.getAttribute('role')).toBe('status');
+    const drawn = within(label).getByText(p.backupLost);
+
+    expect(screen.getByRole('checkbox', { name })).toBe(backupBox());
+    expect(drawn.closest('.invisible')).not.toBeNull();
+    expect(slot.textContent).toBe('');
+    fireEvent.click(backupBox());
+    expect(slot.isConnected).toBe(true);
+    expect(drawn.closest('.invisible')).toBeNull();
+    expect(slot.textContent).toBe(p.backupLost);
+    expect(screen.getByRole('checkbox', { name })).toBe(backupBox());
+    fireEvent.click(backupBox());
+    expect(drawn.closest('.invisible')).not.toBeNull();
+    expect(slot.textContent).toBe('');
   });
 });

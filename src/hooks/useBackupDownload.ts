@@ -1,6 +1,6 @@
 // One backup-download path for every Settings surface that offers it: the Data-card
 // button, the destructive dialogs' "Download backup first" CTA and the import's
-// automatic pre-import safety backup. GET /state → buildBackup → lib/download.
+// pre-import safety backup. GET /state → buildBackup → lib/download.
 // Resolves true only when the file actually reached the disk, so a CTA can flip to
 // its success label and the import can refuse to start when the safety backup could
 // not be created.

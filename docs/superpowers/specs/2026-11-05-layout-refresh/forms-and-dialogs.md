@@ -176,6 +176,7 @@ The rounds: [step 1, the place](renders/w43s1.jpeg); [step 2, the label and help
   | Unticked | «Поточні дані буде втрачено.» | "Your current data will be lost." |
 
 - **The helper never changes (step 3).** It describes the option in both states. An unticked box raises a separate warning in its own line under the helper: a 12 `TriangleAlert` in `warn` with the sentence in `ink`, `text-small`, a 5 gap. This is the app's glyph-and-word sentence line, the one RunLog's `Stale` line draws (`src/screens/archive/RunLog.tsx`). The slot is the `role="status"` element and is always rendered, so the region exists before the warning appears in it, as sign-in's held line does.
+  - *Overturned by [Built by #801](#built-by-801-the-status-is-a-hidden-sibling) for the status: the drawn line stays as signed, and the region is a separate element.*
 - **The warning's line is held (step 3, W1).** The slot keeps its height while the box is ticked and stays empty. Toggling the box moves nothing: neither button and nothing above them, at 1280 and 360, in both languages, with a file that carries settings and one that does not. Measured on the renders. The cost is one empty line above the buttons while the box is ticked.
 - **No "downloaded" line (step 4).** The press shows «Заміна…» as before. The dialog says nothing about the download, so it never reports a result while the import is still under way.
 - **While pending.** The box is disabled and the row takes the settings row's `opacity-70` and `pointer-events-none`.
@@ -209,6 +210,7 @@ The rounds: [step 1, the place](renders/w43s1.jpeg); [step 2, the label and help
 - #801:
   - The box is K2's `Checkbox` inside a `<label>` in `DialogFooter`, before `DialogActions`.
   - The helper uses the settings row's classes and keeps today's `[overflow-wrap:anywhere]`, so the long file name wraps at 360 instead of being clipped by the footer, which does not scroll. The slot is the always-rendered `role="status"` element; the warning inside it is `visibility`-hidden while ticked, never `display: none`, so the slot holds its height.
+    - *Overturned by [Built by #801](#built-by-801-the-status-is-a-hidden-sibling) for the status.*
   - Today's muted line with the `Download` glyph goes. With it go `safetyBackupLine` in `import-labels.ts`, `importing.safetyBackupPending` and `safetyBackupDone` in `messages.ts`, and the `backedUp` state that fed only that line.
   - `messages.ts` gains the label, the helper and the warning in both languages; `messages.test.ts` holds the parity.
   - The failure toast (`safetyFailed`) takes the label's term in both languages: «резервна копія», "backup". The Settings Import row's helper takes it too («…страхувальна копія завантажується автоматично», "…a safety backup downloads automatically"), and says the backup can be declined.
@@ -217,6 +219,14 @@ The rounds: [step 1, the place](renders/w43s1.jpeg); [step 2, the label and help
     - `docs/DECISIONS.md` *Persistence today*'s import sentence, "after a safety backup … that cannot be cancelled", and *Cloud target*'s safety-backup sentence;
     - `navigation-map.md`'s */settings* Data → Import row ("an automatic safety backup"), checkpoint 23 (the safety-backup line) and the export → erase → import recipe ("A safety backup lands in Downloads");
     - the SAFETY FIRST header comment in `ImportDialog.tsx`.
+
+### Built by #801: the status is a hidden sibling
+
+The drawn warning line is as signed: inside the row's `<label>`, under the helper, held with `visibility`. It is `aria-hidden`, and the `role="status"` element is a visually hidden sibling after the label, always rendered, with the sentence inserted when the box is cleared.
+
+- **Why not the slot as signed.** Inside the label, the status's text becomes part of the box's name once visible: accname's name from content takes "each rendered child node", and only `visibility:hidden` nodes drop out. The box's name would change with its state, which step 3 refused.
+- **Why insertion.** A region announces content added to it. web.dev's *Hiding and updating content* says toggling a descendant from hidden to shown triggers an announcement "on some screen readers", and react-aria's LiveAnnouncer appends a node instead. So the region gains the text rather than revealing it.
+- **What stays.** The row is the padded label, so its padding and the warning line toggle the box. Nothing moves: the line holds its room and the region is out of flow.
 
 ## Перенесено
 

@@ -1,14 +1,8 @@
 // The preview/diff and rejected-file report. One shell, two contents.
 //
-// SAFETY FIRST, the phase's binding doctrine: the Confirm press is the SOLE
-// write path — opening this dialog, reading its diff, toggling the checkbox and
-// cancelling all leave the dataset byte-identical. The safety backup is the
-// dataset as the API holds it, handed to the browser BEFORE `repo.replaceAll`,
-// and a safety backup that cannot be built stops the import. The diff the person
-// confirmed is the file against what the API held when they looked: where the
-// dataset has moved since, whether before the backup or at the commit, the new
-// difference is shown and nothing is replaced behind their back.
-import { AlertTriangle, Download } from 'lucide-react';
+// SAFETY FIRST (*Cloud target*): the Confirm press is the sole write path, a kept safety backup
+// lands before anything is replaced, and a dataset moved since the diff is shown again, never replaced.
+import { TriangleAlert } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -40,7 +34,6 @@ import {
   issueLine,
   problemCount,
   resultLine,
-  safetyBackupLine,
   settingsOptInHelper,
   warningSentence,
 } from './import-labels';
@@ -83,7 +76,8 @@ export function ImportDialog({
   const backup = useBackupDownload();
   const [applySettings, setApplySettings] = useState(false);
   const [pending, setPending] = useState(false);
-  const [backedUp, setBackedUp] = useState(false);
+  // Ticked on every open and never stored: `ImportRow` remounts this dialog on each pick.
+  const [keepBackup, setKeepBackup] = useState(true);
   // The difference shown: the one the row made, until the dataset is found to have moved.
   const [shown, setShown] = useState(attempt.kind === 'preview' ? attempt.diff : undefined);
   const [shownTag, setShownTag] = useState(attempt.kind === 'preview' ? attempt.etag : undefined);
@@ -107,7 +101,6 @@ export function ImportDialog({
       const next = against(state);
       setShown({ ...next, warnings: [{ code: 'data-moved' }, ...next.warnings] });
       setShownTag(state.etag);
-      setBackedUp(false);
     };
     try {
       const state = await exportState.mutateAsync();
@@ -116,24 +109,23 @@ export function ImportDialog({
         moved(state);
         return;
       }
-      // The safety backup downloads BEFORE anything is replaced, and a failure to
-      // build it means nothing is imported at all. `via: 'anchor'` keeps that true now
-      // that exports can open a Save-as dialog: a modal in front of a guarantee is a
-      // modal the user can cancel.
-      const saved = await backup.download({
-        name: safetyName,
-        quiet: true,
-        via: 'anchor',
-        state,
-      });
-      if (!saved) {
-        toast.error(importToasts(t).safetyFailed);
-        return;
+      // A kept backup that fails imports nothing. `via: 'anchor'`: a Save-as dialog in front of
+      // a guarantee is one the user can cancel.
+      if (keepBackup) {
+        const saved = await backup.download({
+          name: safetyName,
+          quiet: true,
+          via: 'anchor',
+          state,
+        });
+        if (!saved) {
+          toast.error(importToasts(t).safetyFailed);
+          return;
+        }
       }
-      setBackedUp(true);
       const outcome = await replaceAll.mutateAsync({ etag: state.etag, plan });
       if (outcome === 'conflict') {
-        // Another write landed between the backup and the commit: the import is closed.
+        // Another write landed between the second export and the commit: the import is closed.
         moved(await exportState.mutateAsync());
         return;
       }
@@ -174,8 +166,9 @@ export function ImportDialog({
           attempt={attempt}
           diff={shown ?? attempt.diff}
           pending={pending}
-          backedUp={backedUp}
           safetyName={safetyName}
+          keepBackup={keepBackup}
+          onKeepBackup={setKeepBackup}
           applySettings={applySettings}
           onApplySettings={setApplySettings}
           onConfirm={() => void confirm()}
@@ -191,8 +184,9 @@ function Preview({
   attempt,
   diff,
   pending,
-  backedUp,
   safetyName,
+  keepBackup,
+  onKeepBackup,
   applySettings,
   onApplySettings,
   onConfirm,
@@ -200,8 +194,9 @@ function Preview({
   attempt: Extract<ImportAttempt, { kind: 'preview' }>;
   diff: BackupDiff;
   pending: boolean;
-  backedUp: boolean;
   safetyName: string;
+  keepBackup: boolean;
+  onKeepBackup: (on: boolean) => void;
   applySettings: boolean;
   onApplySettings: (on: boolean) => void;
   onConfirm: () => void;
@@ -224,7 +219,7 @@ function Preview({
         {/* Never dismissible, and it names what it destroys. */}
         <AlertDialogDescription asChild>
           <div className="mb-4 flex items-start gap-2.5 rounded-2xl bg-neg-tint px-3.5 py-3 text-body text-neg-tint-text">
-            <AlertTriangle size={16} strokeWidth={2.25} className="mt-px flex-none" />
+            <TriangleAlert size={16} strokeWidth={2.25} className="mt-px flex-none" />
             <span>{t.importing.preview.banner}</span>
           </div>
         </AlertDialogDescription>
@@ -269,15 +264,40 @@ function Preview({
           // Never a disabled checkbox: there is nothing to opt into.
           <div className="mt-4 text-small text-muted">{t.importing.preview.noSettings}</div>
         )}
-
-        <div className="mt-3.5 flex items-start gap-2 text-small text-muted">
-          <Download size={13} strokeWidth={2.5} className="mt-[1.5px] flex-none" />
-          <span className="[overflow-wrap:anywhere]">
-            {safetyBackupLine(safetyName, backedUp, t)}
-          </span>
-        </div>
       </DialogBody>
       <DialogFooter>
+        {/* In the footer, which never scrolls, so it is in view on open at 360; the warning's
+            line holds its room, so toggling moves neither button. */}
+        <label
+          className={`mb-3 flex items-start gap-2.5 rounded-xl p-2 transition-control hover:bg-page/60 ${
+            pending ? 'pointer-events-none opacity-70' : ''
+          }`}
+        >
+          <Checkbox checked={keepBackup} disabled={pending} onCheckedChange={onKeepBackup} />
+          <span className="flex-1">
+            <span className="block text-body">{t.importing.preview.backupOptIn}</span>
+            <span className="mt-[3px] block text-small [overflow-wrap:anywhere] text-muted">
+              {t.importing.preview.backupOptInHelper(safetyName)}
+            </span>
+            {/* aria-hidden keeps it out of the box's name; the status below announces it. */}
+            <span
+              aria-hidden
+              className={`mt-1.5 flex items-start gap-[5px] text-small text-ink transition-[opacity,visibility] duration-200 ease-soft ${
+                keepBackup ? 'invisible opacity-0' : ''
+              }`}
+            >
+              {/* One line tall, so the glyph stays by the first line if the sentence wraps. */}
+              <span className="flex h-4 flex-none items-center">
+                <TriangleAlert size={12} strokeWidth={2.25} aria-hidden className="text-warn" />
+              </span>
+              {t.importing.preview.backupLost}
+            </span>
+          </span>
+        </label>
+        {/* Always rendered, so the region exists before the warning is inserted into it. */}
+        <div role="status" className="sr-only">
+          {keepBackup ? '' : t.importing.preview.backupLost}
+        </div>
         <DialogActions
           cancel={
             <AlertDialogCancel asChild>

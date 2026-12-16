@@ -29,3 +29,21 @@ describe('the older-format refusal', () => {
     }
   });
 });
+
+// The backup is the person's to decline, so the copy calls it by the box's own term, «резервна копія»
+// / "backup", and never says it downloads on its own.
+describe('the safety backup copy', () => {
+  it('calls the backup by the box’s term in the failure toast, in both languages', () => {
+    expect(uk.importing.toast.safetyFailed).toMatch(/резервн/u);
+    expect(uk.importing.toast.safetyFailed).not.toMatch(/страхувальн/u);
+    expect(en.importing.toast.safetyFailed).toMatch(/backup/);
+    expect(en.importing.toast.safetyFailed).not.toMatch(/safety/i);
+  });
+
+  it('has the row’s helper name the box and say it can be cleared, in both languages', () => {
+    expect(uk.importing.row.helper).not.toMatch(/автоматично/u);
+    expect(uk.importing.row.helper).toMatch(/прапорець/u);
+    expect(en.importing.row.helper).not.toMatch(/automatically/);
+    expect(en.importing.row.helper).toMatch(/checkbox/);
+  });
+});

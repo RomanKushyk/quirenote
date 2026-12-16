@@ -111,10 +111,6 @@ export function settingsOptInHelper(settings: { currency: 'UAH' | 'USD' }, t: Di
   return t.importing.settingsOptInHelper(symbol);
 }
 
-export function safetyBackupLine(name: string, done: boolean, t: Dict): string {
-  return done ? t.importing.safetyBackupDone(name) : t.importing.safetyBackupPending(name);
-}
-
 export function warningSentence(warning: DiffWarning, f: Format, t: Dict): string {
   const w = t.importing.warning;
   switch (warning.code) {

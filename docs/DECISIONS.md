@@ -127,7 +127,9 @@ the prices, each quote in kopecks as `/view` rounds it and `savedAt` the day's l
 zero;
 import validates fully, shows a diff against the dataset the API holds, then replaces it in staged
 parts one pointer move commits (*Cloud target*) — a key the file omits is REMOVED — after a safety
-backup, that dataset as the API exports it, that cannot be cancelled. CSV is export-only, and A TEXT CELL
+backup, that dataset as the API exports it. The backup is a box ticked on every open and remembered
+nowhere, so one import can decline it; a kept one goes past no Save-as dialog that could cancel it,
+and one that fails stops the import. CSV is export-only, and A TEXT CELL
 NEVER
 STARTS A FORMULA: one beginning with a character OWASP's CSV Injection page lists — `=`,
 `+`, `-`, `@`, tab, CR, LF, or the full-width `＝＋－＠` — is written after an apostrophe. A number
@@ -1569,9 +1571,9 @@ day `/view`'s series merely carries an asset onto.
 THE DIALOG REPLACES NOTHING BEHIND THE PERSON'S BACK. The diff it shows is the file against the
 export read when the file was picked, and the press reads the export again and compares its tag with
 the first's: a dataset that has moved since is shown again, with a caution, and replaced by nothing.
-The safety backup is that second export, handed to the browser before the first part is sent, and
-the commit goes under its tag; a commit refused 412 closes its import and shows the difference
-again. An export moves no tag of the repository's: a write goes under what the view on screen was
+The safety backup is that second export, handed to the browser before the first part is sent unless
+the person cleared its box for this import, and the commit goes under that export's tag; a commit
+refused 412 closes its import and shows the difference again. An export moves no tag of the repository's: a write goes under what the view on screen was
 read at, never under a newer one.
 THE APP READS `/view` THROUGH ONE QUERY. `src/hooks/queries.ts` names the reads (`viewQuery`, and
 `seriesQuery`, `balancesQuery`, `dayQuery` and `quotesQuery` under the same `['view']` key), none

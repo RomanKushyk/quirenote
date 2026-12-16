@@ -95,7 +95,7 @@ export const en = {
     row: {
       title: 'Import',
       helper:
-        'Restore a JSON backup. Import replaces everything — you review a summary first, and a safety backup downloads automatically.',
+        'Restore a JSON backup. Import replaces everything — you review a summary first, and a backup of your current data downloads unless you clear its checkbox.',
       dropLine: 'Drop a .json file here',
       dropHint: 'or use Choose file…',
       dragLine: 'Release to read the file',
@@ -163,6 +163,9 @@ export const en = {
       warningsLabel: 'Check before you continue',
       settingsOptIn: 'Also apply the settings saved in this file',
       noSettings: 'This file carries no settings.',
+      backupOptIn: 'Save a backup of your data',
+      backupOptInHelper: (name: string) => `${name}.json downloads before anything is replaced.`,
+      backupLost: 'Your current data will be lost.',
       cancel: 'Cancel',
       confirm: 'Replace all data',
       pending: 'Replacing…',
@@ -178,9 +181,6 @@ export const en = {
       `After import: ${assets} · ${snapshots} · ${transactions}.`,
     settingsOptInHelper: (symbol: string) =>
       `Replaces your default currency (${symbol}). Automation and reminder preferences are never touched.`,
-    safetyBackupDone: (name: string) => `Safety backup downloaded — ${name}.json.`,
-    safetyBackupPending: (name: string) =>
-      `A backup of your current data downloads automatically before anything is replaced — ${name}.json.`,
     warning: {
       // The list joiner and the verb agreement are assembled per language:
       // English needs "and" plus is/are, Ukrainian neither.
@@ -203,7 +203,7 @@ export const en = {
       success: (assets: string, snapshots: string, transactions: string) =>
         `Data imported — ${assets}, ${snapshots}, ${transactions}.`,
       failed: 'Could not import — nothing was changed.',
-      safetyFailed: 'Could not create the safety backup — nothing was imported.',
+      safetyFailed: 'Could not create the backup — nothing was imported.',
     },
   },
   asset: {
@@ -1887,7 +1887,7 @@ export const uk: Dict = {
     row: {
       title: 'Імпорт',
       helper:
-        'Відновлення з резервної копії JSON. Імпорт замінює все — спершу ви переглядаєте підсумок, а страхувальна копія завантажується автоматично.',
+        'Відновлення з резервної копії JSON. Імпорт замінює все — спершу ви переглядаєте підсумок, а резервна копія поточних даних завантажується, якщо не зняти її прапорець.',
       dropLine: 'Перетягніть сюди файл .json',
       dropHint: 'або скористайтеся «Обрати файл…»',
       dragLine: 'Відпустіть, щоб прочитати файл',
@@ -1967,6 +1967,10 @@ export const uk: Dict = {
       warningsLabel: 'Перевірте, перш ніж продовжити',
       settingsOptIn: 'Також застосувати налаштування, збережені у файлі',
       noSettings: 'Файл не містить налаштувань.',
+      backupOptIn: 'Зберегти резервну копію даних',
+      backupOptInHelper: (name: string) =>
+        `Файл ${name}.json завантажиться, перш ніж щось буде замінено.`,
+      backupLost: 'Поточні дані буде втрачено.',
       cancel: 'Скасувати',
       confirm: 'Замінити всі дані',
       pending: 'Заміна…',
@@ -1982,9 +1986,6 @@ export const uk: Dict = {
       `Після імпорту: ${assets} · ${snapshots} · ${transactions}.`,
     settingsOptInHelper: (symbol: string) =>
       `Замінює вашу валюту за замовчуванням (${symbol}). Автоматизація та налаштування нагадувань лишаються недоторканими.`,
-    safetyBackupDone: (name: string) => `Страхувальну копію завантажено — ${name}.json.`,
-    safetyBackupPending: (name: string) =>
-      `Копія ваших поточних даних завантажиться автоматично, перш ніж щось буде замінено — ${name}.json.`,
     warning: {
       // Ukrainian joins with «і» and needs no verb agreement here: «немає»
       // governs the genitive and reads the same for one row or many, so this
@@ -2006,7 +2007,7 @@ export const uk: Dict = {
       success: (assets: string, snapshots: string, transactions: string) =>
         `Дані імпортовано — ${assets}, ${snapshots}, ${transactions}.`,
       failed: 'Не вдалося імпортувати — нічого не змінено.',
-      safetyFailed: 'Не вдалося створити страхувальну копію — нічого не імпортовано.',
+      safetyFailed: 'Не вдалося створити резервну копію — нічого не імпортовано.',
     },
   },
   asset: {
