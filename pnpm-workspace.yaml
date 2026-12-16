@@ -22,3 +22,7 @@ allowBuilds:
 # tree is back to three copies, silently. `pnpm why esbuild` should report two, not three.
 overrides:
   '@esbuild-kit/core-utils>esbuild': '^0.28.1'
+  # GHSA-rfgr-cjwv-66j6: `pnpm update` keeps Babel's 6.3.1 though `^6.3.1` admits 6.3.2. pnpm
+  # matches a key against the DECLARED range, hence one per parent; inert once Babel asks `^6.3.2`.
+  '@babel/core>semver@<6.3.2': '^6.3.2'
+  '@babel/helper-compilation-targets>semver@<6.3.2': '^6.3.2'
