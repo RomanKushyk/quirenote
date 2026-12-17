@@ -284,10 +284,10 @@ The rounds: [step 1, the rule](renders/w44s1.jpeg); [step 2, the place](renders/
   - The lines that say a withholding is a payout's alone are rewritten:
     - `TransactionPanel.tsx`: `takesWithholding`'s "belongs only to a distribution" comment, the "row is always full" comment's shapes, and the "a deduction on two" comment beside the cell;
     - `navigation-map.md` /transactions: the type select's "a field on the payout it was taken from", the «Утримано податку, ₴» bullet's "on the payout pair only", and the three shapes, which gain the sell's fourth: [Units][Amount], then the withholding's row.
-  - No new string: the label, the placeholder and the refusals are the payout's. `withheldAndNet` serves the sell's read-back unchanged.
+  - No new string: the label, the placeholder and the refusals are the payout's. `withheldAndNet` serves the sell's read-back unchanged. (#813 adds the per-unit refusal's string: `navigation-map.md` /transactions, «Утримано податку, ₴».)
   - Measured on the renders, for `navigation-map.md`: the sell form is 402 at 1280 and 406 at 360 (329 and 333 without the row), and 415 and 419 with the refusal. A taxed sell's record is 54 at 1280 and 78 at 360.
   - In the chrome-devtools MCP at 1280 and 360, both themes: the sell form matches the renders, a refused withholding writes nothing, and a taxed sell's record reads its line back.
-- **Not drawn, left to #813 to ask:** the refusal in per-unit («1») mode. The bound reads the total (`packages/core/src/schemas.ts`), while the sentence names «суму» and the field beside it reads «За одиницю, ₴». Every render is in «Σ» mode.
+- **Not drawn, left to #813 to ask:** the refusal in per-unit («1») mode. The bound reads the total (`packages/core/src/schemas.ts`), while the sentence names «суму» and the field beside it reads «За одиницю, ₴». Every render is in «Σ» mode. (Answered on #813: `navigation-map.md` /transactions, «Утримано податку, ₴».)
 
 ## Перенесено
 

@@ -1594,6 +1594,9 @@ export const en = {
     withholdingNotPositive: 'The withholding has to be a positive number.',
     withholdingUnreadable: 'Enter a number.',
     withholdingAboveAmount: 'The withholding has to be smaller than the amount.',
+    // In «1» mode the field on screen is a price: the bound is the total, so it is stated.
+    withholdingAboveTotal: (total: string) =>
+      `The withholding has to be smaller than the total amount, ${total}.`,
     // THE LEDGER ROW'S OWN LINE. The withheld half arrives already signed,
     // through `signedMoney`, so this template carries no glyph of its own; the net
     // half reuses the wording `analytics.prose.netOfTax` settled. «Утримано» is
@@ -3233,6 +3236,8 @@ export const uk: Dict = {
     withholdingNotPositive: 'Утриманий податок має бути додатним числом.',
     withholdingUnreadable: 'Вкажіть число.',
     withholdingAboveAmount: 'Утриманий податок має бути меншим за суму.',
+    withholdingAboveTotal: (total: string) =>
+      `Утриманий податок має бути меншим за загальну суму, ${total}.`,
     withheldAndNet: (withheld: string, net: string) => `${withheld} · після податку ${net}`,
     ahead: 'Ще не враховано',
     aheadTitle: (date: string) => `Враховується з ${date}.`,

@@ -42,6 +42,7 @@ import { todayIso } from '@quirenote/core/dates';
 import {
   UNREADABLE,
   assetFormSchema,
+  readNumber,
   transactionSchema,
   type AssetFormInput,
   type AssetFormValues,
@@ -50,7 +51,7 @@ import {
 } from '@quirenote/core/schemas';
 import { convertTypedAmount, priceParts } from '@quirenote/core/transaction-price';
 import {
-  isPayout,
+  carriesWithholding,
   movesPosition,
   targetsAsset,
   type Asset,
@@ -157,8 +158,22 @@ export function TransactionPanel() {
   const txType = useWatch({ control: form.control, name: 'type' });
   const priceMode = useWatch({ control: form.control, name: 'priceMode' });
   const takesUnits = movesPosition(txType);
-  // A withholding belongs only to a distribution — `transaction_tax_absent_ck` shown as UI.
-  const takesWithholding = isPayout(txType);
+  // A withholding belongs to the payout pair and a sell — `transaction_tax_absent_ck` shown as UI.
+  const takesWithholding = carriesWithholding(txType);
+  // In «1» mode the field on screen is a price, while the withholding's bound is the total the
+  // row stores, so the refusal states that total (`transactionSchema`'s bound reads the same one).
+  const typedAmount = useWatch({ control: form.control, name: 'amount' });
+  const typedQuantity = useWatch({ control: form.control, name: 'quantity' });
+  const unitTotal = (() => {
+    if (priceMode !== 'unit') return undefined;
+    const amount = readNumber(typedAmount, language);
+    if (amount === undefined) return undefined;
+    return priceParts({
+      amount,
+      quantity: readNumber(typedQuantity ?? '', language),
+      priceMode: 'unit',
+    })?.amount;
+  })();
   // A deposit and a withdrawal cross the PORTFOLIO's edge, not an asset's, so the picker has nothing to ask.
   const needsAsset = targetsAsset(txType);
   // TWO QUESTIONS, and conflating them cost a half-typed asset. `pickedNew` is
@@ -235,6 +250,14 @@ export function TransactionPanel() {
     form.setValue('taxWithheld', '');
     form.clearErrors('taxWithheld');
   }, [takesWithholding, form]);
+
+  // A REFUSAL ON THE WITHHOLDING IS RE-ASKED WHEN ITS BOUND MOVES. RHF re-validates only the field
+  // being edited, so a raised amount, count or mode left the red edge standing under a sentence
+  // that names a total the withholding is now below. Only an existing error is re-asked: a check on
+  // every keystroke would refuse a half-typed amount before any submit.
+  useEffect(() => {
+    if (form.getFieldState('taxWithheld').invalid) void form.trigger('taxWithheld');
+  }, [typedAmount, typedQuantity, priceMode, form]);
 
   // `handleSubmit` AWAITS the zod resolver, and the quick-create branch awaits a
   // second nested one, so two presses can both land inside that window — each
@@ -766,8 +789,9 @@ export function TransactionPanel() {
           {/* THE ROW IS ALWAYS FULL. The amount shares it with whichever field the type
               brings — the count on a position-moving row, the withholding on a payout —
               and spans the whole row when the type brings neither, rather than sitting at
-              half width beside a hole. `navigation-map.md` enumerates the shapes; what is
-              asserted here is the invariant they all satisfy.
+              half width beside a hole. A sell brings both: the count keeps its place and the
+              withholding takes a full row of its own under them. `navigation-map.md`
+              enumerates the shapes; what is asserted here is the invariant they all satisfy.
 
               BOTH CELLS AUTO-PLACE. The only placement rule is `col-span-2` on the AMOUNT,
               and it is written as a DEFAULT the two gates take back: a spanning cell cannot
@@ -949,18 +973,20 @@ export function TransactionPanel() {
               />
             </div>
 
-            {/* THE WITHHOLDING TAKES THE SLOT «Одиниці» LEAVES — one layout rule with a
-                second occupant. The mirror image, a withholding in the units slot, is
+            {/* ON A PAYOUT THE WITHHOLDING TAKES THE SLOT «Одиниці» LEAVES — one layout rule
+                with a second occupant. The mirror image, a withholding in the units slot, is
                 refused on the rule rather than on taste: it would make the first column mean
-                units on four types and a deduction on two. IT DOES NOT HOLD THE AMOUNT
+                units on four types and a deduction on the payouts. On a sell the units stay,
+                so it spans both columns on a row of its own; the span asks the DOM, as the
+                amount's does, so Sell ↔ payout re-places in one step. IT DOES NOT HOLD THE AMOUNT
                 STILL — cells place in document order and the row's first occupant decides;
                 what the placement settles is which field the amount is PAIRED with.
 
                 A KNOWN TRANSIENT, ACCEPTED, AND TWO CURES REFUSED. Switching Buy → a payout
                 flips `takesWithholding` at once while `Reveal` keeps the units mounted for
                 their exit, so the units, the amount and this cell briefly share a two-column
-                grid: this one auto-places in the FIRST column, under the units rather than
-                beside them, and moves up AND ACROSS to the amount's side when they unmount.
+                grid: this one takes the sell's full row under them, and moves up into the
+                amount's row, on its right, when they unmount.
                 A `:has` gate that HID it instead plays no exit: `display:none` runs no
                 animation, and `Reveal` unmounts on its own timer anyway. Taking it out of flow
                 instead unmounts correctly but leaves the exiting copy positioned over the row
@@ -969,7 +995,7 @@ export function TransactionPanel() {
             <Reveal
               show={takesWithholding}
               fold={false}
-              className="row-span-3 grid min-w-0 grid-rows-subgrid gap-1"
+              className="row-span-3 grid min-w-0 grid-rows-subgrid gap-1 group-has-[#tx-quantity]:col-span-2"
             >
               <label
                 className="min-w-0 self-center truncate text-small text-muted"
@@ -1006,7 +1032,9 @@ export function TransactionPanel() {
                             rule: the schema's other custom refusal is a withholding on a type that takes
                             none, and the effect above clears the field before that type can reach here. */}
                         {fieldState.error.type === 'custom'
-                          ? t.transaction.withholdingAboveAmount
+                          ? unitTotal === undefined
+                            ? t.transaction.withholdingAboveAmount
+                            : t.transaction.withholdingAboveTotal(f.money(unitTotal))
                           : fieldState.error.type === UNREADABLE
                             ? t.transaction.withholdingUnreadable
                             : t.transaction.withholdingNotPositive}

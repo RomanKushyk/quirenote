@@ -61,6 +61,7 @@ const MOUNTS = [
   'src/screens/routes-read-the-view.test.tsx',
   'src/screens/seasonality.test.tsx',
   'src/screens/segmented-sites.test.tsx',
+  'src/screens/sell-withholding.test.tsx',
   'src/screens/settings/lead-days-motion.test.tsx',
   'src/screens/sign-in/Apply.test.tsx',
   'src/screens/sign-in/GoogleCallback.test.tsx',

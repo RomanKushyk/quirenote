@@ -330,13 +330,13 @@ describe('the two controls #136 adds obey the panel\u2019s own rules', () => {
     }
   });
 
-  it('reveals the withholding on the payout pair and clears it when it leaves', () => {
+  it('reveals the withholding on the payout pair and a sell, and clears it when it leaves', () => {
     expect(
       CODE,
-      'the payout pair no longer decides who takes a withholding. The schema REFUSES one on ' +
-        'a type that takes none rather than normalizing it away, so the refusal then points ' +
-        'at a control no longer on screen',
-    ).toMatch(/const takesWithholding = isPayout\(txType\)/);
+      "core's `carriesWithholding` no longer decides who takes a withholding. The schema " +
+        'REFUSES one on a type that takes none rather than normalizing it away, so the ' +
+        'refusal then points at a control no longer on screen',
+    ).toMatch(/const takesWithholding = carriesWithholding\(txType\)/);
     // Whitespace-tolerant: prettier wraps the tag once the class list grows, and a pin that
     // breaks on a reformat teaches the next reader to loosen it.
     expect(CODE, 'the withholding is no longer revealed on the payout pair').toMatch(
@@ -345,6 +345,11 @@ describe('the two controls #136 adds obey the panel\u2019s own rules', () => {
     // `min-w-0` for the reason `INPUT` states: a grid item's `min-width` is `auto`, so
     // a cell holding an input sizes its column to the input's min-content.
     expect(CODE).toMatch(/show=\{takesWithholding\}[\s\S]{0,120}min-w-0/);
+    // A sell keeps its units, so the withholding takes a row of its own across both columns
+    // (wave 44, A). Asks the DOM, as the amount's span does, so the cells re-place in one step.
+    expect(CODE, 'the withholding no longer spans the row while the units are shown').toMatch(
+      /show=\{takesWithholding\}[\s\S]{0,160}group-has-\[#tx-quantity\]:col-span-2/,
+    );
     expect(CODE).toMatch(/if \(takesWithholding\) return;/);
     expect(CODE).toMatch(/form\.setValue\('taxWithheld', ''\)/);
     expect(CODE).toMatch(/form\.clearErrors\('taxWithheld'\)/);
