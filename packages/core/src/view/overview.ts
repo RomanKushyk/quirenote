@@ -79,6 +79,98 @@ function hasBaseline(snapshots: Snapshot[], transactions: Transaction[], w: Peri
   return !heldSomething || snapshots.some((s) => s.date <= before);
 }
 
+// A ₴ figure the view serves, rounded once to the kopeck.
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+/** Holdings at their last quotes in the window, cash and flows to the ledger's last row, so a
+ *  deposit entered since the last quote counts on both sides. *Metric families and windows* */
+function closeOf(snapshots: Snapshot[], transactions: Transaction[], w: PeriodWindow | undefined) {
+  const valued = w === undefined ? snapshots : snapshots.filter((s) => s.date <= w.to);
+  return headlineTotalAsOf(valued, transactions);
+}
+
+// The total less the opening total, less the external capital that came in since.
+function netReturnOf(close: number, open: number, inside: Transaction[]): number {
+  return close - open - netDeposits(inside);
+}
+
+export interface ReturnPoint {
+  date: string;
+  netReturn: number;
+  /** The income after tax since the eve: the part of `netReturn` that is not the price move. */
+  income: number;
+}
+
+/** The hero's two layers: the eve at 0, each quote day in the window, and the window's last day
+ *  valued by the close, so the last point is the printed figure. Null with no baseline. */
+export function returnSeriesIn(
+  snapshots: Snapshot[],
+  transactions: Transaction[],
+  w: PeriodWindow | undefined,
+): ReturnPoint[] | null {
+  if (w === undefined || !hasBaseline(snapshots, transactions, w)) return null;
+  const open = headlineTotalAsOf(snapshots, transactions, dayBefore(w.from));
+  const inside = transactionsFrom(transactions, w.from);
+  const point = (date: string, close: number, rows: Transaction[]): ReturnPoint => ({
+    date,
+    netReturn: round2(netReturnOf(close, open, rows)),
+    income: round2(incomeReceivedNet(rows).total),
+  });
+  const days = [...new Set(snapshots.map((s) => s.date))]
+    .filter((d) => d >= w.from && d < w.to)
+    .sort();
+  return [
+    { date: dayBefore(w.from), netReturn: 0, income: 0 },
+    ...days.map((d) =>
+      point(
+        d,
+        headlineTotalAsOf(snapshots, transactions, d),
+        inside.filter((t) => t.date <= d),
+      ),
+    ),
+    point(w.to, closeOf(snapshots, transactions, w), inside),
+  ];
+}
+
+export interface DailyChange {
+  /** The later quote day of the pair. */
+  date: string;
+  change: number;
+}
+
+const DAILY_CHANGES = 14;
+
+/** The net return's change into each of the series' last 14 points, oldest first. */
+export function dailyChangesOf(series: ReturnPoint[] | null): DailyChange[] {
+  if (series === null) return [];
+  const tail = series.slice(-(DAILY_CHANGES + 1));
+  return tail
+    .slice(1)
+    .map((p, i) => ({ date: p.date, change: round2(p.netReturn - tail[i].netReturn) }));
+}
+
+export interface DayChange {
+  uah: number;
+  /** Fraction of the earlier quote day's total; null where that is under a hryvnia. */
+  pct: number | null;
+  /** The earlier quote day. */
+  from: string;
+}
+
+export function dayChangeOf(
+  snapshots: Snapshot[],
+  transactions: Transaction[],
+  series: ReturnPoint[] | null,
+): DayChange | null {
+  if (series === null || series.length < 2) return null;
+  const from = series[series.length - 2].date;
+  const uah = round2(series[series.length - 1].netReturn - series[series.length - 2].netReturn);
+  const capital = headlineTotalAsOf(snapshots, transactions, from);
+  return { uah, pct: capital < ROI_BASIS_FLOOR ? null : uah / capital, from };
+}
+
 export interface TotalReturnKpi {
   uah: number | null; // totalCapital − netDeposits; null: the window has no baseline, so no figure
   roi: number | null; // fraction; null renders an em dash
@@ -102,7 +194,6 @@ export function totalReturnKpiIn(
   // A WINDOW THAT OPENS BEFORE THE FIRST SNAPSHOT HAS NO BASELINE, and 0 is not one:
   // the comparison is absent and the figure is an em dash, never zero.
   if (w !== undefined && !hasBaseline(snapshots, transactions, w)) return { uah: null, roi: null };
-  const close = headlineTotalAsOf(snapshots, transactions, w?.to);
   const open = w === undefined ? 0 : headlineTotalAsOf(snapshots, transactions, dayBefore(w.from));
   const inside = w === undefined ? transactions : transactionsFrom(transactions, w.from);
   const deposits = netDeposits(inside);
@@ -110,7 +201,7 @@ export function totalReturnKpiIn(
   // COMPUTED HERE RATHER THAN THROUGH `globalRoi`, which already subtracts its own
   // denominator: fed a windowed gain and a windowed basis it subtracts the basis
   // twice. Only a window shows it — at the full history the two agree exactly.
-  const uah = close - open - deposits;
+  const uah = netReturnOf(closeOf(snapshots, transactions, w), open, inside);
   // `basis <= 0` IS NOT THE WHOLE GUARD: a denominator NEAR zero flips the figure into
   // nonsense as surely as a negative one — a window that opens full and is then almost
   // entirely withdrawn renders hundreds of percent. Below one hryvnia it is a rounding
@@ -280,6 +371,9 @@ export interface OverviewView {
   reinvested: number;
   net: { uah: number | null; pct: number | null };
   totalReturn: TotalReturnKpi;
+  returnSeries: ReturnPoint[] | null;
+  dayChange: DayChange | null;
+  dailyChanges: DailyChange[];
   portfolioXirr: number | null;
   xirrExtrapolated: boolean;
   /** THE ONE FLOW CARD, measured between the window's two ends. */
@@ -302,6 +396,7 @@ export function overviewView(
   const base = shareTotal(total, cash);
   const w = windowView(input);
   const windowed = transactionsFromWindow(transactions, w);
+  const series = returnSeriesIn(snapshots, transactions, w);
   return {
     window: w,
     total,
@@ -313,6 +408,9 @@ export function overviewView(
     reinvested: reinvestedTotal(transactions),
     net: netResultIn(snapshots, transactions, w),
     totalReturn: totalReturnKpiIn(snapshots, transactions, w),
+    returnSeries: series,
+    dayChange: dayChangeOf(snapshots, transactions, series),
+    dailyChanges: dailyChangesOf(series),
     portfolioXirr: portfolioXirrIn(snapshots, transactions, w),
     xirrExtrapolated: xirrIsExtrapolatedIn(w),
     income: incomeReceived(windowed),

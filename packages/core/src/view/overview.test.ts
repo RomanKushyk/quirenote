@@ -368,19 +368,24 @@ describe('the windowed KPI (A40) — and the XIRR beside it (D-8)', () => {
     expect(portfolioXirrIn(snaps, SEED_TRANSACTIONS, m3)! * 100).toBeCloseTo(13.93, 1);
   });
 
-  it('a deposit entered since the last snapshot still counts (the A39 regression, not repeated)', () => {
-    const later: Transaction = {
-      id: 'late-dep',
-      date: '2026-08-05',
-      type: 'deposit',
-      assetId: '',
-      amount: 10_000,
-    };
-    const withDep = totalReturnKpiIn(snaps, [...SEED_TRANSACTIONS, later], full);
+  it('rows entered since the last snapshot still count (the A39 regression, not repeated)', () => {
+    const later: Transaction[] = [
+      { id: 'late-dep', date: '2026-08-05', type: 'deposit', assetId: '', amount: 10_000 },
+      {
+        id: 'late-div',
+        date: '2026-08-05',
+        type: 'dividend_accrual',
+        assetId: 'reit',
+        amount: 500,
+      },
+    ];
     const without = totalReturnKpiIn(snaps, SEED_TRANSACTIONS, full);
-    // Capital did not move, so fresh deposits must reduce the net return by exactly
-    // that much.
-    expect(without.uah! - withDep.uah!).toBeCloseTo(10_000, 6);
+    // The close counts cash to the ledger's last row, so a deposit lands on both sides…
+    const withDep = totalReturnKpiIn(snaps, [...SEED_TRANSACTIONS, later[0]], full);
+    expect(withDep.uah!).toBeCloseTo(without.uah!, 6);
+    // …and a payout, which a clip at the last snapshot would drop, raises the return.
+    const withBoth = totalReturnKpiIn(snaps, [...SEED_TRANSACTIONS, ...later], full);
+    expect(withBoth.uah! - without.uah!).toBeCloseTo(500, 6);
   });
 });
 

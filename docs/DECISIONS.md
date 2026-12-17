@@ -286,7 +286,9 @@ rest awaiting on Balances, whose chart ends on the last complete snapshot. Besid
 serves each asset's value series, `balances.byAsset`: one row per snapshot day, the asset keyed
 from its first purchase on with its Balances cell, 0 on a day the ledger holds none, and no key on
 a day it is held, or cannot be counted, and no source has priced, so a line breaks there instead of
-dropping to 0. Automation stays suggest-only wherever the app
+dropping to 0. Each period's overview serves the /overview hero's series the same way: the net
+return and the income after tax, one row per point from the eve (*Metric families and windows*),
+with the day's change and the window's last 14 daily changes, each value rounded once to the kopeck. Automation stays suggest-only wherever the app
 still decides: the user's Save is the sole write path. A hand-entered value is MARKED; an archive
 one is not.
 The seed also exists as a backup file, `buildSeedBackup`, under fixed uuids, since the API's door
@@ -329,7 +331,8 @@ multiplied back carries float noise into every figure built on it. A non-zero qu
 the ledger holds none of has no per-unit price that reproduces it, so a ledger carrying one is not
 expressible. The lookup is silent, so without the mark an observed value and a carried one read
 identically. The per-asset series rides in the view because drawing a line per asset from the
-paged Balances read is the Chatty I/O antipattern; it is one row per day, every asset beside the
+paged Balances read is the Chatty I/O antipattern, and the hero's for the same reason, since a read of
+its own would be one more round trip on every load; it is one row per day, every asset beside the
 date, because a line breaks only where a row stands without the value — recharts' and Chart.js's
 null point — and Grafana's data plane inserts nulls so every series in a wide frame shares one
 time field.
@@ -381,8 +384,13 @@ Payouts, and Seasonality's expected coupons and coupon-season card pass one it h
 position held, or uncounted, that no snapshot values, never quoted, or bought after its
 last quote's day or the last valuation day held none of it, has its own value, share and capital gain
 ABSENT and the rebalance plan proposes nothing for it, while one the ledger holds none of, or that
-no row moves and no snapshot quotes, is worth 0; the close of Overview's capital gain and of
-`/yield`'s table counts units to the ledger's last row, where their flows end too, and the ledger
+no row moves and no snapshot quotes, is worth 0; the close of Overview's capital gain, of its net return and of
+`/yield`'s table counts units to the ledger's last row, where their flows end too, the net
+return's cash with them, so a deposit entered since the last quote lands on both sides; the net
+return's series is 0 on the eve, then each quote day valued, and its flows counted, to that day,
+and it ends on the window's last day valued by that close, so its last point is the printed figure,
+net return = capital gain + income after tax at every point, and a window with no baseline serves
+none, and the ledger
 `buildView` hands them ends on the caller's day (*Derived figures and the seed*), though its
 quotes stop at the window's end; free
 cash AT A DATE is the ledger's signed sum up to it, a payout or a sell contributing
@@ -406,7 +414,10 @@ snapshots and the Payouts log the payouts dated on or before today; the reminder
 cards, both forms, the ledger on `/transactions`, the delete counts, the export and the import
 preview read every row.
 **Why.** The day before is the only boundary at which each transaction counts exactly once, and it
-makes the full history collapse onto its unwindowed twin. A late start reads its opening off a price
+makes the full history collapse onto its unwindowed twin. The net return's series starts on that
+day because the change is valued from it: Ghostfolio subtracts its range's first day from every
+point, and Portfolio Performance starts a period at the end of its first day. External flows are
+not performance (GIPS Handbook 1.A.35), so a deposit or a buy moves neither of its layers. A late start reads its opening off a price
 the store holds, as Morningstar starts a fund's return at its first priced month and MSCI includes a
 security at its first close: a later price carried back, or the purchase price, values a day no
 observation covers, and leaving out a position held throughout drops it from a period it was in. Capital gain is realized plus unrealized,

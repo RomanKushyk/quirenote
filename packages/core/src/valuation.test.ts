@@ -507,9 +507,25 @@ describe('every figure that moves against the stored series on a ledger with arc
     ...['date', 'reit', 'energy', 'ovdp8976', 'ovdp6475'].map((k) => `$.balances.byAsset.173.${k}`),
     '$.balances.byAsset.174',
   ];
+  // The grid in the hero's series: the buy's day takes the stored last point's place, the close is
+  // a point after it, and the 14 changes and the day change shift onto the new days.
+  const SERIES: string[] = PERIOD_OPTIONS.flatMap((p) => {
+    const o = `$.periods.${p}.overview`;
+    const n = buildView(input).periods[p].overview.returnSeries!.length;
+    return [
+      `${o}.returnSeries.${n}`,
+      `${o}.returnSeries.${n - 1}.date`,
+      `${o}.returnSeries.${n - 1}.netReturn`,
+      ...Array.from({ length: 14 }, (_, i) => `${o}.dailyChanges.${i}.change`),
+      ...Array.from({ length: 13 }, (_, i) => `${o}.dailyChanges.${i}.date`),
+      ...['from', 'uah', 'pct'].map((f) => `${o}.dayChange.${f}`),
+    ];
+  });
 
   it('lists every moved figure under the rule that predicts it', () => {
-    expect([...moves].sort()).toEqual([...CARRY, ...PRECEDENCE, ...TOTALS, ...GRID].sort());
+    expect([...moves].sort()).toEqual(
+      [...CARRY, ...PRECEDENCE, ...TOTALS, ...GRID, ...SERIES].sort(),
+    );
   });
 
   it('moves no window: the fixture’s last observation, after its last transaction, still closes it', () => {
