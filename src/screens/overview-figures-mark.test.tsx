@@ -103,7 +103,7 @@ function mount(path: string) {
 }
 
 describe("the mark of the figures' paint", () => {
-  it("is on the hero's capital figure once the view has answered, and on nothing else", async () => {
+  it("is on the hero's net return figure once the view has answered, and on nothing else", async () => {
     const client = mount('/overview');
     await waitFor(() => expect(client.isFetching()).toBe(0));
     await waitFor(() => expect(marked()).toHaveLength(1));
@@ -113,9 +113,10 @@ describe("the mark of the figures' paint", () => {
     const hero = mark.closest('[data-hero]');
     expect(hero).not.toBeNull();
     expect(hero!.firstElementChild!.firstElementChild!.textContent).toBe(
-      uk.analytics.overview.totalCapital,
+      uk.analytics.overview.totalReturnNet,
     );
-    expect(mark.textContent).toBe(f.money(o.total));
+    // The tile below carries the same figure, unmarked: the one mark is the hero's.
+    expect(mark.textContent).toBe(f.signedMoney(o.totalReturn.uah!));
   });
 
   it('is on nothing while the view is out, the loading state drawn or not', async () => {

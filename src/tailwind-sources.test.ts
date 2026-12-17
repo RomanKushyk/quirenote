@@ -92,6 +92,15 @@ describe('Tailwind scans src/ and nothing else', () => {
       tokens.filter((t) => !built.includes(`${t}:`)),
       'Tailwind pruned variables core hands out as var() strings',
     ).toEqual([]);
+    // `chart-income` aliases it, and the light theme resolves the hero's second layer through it.
+    // Read in the theme layer alone: the unlayered dark block declares it whatever Tailwind prunes.
+    const theme = built.slice(built.indexOf('@layer theme {'), built.indexOf('@layer base {'));
+    expect(theme, 'the build has no theme layer before its base layer').toContain(
+      '--color-chart-accent:',
+    );
+    expect(theme, 'Tailwind pruned `income`, which `chart-income` resolves through').toContain(
+      '--color-income:',
+    );
   }, 30_000);
 
   // Test files are not markup; the scanner's own list, as the Vite plugin reads it, holds none.

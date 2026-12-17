@@ -95,19 +95,21 @@ async function mount(path: string) {
 const UNIT = '.text-unit';
 const main = () => document.querySelector('main')!;
 
-/** A KPI card's value: the element after the label that names it, inside `main`. */
+/** A KPI card's value: the element after the label that names it, inside `main`. The hero shares
+ *  the net return's label, so it is passed over. */
 async function valueOf(label: string) {
   let el: Element | null = null;
   await waitFor(() => {
     el =
-      [...main().querySelectorAll('div')].find((d) => d.textContent === label)
-        ?.nextElementSibling ?? null;
+      [...main().querySelectorAll('div')].find(
+        (d) => d.textContent === label && !d.closest('[data-hero]'),
+      )?.nextElementSibling ?? null;
     expect(el).not.toBeNull();
   });
   return el as unknown as Element;
 }
 
-/** The /overview hero's capital figure, the one carrying the figures' mark. */
+/** The /overview hero's net return, the figure carrying the figures' mark. */
 async function heroFigure() {
   let el: Element | null = null;
   await waitFor(() => {
@@ -133,7 +135,7 @@ describe('K2 on the figures drawn today', () => {
   it('every money KPI on /overview sets its ₴ apart, the text unchanged', async () => {
     await mount('/overview');
     const ov = uk.analytics.overview;
-    expectK2(await heroFigure(), f.money(o.total));
+    expectK2(await heroFigure(), f.signedMoney(o.totalReturn.uah!));
     expectK2(await valueOf(ov.capitalGain), f.signedMoney(o.net.uah!));
     expectK2(await valueOf(ov.totalReturnNet), f.signedMoney(o.totalReturn.uah!));
     expectK2(await valueOf(ov.depositedReinvested), f.moneyWhole(o.deposited));
@@ -188,7 +190,7 @@ describe('K2 on the figures drawn today', () => {
     expectK2(value!, f.moneyWhole(o.total));
   });
 
-  it('the /overview capital is at the display row’s capital role, 32 below md', async () => {
+  it('the /overview hero’s net return is at the display row’s capital role, 32 below md', async () => {
     await mount('/overview');
     const figure = await heroFigure();
     expect(figure.className).toMatch(/(?:^|\s)text-display-capital(?:\s|$)/);

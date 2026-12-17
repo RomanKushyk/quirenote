@@ -25,6 +25,7 @@ import { useIsDesktop } from '../hooks/useIsDesktop';
 import { useToday } from '../hooks/useToday';
 import { useT } from '../i18n/useT';
 import { useSettings } from '../state/settings';
+import { HeroLegend } from './overview/HeroLegend';
 
 /** The period control's slot: the select and the line that names its window. */
 function PeriodSlot() {
@@ -128,21 +129,22 @@ export function OverviewPlaceholder() {
         subtitle={t.screen.overview.subtitle(f.date(today))}
         actions={<PeriodSlot />}
       />
-      {/* The hero at its real size: the figure and the change on their row, the rate line's bar
-        under them (H3), and the area a block of its height. */}
+      {/* The hero at its real size: the net return and its % and XIRR on their row, the rate
+        line's bar under them (H3), the chart a block of its height, and the legend's words. */}
       <Card data-hero radius={24} className="mb-7 flex flex-col overflow-hidden">
         <div className="px-[23px] pt-[21px] pb-3">
-          <div className="text-label-figure text-muted">{o.totalCapital}</div>
+          <div className="text-label-figure text-muted">{o.totalReturnNet}</div>
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
             <Dash className="font-display text-display-capital max-md:text-display-capital-sm" />
-            {/* The change wraps under the figure in a narrow hero, as the real row does. */}
+            {/* The % and the XIRR wrap under the figure in a narrow hero, as the real row does. */}
             <Dash className="text-body max-lg:basis-full" />
           </div>
           <div className="mt-1 text-small">
             <Dash className="h-4" />
           </div>
         </div>
-        <Block kind="chart" className="mx-px mb-px h-[110px]" />
+        <Block kind="chart" className="mx-px h-[110px]" />
+        <HeroLegend />
       </Card>
 
       <Section icon={ChartLine} title={o.figures} className="mb-7">

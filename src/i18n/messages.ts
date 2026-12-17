@@ -511,6 +511,9 @@ export const en = {
       totalCapital: 'Total capital',
       capitalGain: 'Capital gain',
       totalReturnNet: 'Total return (net)',
+      // The hero chart's legend, one name per layer.
+      legendReturn: 'Return',
+      legendIncome: 'Income',
       depositedReinvested: 'Deposited / Reinvested',
       freeCash: 'Free cash',
       // The first look (empty-loading-error.md § Signed, F2): while the account holds no asset.
@@ -655,7 +658,6 @@ export const en = {
       nbuLabel: 'NBU, open data',
       plusReinvested: (amount: string) => `+ ${amount} reinvested`,
       sinceDate: (pct: string, date: string) => `${pct} since ${date}`,
-      since: (date: string) => `since ${date}`,
       onNetDeposits: (pct: string) => `${pct} on net deposits`,
       couponOf: (asset: string) => `Coupon ${asset}`,
       dividendOf: (asset: string) => `${asset} dividend`,
@@ -2231,6 +2233,8 @@ export const uk: Dict = {
       totalCapital: 'Загальний капітал',
       capitalGain: 'Приріст капіталу',
       totalReturnNet: 'Загальна дохідність (чиста)',
+      legendReturn: 'Дохідність',
+      legendIncome: 'Дохід',
       depositedReinvested: 'Поповнено / Реінвестовано',
       freeCash: 'Вільні кошти',
       firstLook: {
@@ -2361,7 +2365,6 @@ export const uk: Dict = {
       nbuLabel: 'НБУ, відкриті дані',
       plusReinvested: (amount: string) => `+ ${amount} реінвестовано`,
       sinceDate: (pct: string, date: string) => `${pct} від ${date}`,
-      since: (date: string) => `від ${date}`,
       onNetDeposits: (pct: string) => `${pct} на чисті поповнення`,
       couponOf: (asset: string) => `Купон ${asset}`,
       dividendOf: (asset: string) => `Дивіденд ${asset}`,

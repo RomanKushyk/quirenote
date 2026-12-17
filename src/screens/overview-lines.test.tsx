@@ -45,7 +45,7 @@ const lineOf = (byAsset: AssetValuePoint[], id: string) => {
 let api: FakeApi;
 vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => api.fetch(input, init));
 vi.mock('../components/charts/YieldLines', () => ({ YieldLines: () => null }));
-vi.mock('../components/charts/CapitalArea', () => ({ CapitalArea: () => null }));
+vi.mock('../components/charts/ReturnArea', () => ({ ReturnArea: () => null }));
 // What each row hands its line, read off the chart's props: jsdom draws no chart to read.
 const lines = new Map<string, { data: AssetValuePoint[]; colorKey: ColorKey }>();
 vi.mock('../components/charts/AssetLine', () => ({

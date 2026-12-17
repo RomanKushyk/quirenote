@@ -132,7 +132,6 @@ describe('what a placeholder keeps of its screen', () => {
     const root = mount('overview');
     const text = root.textContent ?? '';
     for (const label of [
-      uk.analytics.overview.totalCapital,
       uk.analytics.overview.capitalGain,
       uk.analytics.overview.totalReturnNet,
       uk.analytics.overview.depositedReinvested,
@@ -147,15 +146,19 @@ describe('what a placeholder keeps of its screen', () => {
     expect(root.querySelectorAll('[data-dash]').length).toBeGreaterThanOrEqual(10);
   });
 
-  // L2 (`loading-and-compositions.md` § Signed): the hero at its real size, its rate line's bar
-  // under the change, its area a block of its size; then the four tiles.
-  it('Overview holds the hero: the figure and the change as «—», the rate line under them, the area a block', () => {
+  // L2 (`loading-and-compositions.md` § Signed; overview-hero.md § Implementation checks): the hero
+  // at its real size, its rate line's bar under the row, its chart a block of its size, then the
+  // legend's static words; then the four tiles.
+  it('Overview holds the hero: the figure and its row as «—», the rate line under them, the chart a block, the legend', () => {
     const root = mount('overview');
     const hero = root.querySelector('[data-hero]')!;
     expect(hero).not.toBeNull();
-    const [text, area] = [...hero.children];
+    const [text, area, legend] = [...hero.children];
     const [label, row, rate] = [...text.children];
-    expect(label.textContent).toBe(uk.analytics.overview.totalCapital);
+    expect(label.textContent).toBe(uk.analytics.overview.totalReturnNet);
+    expect(legend.textContent).toBe(
+      uk.analytics.overview.legendReturn + uk.analytics.overview.legendIncome,
+    );
     // The figure and the change, on their row.
     expect(row.querySelectorAll('[data-dash]')).toHaveLength(2);
     expect(rate.querySelectorAll('[data-dash]')).toHaveLength(1);

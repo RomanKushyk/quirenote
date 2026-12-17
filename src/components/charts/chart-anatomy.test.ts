@@ -81,9 +81,10 @@ const CHARTS = readdirSync(here)
   .map((f) => ({ file: f, source: stripTs(readFileSync(join(here, f), 'utf8'), f) }))
   .filter(({ source }) => /<(?:Area|Line|Bar|Pie)Chart\b/.test(source));
 // THE AXIS-LESS CHARTS, BY NAME: word-sized pictures whose figures are printed beside them (the
-// /overview hero's area and the asset rows' lines, shell.md § Page). They draw no grid, no axis
-// and no tooltip; every other cartesian chart keeps the whole anatomy.
-const AXIS_LESS = ['AssetLine.tsx', 'CapitalArea.tsx'];
+// /overview hero's chart, overview-hero.md § Signed, and the asset rows' lines, shell.md § Page).
+// They draw no grid, no visible axis and no tooltip; every other cartesian chart keeps the whole
+// anatomy.
+const AXIS_LESS = ['AssetLine.tsx', 'ReturnArea.tsx'];
 const CARTESIAN = CHARTS.filter(
   ({ file, source }) => /<(?:Area|Line|Bar)Chart\b/.test(source) && !AXIS_LESS.includes(file),
 );
@@ -99,9 +100,10 @@ describe.each(AXIS_LESS)('%s, axis-less', (file) => {
   it('draws no grid, no visible axis and no tooltip', () => {
     const source = chart!.source;
     expect(tags(source, 'CartesianGrid')).toHaveLength(0);
-    expect(tags(source, 'XAxis')).toHaveLength(0);
     expect(tags(source, 'DateAxis')).toHaveLength(0);
-    for (const y of tags(source, 'YAxis')) expect(y).toMatch(/\bhide\b/);
+    // A hidden axis only places the points: the hero's by date, never printed.
+    for (const axis of [...tags(source, 'XAxis'), ...tags(source, 'YAxis')])
+      expect(axis).toMatch(/\bhide\b/);
     expect(tags(source, 'ChartTooltip')).toHaveLength(0);
     expect(source).not.toMatch(/\bTooltip\b/);
   });

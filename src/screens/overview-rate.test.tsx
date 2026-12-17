@@ -113,16 +113,15 @@ async function open(
   );
 }
 
-/** The hero's capital figure, the one carrying the figures' mark. */
+/** The hero's net return, the figure carrying the figures' mark. */
 const heroFigure = () =>
   document.querySelector<HTMLElement>('main [data-hero] [elementtiming="figures"]')!;
-/** A card of the page, read off the label that heads it: its value, its sub-line, and the paint of
- *  the value. The capital is the hero's figure. */
+/** A tile of the page, read off the label that heads it: its value, its sub-line, and the paint of
+ *  the value. The hero shares the net return's label, so it is passed over. */
 function card(label: string) {
-  const value =
-    label === uk.analytics.overview.totalCapital
-      ? heroFigure()
-      : within(document.querySelector('main')!).getByText(label).nextElementSibling!;
+  const value = within(document.querySelector('main')!)
+    .getAllByText(label)
+    .find((el) => !el.closest('[data-hero]'))!.nextElementSibling!;
   return {
     value: value.textContent,
     sub: value.nextElementSibling?.textContent ?? '',
@@ -163,7 +162,7 @@ describe('the $ view with a rate served', () => {
     const t = uk.analytics.overview;
 
     const capital = capitalSub();
-    expect(card(t.totalCapital).value).toBe(f.money(o.total / 40, 'USD'));
+    expect(heroFigure().textContent).toBe(f.signedMoney(o.totalReturn.uah! / 40, 'USD'));
     expect(capital.figure).toBe(f.money(o.total));
     expect(card(t.capitalGain).value).toBe(f.signedMoney(o.net.uah! / 40, 'USD'));
     expect(card(t.totalReturnNet).value).toBe(f.signedMoney(o.totalReturn.uah! / 40, 'USD'));
@@ -180,7 +179,7 @@ describe('the $ view with a rate served', () => {
     await open('USD');
     const t = uk.analytics.overview;
 
-    expect(card(t.totalCapital).value).toBe(f.money(o.total / 50, 'USD'));
+    expect(heroFigure().textContent).toBe(f.signedMoney(o.totalReturn.uah! / 50, 'USD'));
     expect(card(t.freeCash).value).toBe(f.money(o.cash / 50, 'USD'));
     expect(capitalSub().line.textContent).toBe(`НБУ${NB}50 на${NB}28.07.2026`);
   });
@@ -191,7 +190,7 @@ describe('the $ view with a rate served', () => {
     await open('UAH');
 
     const capital = capitalSub();
-    expect(card(uk.analytics.overview.totalCapital).value).toBe(f.money(o.total));
+    expect(heroFigure().textContent).toBe(f.signedMoney(o.totalReturn.uah!));
     expect(capital.figure).toBe(f.money(o.total / 40, 'USD'));
     expect(capital.figurePaint).toContain('text-muted');
     expect(capital.figurePaint).not.toContain('text-pos');
@@ -259,7 +258,7 @@ describe('the $ view with no rate served', () => {
     await open('USD');
     const t = uk.analytics.overview;
 
-    expect(card(t.totalCapital).value).toBe(NONE);
+    expect(heroFigure().textContent).toBe(NONE);
     expect(card(t.capitalGain).value).toBe(NONE);
     expect(card(t.totalReturnNet).value).toBe(NONE);
     // The reinvested amount is a figure too, and a «—» beside «+ … реінвестовано» reads as a sum.
@@ -275,13 +274,9 @@ describe('the $ view with no rate served', () => {
     await open('USD');
     const t = uk.analytics.overview;
 
-    for (const label of [
-      t.totalCapital,
-      t.capitalGain,
-      t.totalReturnNet,
-      t.depositedReinvested,
-      t.freeCash,
-    ]) {
+    expect(heroFigure().className).toContain('text-muted');
+    expect(heroFigure().className).not.toMatch(/text-(pos|neg)/);
+    for (const label of [t.capitalGain, t.totalReturnNet, t.depositedReinvested, t.freeCash]) {
       const { valuePaint } = card(label);
       expect(valuePaint, label).toContain('text-muted');
       expect(valuePaint, label).not.toMatch(/text-(pos|neg)/);
@@ -306,8 +301,8 @@ describe('the $ view with no rate served', () => {
     const t = uk.analytics.overview;
 
     const capital = capitalSub();
-    expect(card(t.totalCapital).value).toBe(f.money(o.total));
-    expect(card(t.totalCapital).valuePaint).not.toContain('text-muted');
+    expect(heroFigure().textContent).toBe(f.signedMoney(o.totalReturn.uah!));
+    expect(heroFigure().className).not.toContain('text-muted');
     expect(capital.figure).toBe(NONE);
     expect(capital.figurePaint).toContain('text-muted');
     expect(capital.figurePaint).not.toContain('text-pos');

@@ -17,7 +17,7 @@ const SEED = buildSeedBackup('2026-07-28T12:00:00');
 let api: FakeApi;
 vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => api.fetch(input, init));
 vi.mock('../components/charts/YieldLines', () => ({ YieldLines: () => null }));
-vi.mock('../components/charts/CapitalArea', () => ({ CapitalArea: () => null }));
+vi.mock('../components/charts/ReturnArea', () => ({ ReturnArea: () => null }));
 vi.mock('../components/charts/AssetLine', () => ({ AssetLine: () => null }));
 const kept = new Map<string, string>();
 vi.stubGlobal('localStorage', {

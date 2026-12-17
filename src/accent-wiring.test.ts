@@ -200,28 +200,28 @@ describe('the capital area chart is the accent', () => {
     expect(area).toMatch(/fillOpacity=\{1\}/);
   });
 
-  // The /overview hero's area (shell.md § Page): stroke `accent` 1.6, fill `accent` 26 % → 0.
-  describe("the hero's area", () => {
+  // The /overview hero's chart (overview-hero.md § Signed): the return in `accent`, the income in
+  // `income`, each 2 px over its own 32 % → 0; the drawn paint is pinned in `ReturnArea.test.tsx`.
+  describe("the hero's chart", () => {
     const hero = stripTs(
-      read('components/charts/CapitalArea.tsx'),
-      'components/charts/CapitalArea.tsx',
+      read('components/charts/ReturnArea.tsx'),
+      'components/charts/ReturnArea.tsx',
     );
 
-    it('paints the line and both stops from the accent, and nothing from the gain pair', () => {
-      expect(hero.match(/CHART\.accent\b/g) ?? []).toHaveLength(3);
+    it('paints the return from the accent and the income from its own hue, nothing from the gain pair', () => {
+      expect(hero).toMatch(/CHART\.accent\b/);
+      expect(hero).toMatch(/CHART\.income\b/);
       expect(hero).not.toMatch(/CHART\.pos/);
-      expect(hero).toMatch(/strokeWidth=\{1\.6\}/);
+      expect(hero).toMatch(/strokeWidth=\{2\}/);
     });
 
-    it('fades from 26 % at the line to 0, through its own gradient at full fill opacity', () => {
+    it('fades from 32 % at the line to 0, at full fill opacity', () => {
       const stops = [...hero.matchAll(/<stop\b[^>]*\/>/g)].map((m) => m[0]);
       expect(stops).toHaveLength(2);
       expect(stops[0]).toMatch(/offset="0"/);
-      expect(stops[0]).toMatch(/stopOpacity=\{0\.26\}/);
+      expect(stops[0]).toMatch(/stopOpacity=\{0\.32\}/);
       expect(stops[1]).toMatch(/offset="1"/);
       expect(stops[1]).toMatch(/stopOpacity=\{0\}/);
-      const id = hero.match(/<linearGradient\b[^>]*\bid=\{(\w+)\}/)![1];
-      expect(hero).toContain('fill={`url(#${' + id + '})`}');
       expect(hero).toMatch(/fillOpacity=\{1\}/);
     });
   });

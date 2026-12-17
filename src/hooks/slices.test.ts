@@ -185,16 +185,6 @@ describe.each(LEDGERS.map((l) => [l.name, l.input] as const))('%s', (_, input) =
     same(got.chart, legacy.chart);
   });
 
-  // Wave 26 item 8: the hero's area follows the period, from the window's first snapshot, cut
-  // from the served chart and cropped to its own range.
-  it.each(PERIOD_OPTIONS)("the hero's area at %s", (period) => {
-    const w = windowView({ ...cut, period });
-    const legacy = w
-      ? balancesView(cut).chart.filter((p) => p.date >= w.from && p.date <= w.to)
-      : [];
-    same(slices.overviewOf[period](body).area, legacy);
-  });
-
   // #733: each asset row's line is the asset's served series from its first point, whatever the
   // period: the rows' lines run from first purchase (shell.md § Page, H3).
   it.each(PERIOD_OPTIONS)("the asset rows' lines at %s", (period) => {

@@ -259,6 +259,9 @@
   --color-payout-coupon: var(--color-parchment-slate);
   --color-payout-coupon-tint: var(--color-parchment-slate-tint);
   --color-payout-coupon-tint-text: var(--color-parchment-slate);
+  /* The hero chart's income layer: the slate under a name of its own, so repainting a payout
+     leaves it alone. */
+  --color-income: var(--color-parchment-slate);
   /* A share printed on an asset's fill (the allocation bar): near-black or white, whichever has
      more contrast on that fill. The same two in both themes, since the fills are what change. */
   --color-on-fill-dark: #1c1a19;
@@ -424,6 +427,7 @@
   --color-chart-c8-label: var(--color-c8-label);
   --color-chart-payout-dividend: var(--color-payout-dividend);
   --color-chart-payout-coupon: var(--color-payout-coupon);
+  --color-chart-income: var(--color-income);
   --color-chart-accent: var(--color-accent);
   --color-chart-neg: var(--color-neg);
   --color-chart-hairline: var(--color-hairline);
@@ -520,6 +524,7 @@
   --color-payout-coupon: var(--color-parchment-slate);
   --color-payout-coupon-tint: var(--color-parchment-slate-tint);
   --color-payout-coupon-tint-text: var(--color-parchment-slate);
+  --color-income: var(--color-parchment-slate);
   --color-on-fill-dark: #1c1a19;
   --color-on-fill-light: #ffffff;
   --color-c1-label: var(--color-on-fill-dark);

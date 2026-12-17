@@ -713,7 +713,7 @@ Ukrainian label (*Auth model*).
 Every size is a ROLE, a `--text-<role>` token carrying its own px line height: label 11/14, small
 12/16, body 13/18, table 13/18, sub 15/20, h3 17/22, kpi 22/26 (600, −.01em) and title 26/32, plus
 the display row, all 600 −.01em: the collapsed-header capital 18/23, the «Атрибути» hero 36/44, and
-/overview's capital 46/52 (32/40 below md), tiles 30/36 and «Отриманий дохід» 24/32, their line
+/overview's hero net return 46/52 (32/40 below md), tiles 30/36 and «Отриманий дохід» 24/32, their line
 heights Material 3's steps (androidx `TypeScaleTokens`), as the hero's is. A tile figure that will
 not fit steps the four tiles down to kpi, then h3, together, K2's −.01em kept, and past h3 the grid
 drops columns, the size decided again from the top; a fluid size or a compact figure would break the
@@ -3097,7 +3097,7 @@ animatable, check `document.visibilityState` before believing a motion reading, 
 than flip `data-theme`. Read the rendered box, never the class list. The dev server's port is pinned
 with `strictPort`, but that only says where THIS checkout binds, so confirm the `Quirenote` title
 before trusting whatever answers there. THE FIGURES' PAINT is the Element Timing entry `figures`:
-the paint of the hero's capital figure on `/overview` (its `elementtiming`), read as `renderTime` from a
+the paint of the hero's net return on `/overview` (its `elementtiming`), read as `renderTime` from a
 `PerformanceObserver` of type `element`, with the screen's entry the figure's card rises in skipped
 as `prefers-reduced-motion` skips it (`ScreenEntry`), and the skip read on the card, no animation
 running on it: left running, the entry lands at the first frame in some loads and a rise's length
@@ -3147,7 +3147,9 @@ one takes the glass knob or a ghost. The fill is opt-in, as React Spectrum's req
 it: a Button and `buttonVariants()` have no default variant, so every fill is named at its site, and
 `accent-wiring.test.ts` counts them, one per view (a dialog or sheet is its own), naming the
 condition that keeps any two apart. A chart with one hue draws in the ten: the capital line and
-/seasonality's bars, whose day bars name who pays in words rather than in colour.
+/seasonality's bars, whose day bars name who pays in words rather than in colour. The /overview
+hero's chart has two: the net return in the accent over the income in `income`, the slate under a
+name of its own so a payout's repaint leaves it alone, and a legend names both.
 Every neutral control (the ghost, the knob, a list row, a text control, the toast's close) hovers with an `ink` 5 % veil and never fades; the primary steps to
 `accent-hover`. On a control with a fill of its own, the knob or the toast's `card` close, the veil
 is folded into that fill, so it steps on any ground. A text control takes the veil on its own padded

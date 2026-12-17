@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// /overview's top (shell.md § Page; loading-and-compositions.md H3; open-values-shell-controls.md
-// item 8): one hero card — the capital, the period's change on its row, the rate line under that
-// row — then four tiles under «Показники», where the XIRR line and the cash-short chip stay.
+// /overview's top (overview-hero.md § Signed; shell.md § Page; loading-and-compositions.md H3): one
+// hero card — the period's net return, its % and the portfolio's XIRR on its row, the rate line
+// under that row, the chart of the return over the income and its legend — then four tiles under
+// «Показники», where the XIRR line and the cash-short chip stay until the net-return tile leaves.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter } from 'react-router';
@@ -9,13 +10,14 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { makeFormat } from '@quirenote/core/money';
 import type { PeriodOption } from '@quirenote/core/period';
-import type { BalanceChartPoint } from '@quirenote/core/view/balances';
+import { dayBefore } from '@quirenote/core/dates';
+import type { ReturnPoint } from '@quirenote/core/view/overview';
 import { buildSeedBackup } from '@quirenote/core/seed';
 import type { Asset, Transaction } from '@quirenote/core/types';
 import { viewBody } from '@quirenote/core/view/serve';
 import { RouterProvider } from '../__fixtures__/router';
 import { fakeApi, type FakeApi } from '../__fixtures__/fake-api';
-import { uk } from '../i18n/messages';
+import { en, uk } from '../i18n/messages';
 
 const SEED = buildSeedBackup('2026-07-28T12:00:00');
 const TODAY = '2026-07-28';
@@ -26,7 +28,7 @@ const seedRows = (): Rows => ({
   transactions: SEED.transactions as Transaction[],
   prices: SEED.prices,
 });
-const overviewOf = (rows: Rows) =>
+const viewOf = (rows: Rows) =>
   viewBody({
     assets: rows.assets,
     transactions: rows.transactions,
@@ -35,15 +37,17 @@ const overviewOf = (rows: Rows) =>
     paymentDates: [],
     today: TODAY,
     fx: undefined,
-  }).view.periods.all.overview;
+  }).view;
+const overviewOf = (rows: Rows, period: PeriodOption = 'all') =>
+  viewOf(rows).periods[period].overview;
 
 let api: FakeApi;
 vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => api.fetch(input, init));
 vi.mock('../components/charts/YieldLines', () => ({ YieldLines: () => null }));
-// What the hero hands its area, read off the chart's one prop: jsdom draws no chart to read.
-const areaData: BalanceChartPoint[][] = [];
-vi.mock('../components/charts/CapitalArea', () => ({
-  CapitalArea: ({ data }: { data: BalanceChartPoint[] }) => {
+// What the hero hands its chart, read off the chart's one prop: jsdom draws no chart to read.
+const areaData: (ReturnPoint[] | null)[] = [];
+vi.mock('../components/charts/ReturnArea', () => ({
+  ReturnArea: ({ data }: { data: ReturnPoint[] | null }) => {
     areaData.push(data);
     return null;
   },
@@ -129,8 +133,17 @@ function tiles() {
   });
 }
 
+/** A deposit a year before the history opens, so that the full history spans over 365 days. */
+const spanningAYear = () => ({
+  ...seedRows(),
+  transactions: [
+    { id: 'e1', date: '2025-05-01', type: 'deposit', assetId: '', amount: 1000 } as Transaction,
+    ...seedRows().transactions,
+  ],
+});
+
 describe('the hero', () => {
-  it('stands first, before «Показники», and is labelled with the capital', async () => {
+  it('stands first, before «Показники», and is labelled with the net return', async () => {
     await open(seedRows());
     const { root } = hero();
     const figures = within(document.querySelector('main')!).getByRole('heading', {
@@ -138,35 +151,56 @@ describe('the hero', () => {
     });
     expect(root.compareDocumentPosition(figures) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(root.firstElementChild!.firstElementChild!.textContent).toBe(
-      uk.analytics.overview.totalCapital,
+      uk.analytics.overview.totalReturnNet,
     );
   });
 
-  it('draws the capital at the display role, its ₴ apart', async () => {
+  it('draws the net return at the display role, signed, its ₴ apart, in pos', async () => {
     const o = overviewOf(seedRows());
+    expect(o.totalReturn.uah).toBeGreaterThan(0);
     await open(seedRows());
     const { figure } = hero();
-    expect(figure.textContent).toBe(f.money(o.total));
+    expect(figure.textContent).toBe(f.signedMoney(o.totalReturn.uah!));
     expect(figure.querySelectorAll('.text-unit')).toHaveLength(1);
     expect(figure.className).toMatch(/(?:^|\s)text-display-capital(?:\s|$)/);
     expect(figure.className).toContain('max-md:text-display-capital-sm');
+    expect(figure.className).toContain('text-pos');
+    expect(figure.className).not.toContain('text-neg');
   });
 
-  it('reads the change beside it: the amount and the %, then «від» and the full date, muted', async () => {
+  it('reads its % beside it, bold in pos, then «· XIRR портфеля {rate} (річн.)», muted, on a window under a year', async () => {
     const o = overviewOf(seedRows());
+    // Not vacuous: the seed's history is under a year, so its rate is extrapolated.
+    expect(o.xirrExtrapolated).toBe(true);
+    const xirr = uk.period.portfolioXirrAnn(f.pct(o.portfolioXirr!));
+    expect(xirr).toContain('(річн.)');
     await open(seedRows());
     const { change } = hero();
-    expect(change.textContent).toBe(
-      `${f.signedMoney(o.net.uah!)} · ${f.pct(o.net.pct!)} від 03.02.2026`,
-    );
-    const [figures, since] = [...change.children] as HTMLElement[];
-    expect(figures.className).toContain('text-pos');
-    expect(figures.className).toContain('font-bold');
-    expect(since.textContent).toBe('від 03.02.2026');
-    expect(since.className).toContain('text-muted');
+    expect(change.textContent).toBe(`${f.pct(o.totalReturn.roi!)} · ${xirr}`);
+    const [roi, rate] = [...change.children] as HTMLElement[];
+    expect(roi.textContent).toBe(f.pct(o.totalReturn.roi!));
+    expect(roi.className).toContain('font-bold');
+    expect(roi.className).toContain('text-pos');
+    expect(rate.textContent).toContain(xirr);
+    expect(rate.className).toContain('text-muted');
   });
 
-  it('paints a loss in neg', async () => {
+  it('drops the «(річн.)» mark where the window spans a year', async () => {
+    const rows = spanningAYear();
+    const o = overviewOf(rows);
+    expect(o.xirrExtrapolated).toBe(false);
+    const xirr = uk.period.portfolioXirr(f.pct(o.portfolioXirr!));
+    await open(rows);
+    expect(hero().change.textContent).toBe(`${f.pct(o.totalReturn.roi!)} · ${xirr}`);
+    expect(hero().change.textContent).not.toContain('річн.');
+  });
+
+  it('carries no «від» and no date: the period’s dates stand under the period select', async () => {
+    await open(seedRows());
+    expect(hero().change.textContent).not.toMatch(/від|\d{2}\.\d{2}\.\d{4}/);
+  });
+
+  it('paints a loss in neg, the figure and the %', async () => {
     // Halving the July prices takes the capital below what went in over the history.
     const seed = seedRows();
     const rows = {
@@ -174,33 +208,38 @@ describe('the hero', () => {
       prices: seed.prices.map((p) => (p.asOf >= '2026-07-01' ? { ...p, price: p.price / 2 } : p)),
     };
     const o = overviewOf(rows);
-    expect(o.net.uah).toBeLessThan(0);
+    expect(o.totalReturn.uah).toBeLessThan(0);
     await open(rows);
-    const [figures] = [...hero().change.children] as HTMLElement[];
-    expect(figures.textContent).toBe(`${f.signedMoney(o.net.uah!)} · ${f.pct(o.net.pct!)}`);
-    expect(figures.className).toContain('text-neg');
-    expect(figures.className).not.toContain('text-pos');
+    const { figure, change } = hero();
+    expect(figure.textContent).toBe(f.signedMoney(o.totalReturn.uah!));
+    expect(figure.className).toContain('text-neg');
+    expect(figure.className).not.toContain('text-pos');
+    const [roi] = [...change.children] as HTMLElement[];
+    expect(roi.textContent).toBe(f.pct(o.totalReturn.roi!));
+    expect(roi.className).toContain('text-neg');
+    expect(roi.className).not.toContain('text-pos');
   });
 
-  it('converts the capital and the change under $', async () => {
+  it('converts the net return under $, and leaves the % and the XIRR as they are', async () => {
     const o = overviewOf(seedRows());
     await open(seedRows(), 'USD');
     const { figure, change } = hero();
-    expect(figure.textContent).toBe(f.money(o.total / 40, 'USD'));
-    expect(change.firstElementChild!.textContent).toBe(
-      `${f.signedMoney(o.net.uah! / 40, 'USD')} · ${f.pct(o.net.pct!)}`,
+    expect(figure.textContent).toBe(f.signedMoney(o.totalReturn.uah! / 40, 'USD'));
+    expect(change.textContent).toBe(
+      `${f.pct(o.totalReturn.roi!)} · ${uk.period.portfolioXirrAnn(f.pct(o.portfolioXirr!))}`,
     );
   });
 
-  it('reads the amount «—» in muted under $ with no rate, and keeps the % in its sign’s paint', async () => {
+  it('reads the figure «—» in muted under $ with no rate, and keeps the % in its sign’s paint', async () => {
     const o = overviewOf(seedRows());
     await open(seedRows(), 'USD', false);
-    const [figures] = [...hero().change.children] as HTMLElement[];
-    const amount = figures.firstElementChild as HTMLElement;
-    expect(amount.textContent).toBe('—');
-    expect(amount.className).toContain('text-muted');
-    expect(figures.textContent).toBe(`— · ${f.pct(o.net.pct!)}`);
-    expect(figures.className).toContain('text-pos');
+    const { figure, change } = hero();
+    expect(figure.textContent).toBe('—');
+    expect(figure.className).toContain('text-muted');
+    expect(figure.className).not.toContain('text-pos');
+    const [roi] = [...change.children] as HTMLElement[];
+    expect(roi.textContent).toBe(f.pct(o.totalReturn.roi!));
+    expect(roi.className).toContain('text-pos');
   });
 
   it('puts the rate line under the change row: the other currency, then the dated NBU rate, one muted 12 px line', async () => {
@@ -214,48 +253,130 @@ describe('the hero', () => {
     expect(rate.className).not.toContain('text-pos');
   });
 
-  it('draws the capital’s area, 110 tall, under the text', async () => {
+  it('draws its chart, 110 tall, under the text', async () => {
     await open(seedRows());
-    const area = hero().root.querySelector<HTMLElement>('[data-hero-area]')!;
+    const { root, rate } = hero();
+    const area = root.querySelector<HTMLElement>('[data-hero-area]')!;
     expect(area).not.toBeNull();
     expect(area.className).toContain('h-[110px]');
-    expect(hero().root.lastElementChild).toBe(area);
+    expect(rate.compareDocumentPosition(area) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('hands its area the capital series from the window’s first snapshot, at «1 місяць»', async () => {
-    const body = viewBody({
-      assets: SEED.assets as Asset[],
-      transactions: SEED.transactions as Transaction[],
-      userPrices: SEED.prices,
-      archiveRows: [],
-      paymentDates: [],
-      today: TODAY,
-      fx: undefined,
-    }).view;
+  it('hands its chart the served series for the window, from the eve, at «1 місяць»', async () => {
+    const body = viewOf(seedRows());
     const w = body.periods['1m'].window!;
-    const all = body.balances.chart;
-    // Not vacuous: the full history reaches back before the window.
-    expect(all[0].date < w.from).toBe(true);
+    const served = body.periods['1m'].overview.returnSeries!;
+    // Not vacuous: the full history opens on another eve, and the series reaches past two points.
+    expect(served.length).toBeGreaterThan(2);
+    expect(served).not.toEqual(body.periods.all.overview.returnSeries);
+    expect(served[0]).toEqual({ date: dayBefore(w.from), netReturn: 0, income: 0 });
     areaData.length = 0;
     await open(seedRows(), 'UAH', true, '1m');
-    await waitFor(() => expect(hero().change.textContent).toContain('від 27.06.2026'));
-    const data = areaData.at(-1)!;
-    expect(data.length).toBeGreaterThan(1);
-    expect(data[0].date >= w.from).toBe(true);
-    expect(data.at(-1)!.date <= w.to).toBe(true);
-    expect(data).toEqual(all.filter((p) => p.date >= w.from && p.date <= w.to));
+    await waitFor(() => expect(areaData.at(-1)).toEqual(served));
+    // Its last point is the printed figure.
+    expect(hero().figure.textContent).toBe(
+      f.signedMoney(body.periods['1m'].overview.totalReturn.uah!),
+    );
+    expect(areaData.at(-1)!.at(-1)!.netReturn).toBeCloseTo(
+      body.periods['1m'].overview.totalReturn.uah!,
+      2,
+    );
   });
 
-  it('keeps its area from the keyboard and the screen reader: the figures are printed above it', async () => {
+  it('hands its chart the full history’s series at «Від початку»', async () => {
+    areaData.length = 0;
+    await open(seedRows());
+    expect(areaData.at(-1)).toEqual(overviewOf(seedRows()).returnSeries);
+  });
+
+  it('keeps its chart from the keyboard and the screen reader: the figures are printed above it', async () => {
     await open(seedRows());
     const area = hero().root.querySelector('[data-hero-area]')!;
     expect(area.getAttribute('aria-hidden')).toBe('true');
   });
 
-  it('holds neither the XIRR line nor the cash-short chip', async () => {
+  describe('its legend', () => {
+    /** The nearest element that holds both labels. */
+    const legendOf = (a: HTMLElement, b: HTMLElement) => {
+      let el = a;
+      while (!el.contains(b)) el = el.parentElement!;
+      return el;
+    };
+    /** Elements that paint themselves in a hue, by an inline colour or a class naming it. */
+    const keys = (within: HTMLElement, hue: RegExp) =>
+      [...within.querySelectorAll<HTMLElement>('*')].filter((el) =>
+        hue.test(`${el.getAttribute('style')} ${el.getAttribute('class')}`),
+      );
+    const ACCENT = /chart-accent|bg-accent/;
+    const INCOME = /chart-income|bg-income/;
+    const FOLLOWS = (a: Node, b: Node) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING;
+    /** The two labels, their words read from the dictionary first. */
+    const labels = (root: HTMLElement) => {
+      const ov = uk.analytics.overview;
+      expect([ov.legendReturn, ov.legendIncome], 'the legend’s words are not in uk').toEqual([
+        'Дохідність',
+        'Дохід',
+      ]);
+      return {
+        ret: within(root).getByText(ov.legendReturn),
+        inc: within(root).getByText(ov.legendIncome),
+      };
+    };
+
+    it('reads «Дохідність» and «Дохід» after the chart, inside the card, as text in the small role and muted', async () => {
+      await open(seedRows());
+      const { root } = hero();
+      const area = root.querySelector<HTMLElement>('[data-hero-area]')!;
+      const { ret, inc } = labels(root);
+      expect(FOLLOWS(ret, inc)).toBeTruthy();
+      for (const label of [ret, inc]) {
+        expect(FOLLOWS(area, label), label.textContent!).toBeTruthy();
+        expect(area.contains(label), label.textContent!).toBe(false);
+        expect(label.closest('[aria-hidden="true"]'), label.textContent!).toBeNull();
+      }
+      const legend = legendOf(ret, inc);
+      expect(root.contains(legend) && legend !== root).toBe(true);
+      expect(legend.closest('.text-small')).not.toBeNull();
+      expect(legend.closest('.text-muted')).not.toBeNull();
+    });
+
+    it('gives each layer a key in its hue, so identity is never colour alone', async () => {
+      await open(seedRows());
+      const { root } = hero();
+      const { ret, inc } = labels(root);
+      const legend = legendOf(ret, inc);
+      const [accent] = keys(legend, ACCENT);
+      const [income] = keys(legend, INCOME);
+      expect(accent, 'no key in chart-accent').toBeDefined();
+      expect(income, 'no key in chart-income').toBeDefined();
+      expect(accent).not.toBe(income);
+      // Each key sits with its own label, whichever side of it: the return's before the income's
+      // label, the income's after the return's.
+      expect(FOLLOWS(accent, inc)).toBeTruthy();
+      expect(FOLLOWS(ret, income)).toBeTruthy();
+    });
+
+    it('is the same two words in English: «Return» and «Income»', async () => {
+      expect(en.analytics.overview.legendReturn).toBe('Return');
+      expect(en.analytics.overview.legendIncome).toBe('Income');
+      await open(seedRows());
+      act(() => useSettings.setState({ language: 'en' }));
+      const { root } = hero();
+      await waitFor(() =>
+        expect(within(root).getByText(en.analytics.overview.legendReturn)).toBeTruthy(),
+      );
+      expect(within(root).getByText(en.analytics.overview.legendIncome)).toBeTruthy();
+      expect(root.firstElementChild!.firstElementChild!.textContent).toBe(
+        en.analytics.overview.totalReturnNet,
+      );
+    });
+  });
+
+  it('carries the XIRR on its row, and no cash-short chip', async () => {
     await open(seedRows());
     const text = hero().root.textContent!;
-    expect(text).not.toMatch(/XIRR/);
+    expect(text).toMatch(/XIRR/);
     expect(text).not.toContain(uk.analytics.cashShort);
   });
 });
@@ -277,20 +398,31 @@ describe('a window with no baseline (loading-and-compositions.md § Перене
     expect(totalReturn.sub.textContent).not.toContain('XIRR');
   });
 
-  it('reads «—» then the same words on the hero’s change row, with no figure and no %', async () => {
+  it('reads «—» in muted as the hero’s figure, then the same words, with no % and no XIRR, and draws no chart', async () => {
+    areaData.length = 0;
     await open(late(), 'UAH', true, '3m');
-    const { change } = hero();
-    expect(change.textContent).toBe(`— ${uk.period.noComparison}`);
-    expect(change.textContent).not.toContain('0,00');
+    const { root, figure, change } = hero();
+    expect(figure.textContent).toBe('—');
+    expect(figure.className).toContain('text-muted');
+    expect(figure.className).not.toMatch(/text-pos|text-neg/);
+    expect(change.textContent).toBe(uk.period.noComparison);
+    // The words are muted, on the row or on the one span that holds them.
+    const words = [change, ...change.querySelectorAll('*')].find(
+      (el) => el.textContent === uk.period.noComparison && el.className.includes('text-muted'),
+    );
+    expect(words, 'the words are not muted').toBeDefined();
+    expect(figure.textContent! + change.textContent).not.toContain('0,00');
     expect(change.textContent).not.toContain('%');
-    expect((change.firstElementChild as HTMLElement).className).toContain('text-muted');
+    expect(root.textContent).not.toContain('XIRR');
+    // Not rendered, or handed nothing: either draws no chart.
+    expect(areaData.at(-1) ?? null).toBeNull();
   });
 
   it('keeps a signed figure at the full history, where nothing was held before it opens', async () => {
     await open(late(), 'UAH', true, 'all');
     const [gain] = tiles();
     expect(gain.value.textContent).toMatch(/^[+−]/);
-    expect(hero().change.textContent).toMatch(/^[+−]/);
+    expect(hero().figure.textContent).toMatch(/^[+−]/);
   });
 });
 

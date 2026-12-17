@@ -198,6 +198,10 @@ const NOT_A_ROUTE: Record<string, Record<string, string>> = {
     'view/attributes#lastHeldDate':
       "where the item's reference stops for a position sold out, read off the ledger the view serves",
   },
+  'src/components/charts/ReturnArea.tsx': each(
+    "the hero chart's time axis: days counted from the eve, no portfolio figure",
+    'dates#daysBetween',
+  ),
   'src/components/ui/PeriodControl.tsx': {
     'period#PERIOD_OPTIONS': 'the options it lists',
     'period#resolveWindow': "its hints; window.test.ts holds them equal to windowView's",

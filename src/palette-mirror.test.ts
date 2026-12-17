@@ -638,6 +638,7 @@ describe('the asset slots share no value with accent, info or the payouts', () =
     'payout-coupon',
     'payout-coupon-tint',
     'payout-coupon-tint-text',
+    'income',
   ];
   const asset = (block: keyof typeof BLOCKS) =>
     new Set(
@@ -1050,6 +1051,30 @@ describe('the payout families hold their signed values', () => {
   });
 });
 
+// THE HERO'S SECOND LAYER, `overview-hero.md` § Signed: the income after tax is the slate under a
+// name of its own, so that re-painting a payout or the informational rank moves it no more than it
+// moves them. Its values are the slate's, and the chart paints through the alias.
+describe('the income token holds the slate, and the hero’s chart reads it through its alias', () => {
+  it.each([
+    ['light', '#4a6178'],
+    ['dark', '#93a4b5'],
+  ] as [keyof typeof BLOCKS, string][])('`income` in %s is %s', (block, hex) => {
+    expect(resolve(BLOCKS, block, 'income')).toBe(hex);
+  });
+
+  // DECLARED in each block, not merely resolvable: `resolve()` falls back to `@theme` for a name
+  // the dark block omits.
+  it.each(['light', 'dark'] as const)('`income` is declared in the %s block itself', (block) => {
+    expect(BLOCKS[block]).toContain('--color-income:');
+  });
+
+  // ONCE, in `@theme`, beside the other chart aliases, which `floating-edges.test.ts`'s parity test
+  // filters out; on the stripped text, so a comment that quotes it is not the declaration.
+  it('declares the `chart-` alias the income layer paints from', () => {
+    expect(CSS).toContain('--color-chart-income: var(--color-income);');
+  });
+});
+
 // THE PARCHMENT IS THE APP'S OWN COLOURS, held as it stood before wave 20 re-valued the assets: the
 // values the first three asset slots declared then, now primitives that only the app's tokens
 // alias. The aliases are the decision — a token that takes a literal again can drift off it.
@@ -1079,6 +1104,7 @@ describe('the app keeps the parchment, under its own names', () => {
     ['info-tint-text', 'slate'],
     ['payout-coupon', 'slate'],
     ['payout-coupon-tint-text', 'slate'],
+    ['income', 'slate'],
     ['glow-3', 'slate'],
     ['info-tint', 'slate-tint'],
     ['payout-coupon-tint', 'slate-tint'],

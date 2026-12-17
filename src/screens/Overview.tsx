@@ -20,7 +20,7 @@ import { CashShortChip } from '../components/ui/CashShortChip';
 import { useView } from '../hooks/queries';
 import { overviewOf } from '../hooks/slices';
 import { AssetLine } from '../components/charts/AssetLine';
-import { CapitalArea } from '../components/charts/CapitalArea';
+import { ReturnArea } from '../components/charts/ReturnArea';
 import { useFxRate } from '../hooks/useFxRate';
 import { useTweenedNumber } from '../hooks/useTweenedNumber';
 import { toUsd } from '@quirenote/core/money';
@@ -30,6 +30,7 @@ import { useFormat } from '../hooks/useFormat';
 import { useT } from '../i18n/useT';
 import { Scroller } from '../components/ui/Scroller';
 import { FirstLook } from './overview/FirstLook';
+import { HeroLegend } from './overview/HeroLegend';
 
 /** The paint of a figure. A «—» is muted: it has no sign or direction for a colour to name. */
 const paint = (n: number, tone = '') => (Number.isFinite(n) ? tone : 'text-muted');
@@ -45,9 +46,9 @@ export function Overview() {
 
   const { period, control } = usePeriodWindow();
   // The view's day moves on at midnight with the view: the next payouts and the subtitle follow,
-  // and a payout dated before today is not next. The hero's area follows the period; the rows'
+  // and a payout dated before today is not next. The hero's chart follows the period; the rows'
   // lines run from first purchase.
-  const { overview: view, today, area, lines } = useView(overviewOf[period]);
+  const { overview: view, today, lines } = useView(overviewOf[period]);
   const { total, cash, cashShort, deposited, reinvested, net, totalReturn, income, incomeNet } =
     view;
   const win = view.window;
@@ -56,11 +57,8 @@ export function Overview() {
   const totalReturnUah = totalReturn.uah ?? NaN;
   // Only these headline cards convert; tables and every other card stay ₴.
   const capitalUsd = toUsd(total, rate);
-  const tweenedCapital = useTweenedNumber(usd ? capitalUsd : total);
-  // The hero shows the portfolio in both currencies: the headline, and the other one on its rate line.
-  const capital = usd
-    ? { value: f.moneyParts(tweenedCapital, 'USD'), other: f.money(total) }
-    : { value: f.moneyParts(tweenedCapital), other: f.money(capitalUsd, 'USD') };
+  // The capital in the currency the headline is not in, on the hero's rate line.
+  const otherCapital = usd ? f.money(total) : f.money(capitalUsd, 'USD');
 
   // Each tile's figure is drawn tweened, and its final value sizes the tiles (`KpiTileGrid`).
   const signedParts = (n: number) => (usd ? f.signedMoneyParts(n, 'USD') : f.signedMoneyParts(n));
@@ -75,6 +73,8 @@ export function Overview() {
   const totalReturnTarget = usd ? toUsd(totalReturnUah, rate) : totalReturnUah;
   const tweenedTotalReturn = useTweenedNumber(totalReturnTarget);
   const totalReturnValue = signedParts(tweenedTotalReturn);
+  const totalReturnPaint = paint(tweenedTotalReturn, totalReturnUah < 0 ? 'text-neg' : 'text-pos');
+  const roi = totalReturn.roi;
 
   const depositedUsd = toUsd(deposited, rate);
   const reinvestedUsd = toUsd(reinvested, rate);
@@ -124,54 +124,57 @@ export function Overview() {
       {/* Every asset is a row, bought or not, so the card goes with the first one. */}
       {view.rows.length === 0 && <FirstLook />}
 
-      {/* The hero (shell.md § Page): the capital, the period's change on its row, the rate line
-        under that row (H3), and the capital's area over the window, across the card. */}
+      {/* The hero (overview-hero.md § Signed): the period's net return, its % and the portfolio's
+        XIRR on its row, the rate line under that row (H3), then the return over the income from
+        the eve, across the card, and the legend naming the two. */}
       <Card data-hero radius={24} className="mb-7 flex flex-col overflow-hidden">
         <div className="px-[23px] pt-[21px] pb-3">
-          <div className="text-label-figure text-muted">{t.analytics.overview.totalCapital}</div>
+          <div className="text-label-figure text-muted">{t.analytics.overview.totalReturnNet}</div>
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
             <div
               // Mounted only once the view has answered, so an entry for this is never the loading
               // state's. The screen's entry is part of what it reads unless collapsed (*Measurement*).
               // React's types lack the attribute, so it is spread in.
               {...{ elementtiming: 'figures' }}
-              className={`font-display text-display-capital max-md:text-display-capital-sm ${paint(tweenedCapital)}`}
+              className={`font-display text-display-capital max-md:text-display-capital-sm ${totalReturnPaint}`}
             >
-              <Amount parts={capital.value} />
+              <Amount parts={totalReturnValue} />
             </div>
             {win && (
               <div className="text-body">
-                {net.pct === null ? (
-                  <>
-                    <span className="font-bold text-muted">—</span>{' '}
-                    <span className="text-muted">{t.period.noComparison}</span>
-                  </>
+                {totalReturn.uah === null ? (
+                  <span className="text-muted">{t.period.noComparison}</span>
                 ) : (
                   <>
-                    {/* The % needs no rate and keeps its sign's paint; only an amount's «—» is muted. */}
+                    {/* The % needs no rate and keeps its sign's paint; only a «—» is muted. */}
                     <span
-                      className={`font-bold whitespace-nowrap ${netUah < 0 ? 'text-neg' : 'text-pos'}`}
+                      className={`font-bold whitespace-nowrap ${roi === null ? 'text-muted' : roi < 0 ? 'text-neg' : 'text-pos'}`}
                     >
-                      <span className={paint(tweenedNet)}>
-                        {usd ? f.signedMoney(tweenedNet, 'USD') : f.signedMoney(tweenedNet)}
-                      </span>{' '}
-                      · {f.pct(net.pct)}
-                    </span>{' '}
-                    <span className="text-muted">{t.analytics.prose.since(f.date(win.from))}</span>
+                      {roi === null ? '—' : f.pct(roi)}
+                    </span>
+                    {view.portfolioXirr !== null && (
+                      <span className="text-muted">
+                        {' · '}
+                        {view.xirrExtrapolated
+                          ? t.period.portfolioXirrAnn(f.pct(view.portfolioXirr))
+                          : t.period.portfolioXirr(f.pct(view.portfolioXirr))}
+                      </span>
+                    )}
                   </>
                 )}
               </div>
             )}
           </div>
           <div className="mt-1 text-small text-muted">
-            <span>{capital.other}</span> · <RateLine inline />
+            <span>{otherCapital}</span> · <RateLine inline />
           </div>
         </div>
         {/* A picture of the figures above, so hidden from assistive technology. One px clear of
-          the sides and the floor: the glass edge is an inset shadow, painted under children. */}
-        <div data-hero-area aria-hidden="true" className="mx-px mb-px h-[110px]">
-          <CapitalArea data={area} />
+          the sides: the glass edge is an inset shadow, painted under children. */}
+        <div data-hero-area aria-hidden="true" className="mx-px h-[110px]">
+          <ReturnArea data={view.returnSeries} />
         </div>
+        <HeroLegend />
       </Card>
 
       <Section icon={ChartLine} title={t.analytics.overview.figures} className="mb-7">
