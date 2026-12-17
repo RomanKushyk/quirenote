@@ -14,7 +14,7 @@ import {
   heldValues,
   reinvestedTotal,
   shareTotal,
-  soldAmount,
+  soldNet,
   transactionsFrom,
   transactionsFromWindow,
   headlineTotal,
@@ -137,7 +137,7 @@ export function netResultIn(
     w === undefined ? 0 : sum(heldQuotesAsOf(snapshots, transactions, dayBefore(w.from)));
   const inside = w === undefined ? transactions : transactionsFrom(transactions, w.from);
   const basis = open + sum(investedByAsset(inside));
-  const uah = close + soldAmount(inside) - basis;
+  const uah = close + soldNet(inside) - basis;
   return { uah, pct: basis === 0 ? 0 : uah / basis };
 }
 

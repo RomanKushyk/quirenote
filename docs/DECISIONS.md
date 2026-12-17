@@ -389,7 +389,8 @@ cash AT A DATE is the ledger's signed sum up to it, a payout or a sell contribut
 `amount − coalesce(tax_withheld, 0)`; a coupon derives from its RATE. A withholding is a FIELD on
 the payout or the sell it was taken from, never a row of its own: taxes paid count both, the payout
 figures read the payouts' own withholding alone, and `/yield`'s capital gain, total return, XIRR and
-curve count a sell's proceeds net of it, while the sold amount stays gross. Nothing bounds free cash, so a share is taken
+curve, Overview's capital card, `/portfolio`'s capital gain in ₴ per row and in its Total, and the
+sidebar's capital line count a sell's proceeds net of it, while the sold amount stays gross. Nothing bounds free cash, so a share is taken
 only of a USABLE total, positive and finite, only while free cash is at or above zero, and only of a
 value at or above zero; otherwise it is ABSENT and renders «—» with the accessible name "cannot be computed", and the rebalance plan
 proposes nothing. Free cash below zero or unreadable carries a `warn` warning on every screen

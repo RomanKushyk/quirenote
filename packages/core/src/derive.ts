@@ -436,7 +436,7 @@ export function headlineKpis(
 ): { total: number; net: { uah: number; pct: number } } {
   return {
     total: headlineTotal(snaps, txs),
-    net: netResult(heldQuotesAsOf(snaps, txs), investedByAsset(txs), soldAmount(txs)),
+    net: netResult(heldQuotesAsOf(snaps, txs), investedByAsset(txs), soldNet(txs)),
   };
 }
 
@@ -539,6 +539,11 @@ export function soldNetByAsset(txs: Transaction[]): Record<string, number> {
     out[t.assetId] = (out[t.assetId] ?? 0) + t.amount - withheld;
   }
   return out;
+}
+
+/** SoldAmount with a sale’s withholding taken off, portfolio total: what every profit figure adds. */
+export function soldNet(txs: Transaction[]): number {
+  return Object.values(soldNetByAsset(txs)).reduce((a, b) => a + b, 0);
 }
 
 /** Doc §2.1 CapitalGain — the UNREALIZED move only, so it reads negative right

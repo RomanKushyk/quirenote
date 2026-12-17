@@ -12,8 +12,8 @@ import {
   reinvestedTotal,
   sharePct,
   shareTotal,
-  soldAmount,
-  soldAmountByAsset,
+  soldNet,
+  soldNetByAsset,
   usableTotal,
 } from '../derive';
 import type { Asset, Transaction } from '../types';
@@ -90,7 +90,8 @@ export interface PortfolioRow {
   value: number | undefined;
   invested: number;
   reinvested: number;
-  /** Value plus the asset's sale proceeds, less what went in: the Total row's `net`, per row. */
+  /** Value plus the asset's sale proceeds net of a sell's withholding, less what went in: the
+   *  Total row's `net`, per row. */
   pnl: number | undefined;
   /** `/yield`'s Δ at the full history; absent for an asset with no quote. */
   pnlPct: number | undefined;
@@ -130,7 +131,7 @@ export function portfolioView({ assets, snapshots, transactions }: LedgerInput):
   const values = heldValues(assets, snapshots, transactions);
   const invested = investedByAsset(transactions);
   const reinvested = reinvestedByAsset(transactions);
-  const sold = soldAmountByAsset(transactions);
+  const sold = soldNetByAsset(transactions);
   const total = headlineTotal(snapshots, transactions);
   const cash = freeCashFromLedger(transactions);
   const base = shareTotal(total, cash);
@@ -158,7 +159,7 @@ export function portfolioView({ assets, snapshots, transactions }: LedgerInput):
       invested: Object.values(invested).reduce((a, b) => a + b, 0),
       reinvested: reinvestedTotal(transactions),
       value: total,
-      net: netResult(values, invested, soldAmount(transactions)),
+      net: netResult(values, invested, soldNet(transactions)),
       share: usableTotal(base) ? 100 : null,
     },
     cash,

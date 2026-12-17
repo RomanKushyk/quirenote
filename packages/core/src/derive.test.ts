@@ -34,6 +34,7 @@ import {
   shareTotal,
   soldAmount,
   soldAmountByAsset,
+  soldNet,
   soldNetByAsset,
   taxesPaid,
   taxesPaidByAsset,
@@ -962,6 +963,35 @@ describe('a sell carries its withholding', () => {
   it('soldNetByAsset ignores a withholding on a redemption, which the store forbids', () => {
     const rogue = { ...tx('rd', 'redemption', 200, 'a2'), taxWithheld: 10 };
     expect(soldNetByAsset([rogue])).toEqual({ a2: 200 });
+  });
+});
+
+describe('soldNet is the proceeds that reached the account, in total', () => {
+  const sell = { ...tx('s', 'sell', 1000), quantity: 10, taxWithheld: 50 };
+  const redemption = tx('rd', 'redemption', 200, 'a2');
+
+  it('is Σ sell + redemption less each sell’s withholding; soldAmount stays gross', () => {
+    const second = { ...tx('s2', 'sell', 500, 'a2'), quantity: 5, taxWithheld: 25 };
+    expect(soldNet([sell, redemption])).toBeCloseTo(1150, 10);
+    expect(soldNet([sell, redemption, second])).toBeCloseTo(1625, 10);
+    expect(soldAmount([sell, redemption])).toBe(1200);
+  });
+
+  it('is soldNetByAsset summed, so the total and the rows cannot drift apart', () => {
+    const rows = [sell, redemption, { ...tx('s3', 'sell', 300, 'a2'), taxWithheld: 6 }];
+    const byAsset = Object.values(soldNetByAsset(rows)).reduce((a, b) => a + b, 0);
+    expect(soldNet(rows)).toBeCloseTo(byAsset, 10);
+  });
+
+  it('ignores a withholding on a redemption, which the store forbids', () => {
+    const rogue = { ...tx('rd', 'redemption', 200, 'a2'), taxWithheld: 10 };
+    expect(soldNet([rogue])).toBe(200);
+  });
+
+  it('reads sells and redemptions alone: a payout’s withholding is not a sale’s', () => {
+    const coupon = { ...tx('p', 'interest_payout', 100), taxWithheld: 18 };
+    expect(soldNet([coupon, sell])).toBeCloseTo(950, 10);
+    expect(soldNet([coupon])).toBe(0);
   });
 });
 

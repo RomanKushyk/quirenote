@@ -551,3 +551,48 @@ describe("overviewView — the assets card's yield column is /yield's Δ", () =>
     expect(rows.find((r) => r.asset.id === 'fresh')!.yield).toBeUndefined();
   });
 });
+
+describe("the capital card counts a taxed sell net, as /yield's capital column does", () => {
+  const snaps = buildSeedSnapshots();
+  const m3 = { from: '2026-04-27', to: '2026-07-27', clamped: false };
+  // A part sale: …8976 stays held, so /yield keeps its row and its figure.
+  const sale: Transaction = {
+    id: 'sell-8976-taxed',
+    date: '2026-06-01',
+    type: 'sell',
+    assetId: 'ovdp8976',
+    amount: 5_300,
+    quantity: 5,
+  };
+  const untaxed = [...SEED_TRANSACTIONS, sale];
+  const taxed = [...SEED_TRANSACTIONS, { ...sale, taxWithheld: 20 }];
+
+  it('the window holds the sale, or the second case below would prove nothing', () => {
+    expect(sale.date >= m3.from && sale.date <= m3.to).toBe(true);
+  });
+
+  it.each([
+    ['the full history', undefined],
+    ['a window holding the sale', m3],
+  ])('over %s the gain falls by exactly the withholding', (_, w) => {
+    const gross = netResultIn(snaps, untaxed, w).uah!;
+    const net = netResultIn(snaps, taxed, w).uah!;
+    expect(gross - net).toBeCloseTo(20, 6);
+  });
+
+  it.each([
+    ['untaxed', untaxed],
+    ['taxed', taxed],
+  ])("%s: the full-history gain is /yield's per-asset capital summed", (_, transactions) => {
+    const { rows } = yieldView({
+      assets: SEED_ASSETS,
+      snapshots: snaps,
+      transactions,
+      period: 'all',
+    });
+    // A row without a figure would drop out of the sum and let it pass on fewer assets.
+    expect(rows.every((r) => r.deltaTotal !== undefined && r.invested !== undefined)).toBe(true);
+    const capital = rows.reduce((sum, r) => sum + r.deltaTotal! * r.invested!, 0);
+    expect(netResultIn(snaps, transactions, undefined).uah).toBeCloseTo(capital, 6);
+  });
+});
