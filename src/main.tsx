@@ -27,6 +27,7 @@ import { listenForSwipes } from './app/route-exit';
 import { holdReloadedPlace, keepShellPlaces, keyThisEntry } from './app/scroll-store';
 import { timeReads } from './hooks/loading';
 import { queryClient } from './lib/api';
+import { forgetFeedCaches } from './lib/device-meta';
 import { routes } from './routes';
 
 // Before the router, so a swipe's popstate is read ahead of its commit (`route-exit.ts`).
@@ -46,6 +47,8 @@ publishKeyboardInset();
 holdReloadedPlace();
 // Before the first render, so a screen that comes back to a read knows when it began.
 timeReads(queryClient.getQueryCache());
+// What an earlier build kept of the provider's feed, which nothing reads now.
+forgetFeedCaches();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -313,22 +313,8 @@ export const en = {
       fundManual: 'Fund slug',
       bondManual: 'Bond ISIN',
       matures: (date: string) => `matures ${date}`,
+      asOf: (date: string) => `as of ${date}`,
     },
-  },
-  // The last Inzhur parse, said out loud (components/ui/ParseSkips).
-  parse: {
-    reason: {
-      not_an_array: 'the response was not a list of assets',
-      shape: 'unreadable fields',
-      no_ref: 'no ISIN or slug to identify it',
-      no_price: 'no price above zero',
-    },
-    allClean: (entries: number, at: string) => `All ${entries} feed entries read cleanly · ${at}`,
-    failed: (count: number) =>
-      count === 1 ? '1 feed entry could not be read' : `${count} feed entries could not be read`,
-    readFine: (entries: number) => `${entries} read fine`,
-    hide: 'hide',
-    show: 'show',
   },
   sync: {
     staleWrite:
@@ -836,11 +822,6 @@ export const en = {
       restore: 'Restore dismissed',
       restoreWithCount: (count: number) => `Restore dismissed (${count})`,
       restoredToast: 'Dismissed reminders restored',
-    },
-    parse: {
-      title: 'Last feed parse',
-      helper:
-        'What the last Inzhur fetch could and could not read. Entries that fail are skipped, never guessed — the rest of the feed still loads.',
     },
   },
   archive: {
@@ -1396,7 +1377,7 @@ export const en = {
           'Cloudflare, Inc. (USA): the network the site opens through, and the check on the application and sign-in forms (Turnstile). Cloudflare also uses the check’s data itself, as a separate controller, to detect bots better: [Cloudflare’s Turnstile notice](https://www.cloudflare.com/turnstile-privacy-policy/).',
           'Google LLC (USA), only if you sign in with Google.',
           'Mail to support@quirenote.com is forwarded by Cloudflare to the owner’s Gmail inbox (Google LLC).',
-          'Your browser requests Inzhur’s public price list itself when you pick an Inzhur asset in the form, so Inzhur sees your IP address. The “Fetch quotes” button asks our server, which reads the prices it keeps. We pass nothing about you to Inzhur.',
+          'Your browser never contacts Inzhur: the list of Inzhur assets in the form and the “Fetch quotes” button both ask our server, which reads the prices and schedules it keeps. We pass nothing about you to Inzhur.',
         ],
         'We pass your data to no one else, and we do not sell it.',
       ),
@@ -1445,7 +1426,6 @@ export const en = {
           cognito: 'Google sign-in · 1 hour',
           settings: 'your settings on this device · until you clear them',
           draft: 'the day’s quote draft · until you sign out or the session ends',
-          inzhur: 'Inzhur’s last price list · until you clear them',
           handoff:
             'carrying a sign-out and a re-authentication across a page load · until the tab closes',
           returnTo: 'the page to return to after signing in with Google · until the tab closes',
@@ -1491,7 +1471,7 @@ export const en = {
         [
           'The hryvnia’s rate to the dollar is the National Bank of Ukraine’s official rate, from its open data, with a link to the source.',
           'For assets linked to Inzhur, the service also uses prices and payment schedules from the archive it keeps.',
-          'Your browser requests Inzhur’s price list itself when you open the choice of an Inzhur asset in the form; “Fetch quotes” reads the archive.',
+          'Your browser never contacts Inzhur: the choice of an Inzhur asset in the form and “Fetch quotes” both read the archive.',
           'A price you entered yourself for a day takes precedence.',
         ],
         'We show this data as we received or computed it: it may be late, incomplete or inaccurate. We do not check what you enter yourself.',
@@ -2108,22 +2088,8 @@ export const uk: Dict = {
       fundManual: 'Ідентифікатор фонду',
       bondManual: 'ISIN ОВДП',
       matures: (date: string) => `погашення ${date}`,
+      asOf: (date: string) => `станом на ${date}`,
     },
-  },
-  parse: {
-    reason: {
-      not_an_array: 'відповідь не була списком активів',
-      shape: 'нечитабельні поля',
-      no_ref: 'немає ISIN чи слаґа, щоб упізнати запис',
-      no_price: 'немає ціни понад нуль',
-    },
-    allClean: (entries: number, at: string) =>
-      `Усі ${entries} ${plural(entries, 'запис', 'записи', 'записів')} стрічки прочитано чисто · ${at}`,
-    failed: (count: number) =>
-      `${count} ${plural(count, 'запис', 'записи', 'записів')} стрічки не вдалося прочитати`,
-    readFine: (entries: number) => `${entries} прочитано нормально`,
-    hide: 'сховати',
-    show: 'показати',
   },
   sync: {
     staleWrite:
@@ -2535,11 +2501,6 @@ export const uk: Dict = {
       restore: 'Повернути відхилені',
       restoreWithCount: (count: number) => `Повернути відхилені (${count})`,
       restoredToast: 'Відхилені нагадування повернуто',
-    },
-    parse: {
-      title: 'Останній розбір стрічки',
-      helper:
-        'Що останнє отримання з Inzhur змогло і не змогло прочитати. Записи, які не вдалося прочитати, пропускаються, а не вгадуються — решта стрічки завантажується.',
     },
   },
   archive: {
@@ -3052,7 +3013,7 @@ export const uk: Dict = {
           'Cloudflare, Inc. (США): мережа, через яку відкривається сайт, і перевірка форм заявки й входу (Turnstile). Дані перевірки Cloudflare також використовує сам, як окремий володілець, щоб краще розпізнавати ботів: [повідомлення Cloudflare про Turnstile](https://www.cloudflare.com/turnstile-privacy-policy/).',
           'Google LLC (США), лише якщо ви входите через Google.',
           'Листи на support@quirenote.com Cloudflare пересилає на поштову скриньку власника в Gmail (Google LLC).',
-          'Відкритий прайс Inzhur ваш браузер запитує сам, коли ви вибираєте актив Inzhur у формі, тож Inzhur бачить вашу IP-адресу. Кнопка «Отримати котирування» звертається до нашого сервера, який читає збережені ним ціни. Про вас ми Inzhur нічого не передаємо.',
+          'Ваш браузер ніколи не звертається до Inzhur: список активів Inzhur у формі й кнопка «Отримати котирування» звертаються до нашого сервера, який читає збережені ним ціни й графіки виплат. Про вас ми Inzhur нічого не передаємо.',
         ],
         'Нікому іншому ми ваших даних не передаємо й не продаємо.',
       ),
@@ -3100,7 +3061,6 @@ export const uk: Dict = {
           cognito: 'вхід через Google · 1 година',
           settings: 'налаштування на цьому пристрої · доки ви їх не зітрете',
           draft: 'чернетка котирувань за день · до виходу чи кінця сеансу',
-          inzhur: 'останній прайс Inzhur · доки ви їх не зітрете',
           handoff: 'перехід через вихід і повторний вхід · до закриття вкладки',
           returnTo: 'сторінка, на яку повернутися після входу через Google · до закриття вкладки',
           scroll:
@@ -3143,7 +3103,7 @@ export const uk: Dict = {
         [
           'Курс гривні до долара — офіційний курс Національного банку України з його відкритих даних, з посиланням на джерело.',
           'Для активів, пов’язаних з Inzhur, сервіс використовує також ціни й графіки виплат з архіву, який веде сам.',
-          'Прайс Inzhur ваш браузер запитує в Inzhur сам, коли ви відкриваєте вибір активу Inzhur у формі; «Отримати котирування» читає архів.',
+          'Ваш браузер ніколи не звертається до Inzhur: вибір активу Inzhur у формі й «Отримати котирування» читають архів.',
           'Ціна, яку ви внесли самі на певний день, має перевагу.',
         ],
         'Ці дані ми показуємо такими, як їх отримали чи розрахували: вони можуть запізнюватися, бути неповними чи неточними. Те, що ви вносите самі, ми не перевіряємо.',

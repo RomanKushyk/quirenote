@@ -42,6 +42,7 @@ import {
   type DeletionOutcome,
   type DeletionTiming,
   type MeData,
+  type InstrumentsData,
   type QuotesData,
   type Ruling,
   type RulingReply,
@@ -142,6 +143,14 @@ export const dayQuery = (date: string) =>
 export const quotesQuery = queryOptions({
   queryKey: [...viewKey, 'quotes'] as const,
   queryFn: ({ client, queryKey }) => repo.readQuotes(client.getQueryData<QuotesData>(queryKey)),
+  ...FRESH,
+});
+
+/** Under the view's key too, so a sign-out forgets it with the rest. */
+export const instrumentsQuery = queryOptions({
+  queryKey: [...viewKey, 'instruments'] as const,
+  queryFn: ({ client, queryKey }) =>
+    repo.readInstruments(client.getQueryData<InstrumentsData>(queryKey)),
   ...FRESH,
 });
 
@@ -634,6 +643,18 @@ export function useArchiveQuotes(linked: boolean): {
     return result.isError ? undefined : result.data;
   }, [refetch]);
   return { data, isFetching, read };
+}
+
+/** The archive's instruments for the asset form's picker, read once `wanted` turns on (the list's
+ *  first opening), so a form that never opens the list sends nothing. */
+export function useArchiveInstruments(wanted: boolean): {
+  data: InstrumentsData | undefined;
+  isFetching: boolean;
+  isError: boolean;
+  refetch: () => Promise<unknown>;
+} {
+  const { data, isFetching, isError, refetch } = useQuery({ ...instrumentsQuery, enabled: wanted });
+  return { data, isFetching, isError, refetch };
 }
 
 /** The device's copy of the account's settings sends its changes while the portfolio shell is

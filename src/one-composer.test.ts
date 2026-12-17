@@ -181,7 +181,7 @@ describe.each(Object.entries(RULES))('%s', (rel, rule) => {
 // What computes a portfolio figure: these modules whole, and every name of `dates` and
 // `inzhur/parse` but their clock and feed plumbing. A new figure module must join it.
 const FIGURE =
-  /^(?:(?:derive|valuation|accrual|xirr|period|inzhur\/dcf|view\/[^#]+)#.+|dates#(?!(?:todayIso|kyivDateIso|kyivTimeHm)$).+|inzhur\/parse#(?!(?:parseAssetsFeed|scheduleFacts|sameRef|NO_UNITS|matchAssets)$).+)$/;
+  /^(?:(?:derive|valuation|accrual|xirr|period|inzhur\/dcf|view\/[^#]+)#.+|dates#(?!(?:todayIso|kyivDateIso|kyivTimeHm)$).+|inzhur\/parse#(?!(?:scheduleFacts|sameRef|NO_UNITS|matchAssets)$).+)$/;
 
 // Every other file in src/ that takes a figure, by name, with why it is not a route's.
 const QUOTES = 'the `/` route, where quotes are entered: none of the eight';
@@ -321,7 +321,6 @@ const STORE_READERS: Record<string, string> = {
   'src/lib/api.ts':
     'the one client of the user API and the one query cache, made with their session',
   'src/main.tsx': 'the query client provider',
-  'src/hooks/useInzhurAssets.ts': 'the Inzhur feed, a query of its own',
   'src/hooks/usePasskeys.ts': 'the relay’s passkey list, a query of its own',
   'src/hooks/loading.ts': 'when each read began, from the query cache’s own fetch events',
 };

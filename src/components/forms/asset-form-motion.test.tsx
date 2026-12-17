@@ -44,13 +44,12 @@ vi.stubGlobal(
 afterAll(() => vi.unstubAllGlobals());
 
 const feed = vi.hoisted(() => ({ failed: false }));
-vi.mock('../../hooks/useInzhurAssets', () => ({
-  useInzhurAssets: () => ({
+vi.mock('../../hooks/queries', () => ({
+  useArchiveInstruments: () => ({
     data: undefined,
-    lastGood: undefined,
     isFetching: false,
     isError: feed.failed,
-    fetchAssets: () => Promise.resolve(),
+    refetch: () => Promise.resolve(),
   }),
 }));
 

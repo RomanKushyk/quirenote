@@ -191,8 +191,6 @@ const KEPT: { file: string; fragment: string; why: string }[] = [
     fragment: 'inline-flex max-w-full animate-in',
     why: 'chip',
   },
-  { file: 'components/ui/ParseSkips.tsx', fragment: '${className}', why: 'notice line' },
-  { file: 'components/ui/ParseSkips.tsx', fragment: 'mt-1.5 flex', why: 'its list unfolds' },
   { file: 'components/ui/RecordCard.tsx', fragment: 'const enter', why: 'row (#642)' },
   { file: 'components/ui/ReminderStrip.tsx', fragment: 'const STAGGER', why: 'reminders (#96)' },
   { file: 'components/ui/ReminderStrip.tsx', fragment: 'slide-in-from-top-1', why: '#96' },

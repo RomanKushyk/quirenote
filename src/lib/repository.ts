@@ -14,6 +14,7 @@ import type { Asset, Transaction } from '@quirenote/core/types';
 import type {
   BalancesBody,
   DayQuotes,
+  InstrumentsBody,
   QuotesBody,
   SeriesBody,
   ViewBody,
@@ -91,6 +92,7 @@ export type SeriesData = Revalidated<SeriesBody>;
 export type BalancesData = Revalidated<BalancesBody>;
 export type DayData = Revalidated<DayQuotes>;
 export type QuotesData = Revalidated<QuotesBody>;
+export type InstrumentsData = Revalidated<InstrumentsBody>;
 
 /** `GET /me`: the caller and the account's settings, read on every load beside the view. */
 export interface MeBody {
@@ -251,6 +253,9 @@ const isDay = (b: unknown): b is DayQuotes =>
   isObject(b) && typeof b.date === 'string' && isObject(b.quotes) && isObject(b.previous);
 const isQuotes = (b: unknown): b is QuotesBody =>
   isObject(b) && typeof b.date === 'string' && Array.isArray(b.entries) && Array.isArray(b.earlier);
+// `date` is null when no capture is in the archive's window.
+const isInstruments = (b: unknown): b is InstrumentsBody =>
+  isObject(b) && (typeof b.date === 'string' || b.date === null) && Array.isArray(b.entries);
 // A `/me` with no settings would read as the defaults and overwrite the copy.
 const isMe = (b: unknown): b is MeBody =>
   isObject(b) && typeof b.userId === 'string' && typeof b.role === 'string' && isObject(b.settings);
@@ -449,6 +454,9 @@ export function createRepository(call: Transport, copy: AccountCopy = noCopy) {
       revalidate(`/view/day?date=${date}`, previous, isDay),
     /** Today's archived quotes of the linked refs, which the quotes screen's press fills from. */
     readQuotes: (previous?: QuotesData) => revalidate('/view/quotes', previous, isQuotes),
+    /** Every instrument of the archive's latest capture, which the asset form's picker lists. */
+    readInstruments: (previous?: InstrumentsData) =>
+      revalidate('/view/instruments', previous, isInstruments),
     /** The caller and its settings, read on every load. Through the copy, whether the API sent them
      *  or said they are unchanged: the settings held are the account's either way. */
     readMe: (previous?: MeData) => copy.read(() => revalidate('/me', previous, isMe)),

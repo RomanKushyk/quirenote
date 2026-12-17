@@ -49,14 +49,13 @@ vi.stubGlobal(
 );
 afterAll(() => vi.unstubAllGlobals());
 
-// No feed: the picker would only say "loading", and the manual path is the one under test.
-vi.mock('../../hooks/useInzhurAssets', () => ({
-  useInzhurAssets: () => ({
+// No list: the picker would only say "loading", and the manual path is the one under test.
+vi.mock('../../hooks/queries', () => ({
+  useArchiveInstruments: () => ({
     data: undefined,
-    lastGood: undefined,
     isFetching: false,
     isError: false,
-    fetchAssets: () => Promise.resolve(),
+    refetch: () => Promise.resolve(),
   }),
 }));
 

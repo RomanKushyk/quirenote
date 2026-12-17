@@ -1,5 +1,5 @@
 // The Inzhur public feed (GET https://www.inzhur.reit/_api/assets), PURE half;
-// the network half is `src/hooks/useInzhurAssets.ts`. *The price archive*
+// the archive's capture reads it (`infra/src/capture.ts`). *The price archive*
 //
 // TOLERANCE IS THE CONTRACT: the payload is third-party and WILL drift, so every
 // schema PICKS the fields we need and ignores the rest (never `strictObject`),
@@ -319,7 +319,10 @@ function cadenceOf(dates: readonly string[]): PayoutSchedule | undefined {
   return undefined;
 }
 
-export function scheduleFacts(quote: InzhurQuote, fromIso: string): ScheduleFacts {
+export function scheduleFacts(
+  quote: Pick<InzhurQuote, 'maturity' | 'paymentSchedule'>,
+  fromIso: string,
+): ScheduleFacts {
   const dates = [...new Set(quote.paymentSchedule.map((p) => p.date))].sort();
   const next = nextPaymentOnOrAfter(quote.paymentSchedule, fromIso);
   const cadence = cadenceOf(dates);

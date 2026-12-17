@@ -2,14 +2,13 @@ import { SCROLL_STORE } from '../../app/scroll-store';
 import { REAUTHENTICATING } from '../../auth/google';
 import { RETURN_TO } from '../../auth/return-to';
 import { RETURNING } from '../../auth/signed-out';
-import { INZHUR_LAST_FETCH_KEY, INZHUR_LAST_PARSE_KEY } from '../../hooks/useInzhurAssets';
 import type { Dict } from '../../i18n/messages';
 import { useT } from '../../i18n/useT';
 import { DRAFT_KEY, SETTINGS_KEY } from '../../lib/storage-keys';
 import { LegalDocument } from '../legal/LegalDocument';
 
 /** The day the notice's text last changed; it reads at the top (*Legal documents*). */
-const UPDATED = '2026-12-09';
+const UPDATED = '2026-12-17';
 
 type Rows = Dict['privacy']['sections']['cookies']['rows'];
 
@@ -24,7 +23,6 @@ const ENTRIES: [name: string | undefined, row: keyof Rows][] = [
   [undefined, 'cognito'],
   [SETTINGS_KEY, 'settings'],
   [DRAFT_KEY, 'draft'],
-  [`${INZHUR_LAST_FETCH_KEY}, ${INZHUR_LAST_PARSE_KEY}`, 'inzhur'],
   [`${RETURNING}, ${REAUTHENTICATING}`, 'handoff'],
   [RETURN_TO, 'returnTo'],
   [SCROLL_STORE, 'scroll'],

@@ -11,6 +11,7 @@ import fixture from '@quirenote/core/inzhur/__fixtures__/assets-sample.json';
 import { assetFromForm, assetPatchFromForm } from '@quirenote/core/asset-builder';
 import { assetFormSchema } from '@quirenote/core/schemas';
 import type { Asset } from '@quirenote/core/types';
+import type { ArchivedInstrument } from '@quirenote/core/view/serve';
 import { assetFormDefaults, inzhurRefOptions } from './asset-form';
 
 // The formatter is a parameter now (Contract 0), so these fixtures bind it
@@ -22,13 +23,31 @@ const f = makeFormat('uk');
 // asserting a combination neither language produces.
 const t = uk;
 
-const entries = parseAssetsFeed(fixture).entries;
+const feed = parseAssetsFeed(fixture).entries;
+// What `GET /view/instruments` serves of each entry: the kind, the ref, a bond's maturity and
+// schedule, and no title or price (`instrumentsBody`).
+const entries: ArchivedInstrument[] = feed.map(({ kind, ref, maturity, paymentSchedule }) => ({
+  kind,
+  ref,
+  ...(maturity === undefined ? {} : { maturity }),
+  paymentSchedule,
+}));
 
 describe('inzhurRefOptions', () => {
-  it('lists funds as title + slug hint, valued by slug', () => {
+  it('lists funds by their ref, valued by it, with no hint', () => {
     expect(inzhurRefOptions(entries, 'fund', '', f, t)).toEqual([
-      { value: 'inzhur-reit', label: 'Inzhur REIT', hint: 'inzhur-reit' },
-      { value: 'inzhur-energy', label: 'Inzhur Energy', hint: 'inzhur-energy' },
+      { value: 'inzhur-reit', label: 'inzhur-reit' },
+      { value: 'inzhur-energy', label: 'inzhur-energy' },
+    ]);
+  });
+
+  // The owner's ruling on #846: the archive holds no title, so the picker names a fund as the form
+  // stores it, and an entry that carries a title anyway does not change what the row says.
+  it('labels a fund by its ref even where its entry carries a title', () => {
+    expect(feed.every((e) => e.kind !== 'fund' || e.title !== undefined)).toBe(true);
+    expect(inzhurRefOptions(feed, 'fund', '', f, t)).toEqual([
+      { value: 'inzhur-reit', label: 'inzhur-reit' },
+      { value: 'inzhur-energy', label: 'inzhur-energy' },
     ]);
   });
 
@@ -62,12 +81,12 @@ describe('inzhurRefOptions', () => {
     expect(inzhurRefOptions(entries, 'fund', 'inzhur-reit', f, t)).toHaveLength(2);
   });
 
-  it('drops the title hint when the feed has no title, and never crashes on an empty feed', () => {
-    const untitled = parseAssetsFeed([
-      { slug: 'inzhur-x', assetDetails: { prices: { sellUAH: 1 } } },
-    ]).entries;
-    expect(inzhurRefOptions(untitled, 'fund', '', f, t)).toEqual([
-      { value: 'inzhur-x', label: 'inzhur-x' },
+  it('gives a bond with no maturity no hint, and never crashes on an empty list', () => {
+    const undated: ArchivedInstrument[] = [
+      { kind: 'bond', ref: 'UA0000000001', paymentSchedule: [] },
+    ];
+    expect(inzhurRefOptions(undated, 'bond', '', f, t)).toEqual([
+      { value: 'UA0000000001', label: 'UA0000000001' },
     ]);
     expect(inzhurRefOptions([], 'bond', '', f, t)).toEqual([]);
   });

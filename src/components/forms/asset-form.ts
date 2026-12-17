@@ -3,8 +3,8 @@
 import { COLOR_KEYS } from '@quirenote/core/colors';
 import { sameInstrument } from '@quirenote/core/inzhur/ref';
 import { todayIso } from '@quirenote/core/dates';
-import type { InzhurQuote } from '@quirenote/core/inzhur/parse';
 import type { Format } from '@quirenote/core/money';
+import type { ArchivedInstrument } from '@quirenote/core/view/serve';
 import type { Dict } from '../../i18n/messages';
 import type { AssetFormInput } from '@quirenote/core/schemas';
 import type { Asset, PayoutSchedule, YieldType } from '@quirenote/core/types';
@@ -27,10 +27,10 @@ export function scheduleOptions(allowNone: boolean, t: Dict) {
 
 /** The stored value is EXACTLY the string the manual field would hold, so schema and
  *  patch mappers stay untouched. `currentRef` keeps an already-linked ref selectable
- *  when the feed does not carry it: the trigger must never fall back to the
- *  placeholder over a value that is set. */
+ *  when the archive does not carry it: the trigger must never fall back to the
+ *  placeholder over a value that is set. A fund reads its ref, the archive holding no title. */
 export function inzhurRefOptions(
-  entries: InzhurQuote[],
+  entries: ArchivedInstrument[],
   kind: 'fund' | 'bond',
   currentRef: string,
   f: Format,
@@ -40,11 +40,7 @@ export function inzhurRefOptions(
     .filter((entry) => entry.kind === kind)
     .map((entry) =>
       kind === 'fund'
-        ? {
-            value: entry.ref,
-            label: entry.title ?? entry.ref,
-            ...(entry.title === undefined ? {} : { hint: entry.ref }),
-          }
+        ? { value: entry.ref, label: entry.ref }
         : {
             value: entry.ref,
             label: entry.ref,

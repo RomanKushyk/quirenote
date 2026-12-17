@@ -6,7 +6,6 @@ import { Button } from '../components/ui/Button';
 import { LanguageControl } from '../components/LanguageControl';
 import { Card } from '../components/ui/Card';
 import { fieldVariants } from '../components/ui/field-variants';
-import { ParseSkips } from '../components/ui/ParseSkips';
 import { Reveal } from '../components/ui/Reveal';
 import { ScreenHeader } from '../components/ui/ScreenHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
@@ -239,12 +238,6 @@ function AutomationRows() {
           helper={t.settings.reminders.dismissedHelper}
         >
           <RestoreDismissedButton />
-        </SettingRow>
-        <Divider />
-        {/* Read-only. Tuning the parse needs the user model; seeing what it did needs
-            nothing, and that is the half that was missing. */}
-        <SettingRow title={t.settings.parse.title} helper={t.settings.parse.helper}>
-          <ParseSkips className="ml-auto text-right" />
         </SettingRow>
       </Reveal>
     </>

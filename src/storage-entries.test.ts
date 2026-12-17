@@ -536,7 +536,7 @@ describe('the privacy notice lists every key the app writes to browser storage',
   it('reads each kind of write site, so an empty pass cannot look green', () => {
     const kinds: Kind[] = ['setItem', 'persist', 'ScrollRestoration'];
     expect(kinds.filter((k) => !SITES.some((s) => s.kind === k))).toEqual([]);
-    expect(SITES.length).toBeGreaterThanOrEqual(8);
+    expect(SITES.length).toBeGreaterThanOrEqual(7);
     expect(LISTED).toContain('quirenote-settings');
   });
 

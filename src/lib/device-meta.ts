@@ -1,21 +1,13 @@
-// What this device keeps of the public feeds, in the browser's own storage: the last good Inzhur
-// payload and its parse record (*Persistence today*). They name nothing of the account, so they are
-// not behind the API and a sign-out leaves them. A value the browser refuses to hold, or hands back
-// unreadable, is no cache: the feed is fetched again on a press.
+// The browser keeps nothing of the provider's feed: the picker reads the archive through the API
+// (*External sources*). A device that still holds the payload and the parse record an earlier build
+// wrote has them removed on load, so nothing stale stays in its storage (*Persistence today*).
 
-export function readMeta<T>(key: string): T | undefined {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw === null ? undefined : (JSON.parse(raw) as T);
-  } catch {
-    return undefined;
-  }
-}
+const FEED_CACHES = ['inzhur:lastFetch', 'inzhur:lastParse'] as const;
 
-export function writeMeta(key: string, value: unknown): void {
+export function forgetFeedCaches(): void {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    for (const key of FEED_CACHES) localStorage.removeItem(key);
   } catch {
-    // Storage full or refused: the fetch that produced the value still stands.
+    // No storage, or the browser refuses it: there is nothing it could hold.
   }
 }

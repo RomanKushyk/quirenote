@@ -14,7 +14,7 @@ import {
 import { sameRef, scheduleFacts } from '@quirenote/core/inzhur/parse';
 import { normalizeRef } from '@quirenote/core/inzhur/ref';
 import type { Asset, ColorKey } from '@quirenote/core/types';
-import { useInzhurAssets } from '../../hooks/useInzhurAssets';
+import { useArchiveInstruments } from '../../hooks/queries';
 import { ColorField } from './ColorField';
 import { AssetAvatar } from '../ui/AssetAvatar';
 import { Button } from '../ui/Button';
@@ -74,7 +74,7 @@ const INPUT = `px-3 text-body text-ink ${HOVER}`;
 // The Inzhur link group. Its own `useFormState`/`useWatch` subscriptions, for
 // the reason `AssetFormFields` gives below: the form arrives via props.
 //
-// Three rules the states below implement: the feed is fetched on FIRST OPEN, so
+// Three rules the states below implement: the archive's list is read on FIRST OPEN, so
 // opening the form fires no request; linking is NEVER blocked by the network, so
 // every failure path lands in a working manual input, and offline reads `muted`
 // rather than `neg` because it is not a user mistake.
@@ -91,11 +91,9 @@ function InzhurGroup({ form }: { form: AssetFormHandle }) {
   // the wrong instruments with no way to tell why.
   const yieldType = useWatch({ control: form.control, name: 'yieldType' });
   const kind: 'fund' | 'bond' = yieldType === 'fixed_coupon' ? 'bond' : 'fund';
-  const { data, lastGood, isFetching, isError, fetchAssets } = useInzhurAssets();
-  // ONE NAME FOR ONE FEED. Bound twice, a later change to the fallback rule
-  // updates one binding and leaves the picker reading a different payload from
-  // the one filling maturity, next coupon and the rate.
-  const feed = data ?? lastGood;
+  const [wanted, setWanted] = useState(false);
+  const { data, isFetching, isError, refetch } = useArchiveInstruments(wanted);
+  const entries = data?.entries;
   const [manual, setManual] = useState(false);
 
   // The derived kind has to REACH the form — `inzhur.kind` is submitted and
@@ -163,13 +161,13 @@ function InzhurGroup({ form }: { form: AssetFormHandle }) {
   // asset opened and closed untouched must not come out dirty.
   useEffect(() => {
     const ref = inzhur?.ref?.trim() ?? '';
-    if (ref === '' || feed === undefined) return;
+    if (ref === '' || entries === undefined) return;
     // `sameRef`, the one owner of "do these two names mean the same instrument":
     // a private copy of that rule drifts from it.
-    const entry = feed.feed.entries.find((e) => sameRef(e, { kind, ref }));
+    const entry = entries.find((e) => sameRef(e, { kind, ref }));
     if (entry === undefined || entry.ref === ref) return;
     form.setValue('inzhur.ref', entry.ref, { shouldDirty: false });
-  }, [inzhur?.ref, kind, feed, form]);
+  }, [inzhur?.ref, kind, entries, form]);
 
   useEffect(() => {
     const ref = inzhur?.ref?.trim() ?? '';
@@ -190,11 +188,11 @@ function InzhurGroup({ form }: { form: AssetFormHandle }) {
     // filled loses hand-typed data, this loses a convenience — and re-picking
     // from the list is one press away.
     appliedRef.current = key;
-    if (kind !== 'bond' || feed === undefined) return;
+    if (kind !== 'bond' || entries === undefined) return;
     // ONLY WHAT THE PICKER NAMED. A ref typed by hand never fills; `nameRef` has
     // why.
     if (pickedRef.current !== key) return;
-    const quote = feed.feed.entries.find((e) => sameRef(e, { kind: 'bond', ref }));
+    const quote = entries.find((e) => sameRef(e, { kind: 'bond', ref }));
     if (quote === undefined) return;
     // KYIV'S CALENDAR DAY, not the browser's: every date in `paymentSchedule`
     // came through `feedDate`, which normalises to Kyiv midnight, and
@@ -223,13 +221,10 @@ function InzhurGroup({ form }: { form: AssetFormHandle }) {
     // `couponPerPayment` and the step in `rollNextCoupon`, so carrying A across
     // walks B's coupons onto dates it never pays on.
     form.setValue('payoutSchedule', facts.payoutSchedule ?? 'semiannual');
-  }, [inzhur?.ref, kind, feed, form, f]);
+  }, [inzhur?.ref, kind, entries, form, f]);
 
-  // The cache feeds the list whenever a live payload is not in hand — the
-  // footer then states its date rather than pretending the prices are today's.
-  const stale = data === undefined && lastGood !== undefined;
   const options =
-    feed === undefined ? [] : inzhurRefOptions(feed.feed.entries, kind, inzhur?.ref ?? '', f, t);
+    entries === undefined ? [] : inzhurRefOptions(entries, kind, inzhur?.ref ?? '', f, t);
   const failed = isError && !isFetching && options.length === 0;
   const showManual = manual || failed;
   // The swap crossfades, and the first paint is no swap.
@@ -240,21 +235,26 @@ function InzhurGroup({ form }: { form: AssetFormHandle }) {
     setSwapped(true);
   }
 
-  // Before the first open there is no feed and no error yet — the open list is
-  // about to fetch, so it reads "loading" rather than flashing "nothing here".
-  const loading = isFetching || (feed === undefined && !isError);
+  // Before the first open there is no list and no error yet — the open list is
+  // about to be read, so it reads "loading" rather than flashing "nothing here".
+  const loading = isFetching || (entries === undefined && !isError);
+  // The archive answers the last capture's list until today's has run, so an earlier day is said
+  // rather than passed off as today's.
+  const capturedOn = data?.date ?? undefined;
+  const behind = capturedOn !== undefined && capturedOn < kyivDateIso(new Date());
   const status = loading ? (
     <div className="animate-pulse px-3 py-2 text-body text-muted">{PICK.loading}</div>
   ) : options.length === 0 ? (
     <div className="px-3 py-2 text-body text-muted">{PICK.empty}</div>
-  ) : stale ? (
-    <div className="px-3 py-1.5 text-small text-warn">
-      as of {f.dateShort(kyivDateIso(new Date(lastGood.fetchedAt)))}
-    </div>
+  ) : behind ? (
+    <div className="px-3 py-1.5 text-small text-warn">{PICK.asOf(f.dateShort(capturedOn))}</div>
   ) : undefined;
 
-  function ensureFeed() {
-    if (data === undefined && !isFetching) void fetchAssets();
+  // The first open turns the read on; an open after a failed read retries it.
+  function ensureList() {
+    if (entries !== undefined || isFetching) return;
+    if (wanted) void refetch();
+    else setWanted(true);
   }
 
   return (
@@ -316,7 +316,7 @@ function InzhurGroup({ form }: { form: AssetFormHandle }) {
                   options={options}
                   placeholder={PICK.placeholder}
                   bg="page"
-                  onOpenChange={(open) => open && ensureFeed()}
+                  onOpenChange={(open) => open && ensureList()}
                   status={status}
                   scrollList
                   className={HOVER}
@@ -342,7 +342,7 @@ function InzhurGroup({ form }: { form: AssetFormHandle }) {
         type="button"
         onClick={() => {
           setManual(!showManual);
-          if (showManual) ensureFeed(); // going back to the list = a retry
+          if (showManual) ensureList(); // going back to the list = a retry
         }}
         // The ghost's veil on its own box, not the variant, which would set its height and weight;
         // pulled back by its padding, so the text keeps its edge.

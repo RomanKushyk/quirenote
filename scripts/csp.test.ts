@@ -58,14 +58,15 @@ describe('the Content-Security-Policy in customHttp.yml', () => {
     expect(d.get('frame-ancestors')).toEqual([`'none'`]);
     expect(d.get('form-action')).toEqual([`'self'`]);
     // One file serves both branches, so both API hosts are named. Cognito is the relay's to call.
-    // Turnstile's api.js sends a feedback beacon from the page, and its challenge is a frame.
+    // Turnstile's api.js sends a feedback beacon from the page, and its challenge is a frame. The
+    // page never reaches the provider: the picker reads the archive through the API.
     expect(d.get('connect-src')).toEqual([
       `'self'`,
       'https://api.quirenote.com',
       'https://api.dev.quirenote.com',
-      'https://www.inzhur.reit',
       'https://challenges.cloudflare.com',
     ]);
+    expect(d.get('connect-src')).not.toContain('https://www.inzhur.reit');
     expect(d.get('frame-src')).toEqual(['https://challenges.cloudflare.com']);
     expect(d.get('img-src')).toEqual([`'self'`, 'data:']);
     expect(d.get('font-src')).toEqual([`'self'`]);

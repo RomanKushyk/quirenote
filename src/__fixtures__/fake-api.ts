@@ -1,4 +1,4 @@
-// A fake of the user API for the client's tests: the reads `GET /view` and its three siblings, the
+// A fake of the user API for the client's tests: the reads `GET /view` and its siblings, the
 // account's `GET /me` and `GET /me/account`, the export, `POST /mutations`, `PATCH /me/settings`,
 // `POST /me/terms` and the staged import, served as `fetch` answers over rows held in memory. It
 // applies the ops with core's own schemas and merge patch, and the settings with core's own, so a
@@ -24,9 +24,11 @@ import { movedPrices, pricesOfQuotes, type PriceRow } from '@quirenote/core/valu
 import {
   balancesBody,
   dayBody,
+  instrumentsBody,
   quotesBody,
   seriesBody,
   viewBody,
+  type ArchiveInstruments,
   type ArchiveQuotes,
   type Fx,
   type PaymentDatesRow,
@@ -90,6 +92,8 @@ export interface FakeApi {
   fx: Fx | undefined;
   /** The archive's quotes `/view/quotes` answers from; none answers no entry. */
   quotes: ArchiveQuotes;
+  /** The latest capture's instruments `/view/instruments` answers from; none answers no entry. */
+  instruments: ArchiveInstruments;
   /** Each linked bond's latest archived terms, as `/view`'s archive read returns them; none by default. */
   paymentDates: PaymentDatesRow[];
   /** Writes so far: the strong tag is `"<version>"`. */
@@ -186,6 +190,7 @@ export function fakeApi(
     rows: structuredClone({ assets: [], transactions: [], prices: [], ...initial }),
     fx: undefined,
     quotes: { today: [], terms: [], earlier: [] },
+    instruments: { day: null, seen: [], terms: [] },
     paymentDates: [],
     version: 0,
     seen: [],
@@ -229,9 +234,10 @@ export function fakeApi(
     today,
   });
   /** The weak validator of a read: the dataset's version, the day, the rate and its day, and the
-   *  route with its query, the schedules' digest on every route and the quotes' on theirs. */
+   *  route with its query, the schedules' digest on every route and the quotes' and the instruments' on
+   *  theirs. */
   const validator = (route: string) =>
-    `W/"${api.version}:${today}:${api.fx?.rate ?? ''}@${api.fx?.date ?? ''}:${route}:${sha(JSON.stringify(api.paymentDates))}${route.split('?')[0] === '/view/quotes' ? `:${sha(JSON.stringify(api.quotes))}` : ''}"`;
+    `W/"${api.version}:${today}:${api.fx?.rate ?? ''}@${api.fx?.date ?? ''}:${route}:${sha(JSON.stringify(api.paymentDates))}${route.split('?')[0] === '/view/quotes' ? `:${sha(JSON.stringify(api.quotes))}` : ''}${route === '/view/instruments' ? `:${sha(JSON.stringify(api.instruments))}` : ''}"`;
   const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), {
       status,
@@ -482,6 +488,9 @@ export function fakeApi(
       return json(balancesBody(rows, Number(query.get('page') ?? 0)), 200, headers);
     }
     if (path === '/view/quotes') return json(quotesBody({ ...rows, quotes: api.quotes }), 200, headers);
+    if (path === '/view/instruments') {
+      return json(instrumentsBody({ ...rows, instruments: api.instruments }), 200, headers);
+    }
     return json(dayBody(rows, query.get('date') ?? ''), 200, headers);
   }
 
@@ -780,7 +789,7 @@ export function fakeApi(
     ) {
       return ruling(request.method, path);
     }
-    if (request.method === 'GET' && /^\/view(\/series|\/balances|\/day|\/quotes)?$/.test(path)) {
+    if (request.method === 'GET' && /^\/view(\/series|\/balances|\/day|\/quotes|\/instruments)?$/.test(path)) {
       return read(request, path, url.searchParams);
     }
     if (request.method === 'POST' && path === '/mutations') return mutate(request);

@@ -1,9 +1,8 @@
-// What this device keeps of the public feeds (*Persistence today*): the last good Inzhur payload and
-// its parse record. They name nothing of the account, so they live in the browser's own storage and
-// not behind the API.
+// The browser no longer keeps the Inzhur feed (#846): a device that still holds the payload and
+// its parse record from an earlier load has them removed, and nothing else of the browser's store.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { readMeta, writeMeta } from './device-meta';
+import { forgetFeedCaches } from './device-meta';
 
 function storage(seed: Record<string, string> = {}) {
   const held = new Map(Object.entries(seed));
@@ -17,49 +16,62 @@ function storage(seed: Record<string, string> = {}) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe('the Inzhur caches', () => {
-  it('round-trips the last fetch and overwrites it in place', () => {
-    const local = storage();
-    vi.stubGlobal('localStorage', local);
-    expect(readMeta('inzhur:lastFetch')).toBeUndefined();
-
-    writeMeta('inzhur:lastFetch', { payload: [{ slug: 'inzhur-reit' }], fetchedAt: 'x' });
-    expect(readMeta('inzhur:lastFetch')).toEqual({
-      payload: [{ slug: 'inzhur-reit' }],
-      fetchedAt: 'x',
+describe('forgetFeedCaches', () => {
+  it('removes the last fetch and the last parse record, and leaves every other key', () => {
+    const local = storage({
+      'inzhur:lastFetch': JSON.stringify({ payload: [], fetchedAt: '2026-10-11T08:00:00.000Z' }),
+      'inzhur:lastParse': JSON.stringify({
+        at: '2026-10-11T08:00:00.000Z',
+        entries: 12,
+        skipped: [],
+      }),
+      'quirenote-settings': '{"state":{"language":"uk"}}',
+      'inzhur:other': 'kept',
     });
+    vi.stubGlobal('localStorage', local);
 
-    writeMeta('inzhur:lastFetch', { payload: [], fetchedAt: 'y' });
-    expect(readMeta('inzhur:lastFetch')).toEqual({ payload: [], fetchedAt: 'y' });
-    expect([...local.held.keys()]).toEqual(['inzhur:lastFetch']);
+    forgetFeedCaches();
+
+    expect([...local.held.keys()].sort()).toEqual(['inzhur:other', 'quirenote-settings']);
   });
 
-  it('round-trips the last parse record beside it', () => {
-    vi.stubGlobal('localStorage', storage());
-    const record = { at: '2026-10-11T08:00:00.000Z', entries: 12, skipped: [] };
+  it('does nothing to a device that holds neither', () => {
+    const local = storage({ 'quirenote-settings': '{}' });
+    vi.stubGlobal('localStorage', local);
 
-    writeMeta('inzhur:lastParse', record);
+    expect(() => forgetFeedCaches()).not.toThrow();
 
-    expect(readMeta('inzhur:lastParse')).toEqual(record);
+    expect([...local.held.keys()]).toEqual(['quirenote-settings']);
+  });
+
+  it('is the same on a second load, once they are gone', () => {
+    const local = storage({ 'inzhur:lastFetch': '{}', 'inzhur:lastParse': '{}' });
+    vi.stubGlobal('localStorage', local);
+
+    forgetFeedCaches();
+    forgetFeedCaches();
+
+    expect(local.held.size).toBe(0);
   });
 });
 
 describe('a store that cannot be trusted', () => {
-  it('reads nothing from a value that is not JSON', () => {
-    vi.stubGlobal('localStorage', storage({ 'inzhur:lastFetch': '{not json' }));
-    expect(readMeta('inzhur:lastFetch')).toBeUndefined();
+  const refused = () => {
+    throw new Error('denied');
+  };
+
+  it('does not throw where the browser refuses a read', () => {
+    vi.stubGlobal('localStorage', { getItem: refused, removeItem: () => {} });
+    expect(() => forgetFeedCaches()).not.toThrow();
   });
 
-  it('reads nothing, and writes nothing, where the browser refuses the storage', () => {
-    vi.stubGlobal('localStorage', {
-      getItem: () => {
-        throw new Error('denied');
-      },
-      setItem: () => {
-        throw new Error('quota');
-      },
-    });
-    expect(readMeta('inzhur:lastFetch')).toBeUndefined();
-    expect(() => writeMeta('inzhur:lastFetch', { fetchedAt: 'x' })).not.toThrow();
+  it('does not throw where the browser refuses a removal', () => {
+    vi.stubGlobal('localStorage', { getItem: () => '{}', removeItem: refused });
+    expect(() => forgetFeedCaches()).not.toThrow();
+  });
+
+  it('does not throw where the browser has no storage at all', () => {
+    vi.stubGlobal('localStorage', undefined);
+    expect(() => forgetFeedCaches()).not.toThrow();
   });
 });

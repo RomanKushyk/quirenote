@@ -7,7 +7,6 @@ import { ScreenLegalLine } from '../app/LegalLine';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { DatePicker } from '../components/ui/DatePicker';
-import { ParseSkips } from '../components/ui/ParseSkips';
 import { ReminderStrip } from '../components/ui/ReminderStrip';
 import { HeldBox } from '../app/ScreenEntry';
 import { useHold } from '../hooks/loading';
@@ -310,7 +309,6 @@ export function DailyQuotes() {
                   <DatePicker id="daily-quotes-date" value={selectedDate} onChange={setDate} />
                 </div>
               </div>
-              <ParseSkips className="mt-2" />
             </div>
 
             {dayPending || dayHeld ? (

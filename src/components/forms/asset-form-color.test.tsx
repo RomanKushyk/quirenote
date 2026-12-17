@@ -46,14 +46,13 @@ vi.stubGlobal(
 );
 afterAll(() => vi.unstubAllGlobals());
 
-// No feed: the Inzhur link group is off, and nothing here reads it.
-vi.mock('../../hooks/useInzhurAssets', () => ({
-  useInzhurAssets: () => ({
+// No list: the Inzhur link group is off, and nothing here reads it.
+vi.mock('../../hooks/queries', () => ({
+  useArchiveInstruments: () => ({
     data: undefined,
-    lastGood: undefined,
     isFetching: false,
     isError: false,
-    fetchAssets: () => Promise.resolve(),
+    refetch: () => Promise.resolve(),
   }),
 }));
 

@@ -70,13 +70,13 @@ between loads: a sign-out empties the memory, the tag a write goes under, a sett
 sent and the quote draft's stored keys (*Auth model*), and the transport asks the browser's HTTP cache to store no answer,
 since nothing clears that. What the browser's own storage holds is the person's settings, the
 draft of the day's quotes with what that day records (the forget compares the two, since the day's
-read may be out of memory by then), and the last good Inzhur payload with its parse record, each under a key
-of its own. Every persisted setting joins `partialize` in the commit
+read may be out of memory by then), each under a key of its own; the Inzhur payload and parse
+record an earlier build kept are removed on load (*External sources*). Every persisted setting joins `partialize` in the commit
 that adds it. A STORED VALUE IS SCOPED BY WHAT IT NAMES, and there are three kinds.
 One the platform answers each time it is asked — reduced motion, the colour the OS resolves, the
 viewport's side of the breakpoint — is DERIVED and stored nowhere. One naming a thing only this
 device holds, or offering to defer to what this device's platform answers, is PER-DEVICE and stays
-with that device: a provider payload's cache under a key of its own, and THE THEME, whose `system`
+with that device: THE THEME, whose `system`
 defers to the OS's colour scheme. The
 rest are a person's choices, and THEY FOLLOW THE ACCOUNT: the default
 currency, the language, the period, both suggestion switches, the reminder switch and its lead, the
@@ -1150,11 +1150,13 @@ coming; a file published after all is imported manually, and the import writes o
 archive lacks.
 
 ## External sources
-**Decision.** The list is closed: the provider's asset feed, which the browser fetches only when
-the asset form's picker opens — the quotes screen's press reads the archive through `GET
-/view/quotes` (*Cloud target*), so no press reaches the provider, and `/attributes`' YTM at purchase is the view's, solved on the server against the archive's terms, so the picker is the one reader of the feed — its bond offer page, which the capture reads, its price files and the CMS document
-list that names them, its app's fund charts, and the National Bank — daily fair-value files and
-the official rate. The
+**Decision.** The list is closed: the provider's bond offer page, which the capture reads, its
+price files and the CMS document list that names them, its app's fund charts, and the National
+Bank — daily fair-value files and the official rate. THE BROWSER REACHES NONE OF THEM: the asset
+form's picker reads the archive through `GET /view/instruments`, the quotes screen's press through
+`GET /view/quotes` (*Cloud target*), and `/attributes`' YTM at purchase is the view's, solved on the
+server against the archive's terms, so the CSP's `connect-src` names no provider (OWASP's CSP Cheat
+Sheet sets `connect-src 'self'`). The
 offer page carries the dealer quote: the catalogue in the page's serialized state, decoded with
 `devalue`, the site's own serializer, and the bonds' schedules in the CMS zone entry
 `assets.bond-units`, found by that UID in whichever island's props hold it, the state carrying them
@@ -2873,8 +2875,8 @@ on the page itself under `()`; `/auth/callback` alone takes `no-referrer`. THE C
 STRICT AND HASH-BASED: `script-src` admits two inline scripts by SHA-256, `index.html`'s theme boot
 and the loader the build writes in place of its entry tag, with `'strict-dynamic'` carrying that
 trust to the modules the loader imports; `object-src`, `base-uri` and `frame-ancestors` are `'none'`,
-`connect-src` names both API hosts, the Inzhur host and Turnstile's, for the feedback beacon its
-api.js sends from the page, and never Cognito, which the relay calls; `frame-src` admits
+`connect-src` names both API hosts and Turnstile's, for the feedback beacon its api.js sends from
+the page, and never Cognito, which the relay calls, nor a provider (*External sources*); `frame-src` admits
 Turnstile's origin alone; styles keep
 `'unsafe-inline'`, fonts ship as files, zod runs `jitless`, and the read-back hashes each page's
 inline scripts against the policy both ways and refuses any external one. It is enforced, with
