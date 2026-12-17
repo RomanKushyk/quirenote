@@ -228,6 +228,67 @@ The drawn warning line is as signed: inside the row's `<label>`, under the helpe
 - **Why insertion.** A region announces content added to it. web.dev's *Hiding and updating content* says toggling a descendant from hidden to shown triggers an announcement "on some screen readers", and react-aria's LiveAnnouncer appends a node instead. So the region gains the text rather than revealing it.
 - **What stays.** The row is the padded label, so its padding and the warning line toggle the box. Nothing moves: the line holds its room and the region is out of flow.
 
+## Wave 44: a sell's withholding takes its own row under units and amount
+
+Brief on #812. The model lets a sell carry the tax withheld from it (#811). The transaction form offered «Утримано податку, ₴» on the payout pair only, where it takes the slot «Одиниці» leaves; a sell keeps its units, so the amount row had no slot for it. Four steps settled it on the live form and ledger. #813 builds it.
+
+It overturns no signed line. Wave 8 never drew the amount row's shapes; they are what the code and `navigation-map.md` /transactions record, and #813 rewrites both. Wave 42's /transactions frames ([controls.md](controls.md#wave-42-one-look-for-toggles)) draw a Buy's [Units][Amount] row with «Σ / 1», which a sell keeps unchanged. The payout's [Amount][Withholding] row and its read-back stay as shipped.
+
+### Renders
+
+The sell form at 1280 and 360, dark and light, filled and refused, and English.
+
+![The sell form with its withholding row at 1280 and 360, dark and light, filled and refused, and English](renders/w44f1.jpeg)
+
+The taxed sell's ledger record at 1280 and 360, dark and light.
+
+![The taxed sell's ledger read-back at 1280 and 360, dark and light](renders/w44f2.jpeg)
+
+The rounds: [step 1, the rule](renders/w44s1.jpeg); [step 2, the place](renders/w44s2.jpeg); [step 3, the motion: eight moments of one take, read left to right and down (Buy, Sell, the dividend, Sell, Buy), each a triple of M1, M2 and M3 from the left](renders/w44s3.jpeg); [step 4, the read-back](renders/w44s4.jpeg).
+
+### Signed
+
+- **When (step 1, S1).** The withholding is offered on every sell, as on the payout pair. On Buy, Reinvest, Redemption, Deposit and Withdrawal it is hidden and cleared, value and error together. An ОВДП sale, which is exempt, leaves it blank.
+- **Where (step 2, A).** The amount row on a sell stays [Units][Amount], 81 with the «Σ / 1» well. The withholding takes a row of its own under it, across both columns: the 16 label row and the 36 field at r9 on the F2 fill, 10 below the amount row.
+- **The field is the payout's own.** Label «Утримано податку, ₴» / "Tax withheld, ₴", placeholder «65,44» / "65.44", and the payout's three refusals. A withholding at or above the amount takes the `neg` edge and «Утриманий податок має бути меншим за суму.» / "The withholding has to be smaller than the amount." under the field, 12/16 in `neg`, and nothing is written.
+- **Motion (step 3, M1).** The owner ruled for the form's existing approach: `Reveal` as its other conditional fields use it, a fade and an 8 px slide over 300 ms with no height fold, so the note and the button move in one step. Sell → payout: the units fade out in place, and when their exit ends the amount moves to column one and the withholding up into column two of the amount row, in one step. Payout → Sell: the units fade in at once in column one, the amount moves to column two and the withholding down to its own row, in one step. Nothing glides. The global reduced-motion kill-switch makes all of it instant.
+- **The read-back (step 4, R1).** Held as on a payout: «−58,65 ₴ · після податку 5 441,35 ₴» / "−₴58.65 · net of tax ₴5,441.35", mono 12/16 in `muted`, under the record's figures and above the note. It costs the record one line, as on a payout. At 360 it holds one line for this sale in both languages; for a 1 250 000,00 sale with 23 000,00 withheld it wraps to a second line in Ukrainian and in English's «net of tax».
+- **Tokens.** `ink`, `muted`, `neg`, `field-border`, `page`, and the focus ring's `accent`. No new token.
+
+### Rejected
+
+- **Step 1.**
+  - S2, the field behind a «+ Утриманий податок» line: a press on every taxed fund sale, and the only control of its kind in the form.
+  - S3, the field on a fund's sell only: the form would encode tax law the model does not, and an asset carries no kind to read it from.
+- **Step 2.**
+  - B, the field at half width under the amount, and D, under the units: each leaves a hole beside it.
+  - C, [Amount][Withholding] first with the units below: Buy → Sell, the commoner switch, would rebuild the whole row, and the units would follow the amount.
+- **Step 3.**
+  - M2, the row folding its height: the owner kept the form's existing approach.
+  - M3, the fold plus a glide on Sell ↔ payout: the amount and the withholding cross paths through the fading units.
+- **Step 4.**
+  - R2 «після оподаткування» / "after tax": it wraps a four-figure sale at 360, and it would be a second word for the sum the dictionary calls «після податку».
+  - R3 «зараховано» / "credited": the line stops saying the figure is net of tax, and a payout's net is credited too.
+
+### Settled by research
+
+- **No three fields in one row.** NN/g allows a shared row only for "short and/or logically related fields such as City, State, and Zip". Baymard allows 2–3 per line only "when they logically belonged to the same single entity". Units, an amount and a tax are three quantities.
+- **A tax field on every sell.** Portfolio Performance's sell dialog shows "- Taxes" on every sell (`SecurityTransactionDialog.java`), and Wealthfolio's sell form keeps "Tax" in its grid (`sell-form.tsx`). Ghostfolio, Sharesight and Quicken have no tax on a sell. None of them gates the field by asset.
+- **Revealed fields are a change of content.** WCAG 2.2's *On Input* Understanding page: "If the user selects the meeting option, additional fields are displayed on the page… the basic context remains for the user", so focus stays where it is.
+- **The read-back's word.** Inzhur calls the net figure «після оподаткування» and the tax «утримано». The app's dictionary already calls that sum «після податку» (`tables.md` § Перенесено), so a sell keeps the payout's word.
+
+### Implementation checks
+
+- #813:
+  - `takesWithholding` covers the sell (`carriesWithholding`), and the withholding cell spans both columns while the units are shown.
+  - The lines that say a withholding is a payout's alone are rewritten:
+    - `TransactionPanel.tsx`: `takesWithholding`'s "belongs only to a distribution" comment, the "row is always full" comment's shapes, and the "a deduction on two" comment beside the cell;
+    - `navigation-map.md` /transactions: the type select's "a field on the payout it was taken from", the «Утримано податку, ₴» bullet's "on the payout pair only", and the three shapes, which gain the sell's fourth: [Units][Amount], then the withholding's row.
+  - No new string: the label, the placeholder and the refusals are the payout's. `withheldAndNet` serves the sell's read-back unchanged.
+  - Measured on the renders, for `navigation-map.md`: the sell form is 402 at 1280 and 406 at 360 (329 and 333 without the row), and 415 and 419 with the refusal. A taxed sell's record is 54 at 1280 and 78 at 360.
+  - In the chrome-devtools MCP at 1280 and 360, both themes: the sell form matches the renders, a refused withholding writes nothing, and a taxed sell's record reads its line back.
+- **Not drawn, left to #813 to ask:** the refusal in per-unit («1») mode. The bound reads the total (`packages/core/src/schemas.ts`), while the sentence names «суму» and the field beside it reads «За одиницю, ₴». Every render is in «Σ» mode.
+
 ## Перенесено
 
 Rules that no code, test or decision records: of the re-authentication and deletion dialogs on /profile, the asset and transaction forms and their field edges, Settings with its appearance, its Data card with the import's drop zone, and the import dialog, and the targets on /allocation.
