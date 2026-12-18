@@ -47,6 +47,7 @@ const { BalancesArea } = await import('./BalancesArea');
 const { AssetLine } = await import('./AssetLine');
 const { AttributeChart } = await import('./AttributeChart');
 const { ReturnArea } = await import('./ReturnArea');
+const { DayBars } = await import('./DayBars');
 const { PayoutsBars } = await import('./PayoutsBars');
 const { SeasonalityBars } = await import('./SeasonalityBars');
 const { YieldLines } = await import('./YieldLines');
@@ -78,6 +79,16 @@ const CHARTS: [string, (k: number) => ReactElement][] = [
     (k) => (
       <ReturnArea
         data={DATES.map((date, i) => ({ date, netReturn: i * k * 100, income: i * 10 }))}
+      />
+    ),
+  ],
+  // The «За день» card's bars: a rise and a fall, each change a different size from one set to the
+  // next, so a data change moves the bars.
+  [
+    'The «За день» card’s bars',
+    (k) => (
+      <DayBars
+        data={DATES.map((date, i) => ({ date, change: (i + 1) * 100 * (i % 2 === 0 ? k : -1) }))}
       />
     ),
   ],

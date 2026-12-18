@@ -514,6 +514,11 @@ export const en = {
       // The hero chart's legend, one name per layer.
       legendReturn: 'Return',
       legendIncome: 'Income',
+      // The card beside the hero: its label, dated where the quote days are not consecutive, and
+      // the word its foot opens on.
+      dayChange: 'Day change',
+      dayChangeSince: (date: string) => `Day change, since ${date}`,
+      capital: 'Capital',
       depositedReinvested: 'Deposited / Reinvested',
       freeCash: 'Free cash',
       // The first look (empty-loading-error.md § Signed, F2): while the account holds no asset.
@@ -648,7 +653,7 @@ export const en = {
       reinvestedInto: (amount: string) => `reinvested (${amount})`,
       toAccount: 'account',
       ofAccount: (pct: string) => `${pct} of account`,
-      // The line under the capital card: `nbu` is the link, and
+      // The rate line, in the «За день» card's foot and the collapsed header: `nbu` is the link, and
       // `rateLine` or `rateNone` follows it. The no-break spaces keep «NBU 41.4983» and
       // «for 10 Oct 2026» whole, so a narrow card breaks before «for».
       nbu: 'NBU',
@@ -1763,7 +1768,7 @@ export const en = {
     },
     overview: {
       title: 'Overview',
-      // The rate is under the capital card, not here.
+      // The rate is in the «За день» card's foot, not here.
       subtitle: (date: string) => `Portfolio at a glance · ${date}`,
     },
     balances: {
@@ -2235,6 +2240,9 @@ export const uk: Dict = {
       totalReturnNet: 'Загальна дохідність (чиста)',
       legendReturn: 'Дохідність',
       legendIncome: 'Дохід',
+      dayChange: 'За день',
+      dayChangeSince: (date: string) => `За день, з ${date}`,
+      capital: 'Капітал',
       depositedReinvested: 'Поповнено / Реінвестовано',
       freeCash: 'Вільні кошти',
       firstLook: {

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // The mark the figures' paint is read by (*Measurement*): the Element Timing API reports the paint
 // of the element carrying `elementtiming`, so the attribute must be on the headline figure once the
-// view has answered, and on nothing the loading state draws, whose words and dashes paint earlier
-// and would stop the clock at the wrong moment.
+// view has answered, on no figure beside it (the «За день» card's included), and on nothing the
+// loading state draws, whose words and dashes paint earlier and would stop the clock at the wrong
+// moment.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { createMemoryRouter } from 'react-router';
@@ -119,6 +120,22 @@ describe("the mark of the figures' paint", () => {
     expect(mark.textContent).toBe(f.signedMoney(o.totalReturn.uah!));
   });
 
+  it("is not on the «За день» card's figure, which paints beside the hero's and would stop the clock", async () => {
+    const client = mount('/overview');
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await waitFor(() => expect(marked()).toHaveLength(1));
+
+    // Not vacuous: the card is drawn, and it is not the hero.
+    const cards = [...document.querySelectorAll('[data-day-card]')];
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) {
+      expect(card.querySelector('[elementtiming]')).toBeNull();
+      expect(card.closest('[elementtiming]')).toBeNull();
+      expect(card.closest('[data-hero]')).toBeNull();
+    }
+    expect(marked()[0].closest('[data-day-card]')).toBeNull();
+  });
+
   it('is on nothing while the view is out, the loading state drawn or not', async () => {
     let release!: () => void;
     gate = new Promise<void>((r) => (release = r));
@@ -129,6 +146,8 @@ describe("the mark of the figures' paint", () => {
     // After it: the boxes are drawn, holding «—» where the figures will be.
     await waitFor(() => expect(placeholderShown()).toBe(true), { timeout: 3_000 });
     expect(marked()).toHaveLength(0);
+    // The «За день» card's placeholder is among the boxes, and carries none either.
+    expect(document.querySelectorAll('main [aria-busy="true"] [data-day-card]')).toHaveLength(1);
 
     await act(async () => release());
     await waitFor(() => expect(client.isFetching()).toBe(0));

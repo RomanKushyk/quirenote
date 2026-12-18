@@ -12,7 +12,6 @@ import { KpiTileGrid } from '../components/ui/KpiTileGrid';
 import { ReminderStrip } from '../components/ui/ReminderStrip';
 import { ScreenHeader } from '../components/ui/ScreenHeader';
 import { Section } from '../components/ui/Section';
-import { RateLine } from '../components/RateLine';
 import { usePeriodWindow } from '../hooks/usePeriodWindow';
 import { ShareBar } from '../components/ui/ShareBar';
 import { Share } from '../components/ui/Share';
@@ -29,6 +28,7 @@ import { bondAbbrev, shortLabel } from './daily-quotes/quotes';
 import { useFormat } from '../hooks/useFormat';
 import { useT } from '../i18n/useT';
 import { Scroller } from '../components/ui/Scroller';
+import { DayCard } from './overview/DayCard';
 import { FirstLook } from './overview/FirstLook';
 import { HeroLegend } from './overview/HeroLegend';
 
@@ -55,11 +55,8 @@ export function Overview() {
   // A window with no baseline has no figure: a non-finite one renders «—» in `muted` (`paint`).
   const netUah = net.uah ?? NaN;
   const totalReturnUah = totalReturn.uah ?? NaN;
-  // Only these headline cards convert; tables and every other card stay ₴.
-  const capitalUsd = toUsd(total, rate);
-  // The capital in the currency the headline is not in, on the hero's rate line.
-  const otherCapital = usd ? f.money(total) : f.money(capitalUsd, 'USD');
 
+  // Only the headline cards convert; tables and every other card stay ₴.
   // Each tile's figure is drawn tweened, and its final value sizes the tiles (`KpiTileGrid`).
   const signedParts = (n: number) => (usd ? f.signedMoneyParts(n, 'USD') : f.signedMoneyParts(n));
   const depositParts = (n: number) => (usd ? f.moneyParts(n, 'USD') : f.moneyWholeParts(n));
@@ -124,58 +121,64 @@ export function Overview() {
       {/* Every asset is a row, bought or not, so the card goes with the first one. */}
       {view.rows.length === 0 && <FirstLook />}
 
-      {/* The hero (overview-hero.md § Signed): the period's net return, its % and the portfolio's
-        XIRR on its row, the rate line under that row (H3), then the return over the income from
-        the eve, across the card, and the legend naming the two. */}
-      <Card data-hero radius={24} className="mb-7 flex flex-col overflow-hidden">
-        <div className="px-[23px] pt-[21px] pb-3">
-          <div className="text-label-figure text-muted">{t.analytics.overview.totalReturnNet}</div>
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <div
-              // Mounted only once the view has answered, so an entry for this is never the loading
-              // state's. The screen's entry is part of what it reads unless collapsed (*Measurement*).
-              // React's types lack the attribute, so it is spread in.
-              {...{ elementtiming: 'figures' }}
-              className={`font-display text-display-capital max-md:text-display-capital-sm ${totalReturnPaint}`}
-            >
-              <Amount parts={totalReturnValue} />
-            </div>
-            {win && (
-              <div className="text-body">
-                {totalReturn.uah === null ? (
-                  <span className="text-muted">{t.period.noComparison}</span>
-                ) : (
-                  <>
-                    {/* The % needs no rate and keeps its sign's paint; only a «—» is muted. */}
-                    <span
-                      className={`font-bold whitespace-nowrap ${roi === null ? 'text-muted' : roi < 0 ? 'text-neg' : 'text-pos'}`}
-                    >
-                      {roi === null ? '—' : f.pct(roi)}
-                    </span>
-                    {view.portfolioXirr !== null && (
-                      <span className="text-muted">
-                        {' · '}
-                        {view.xirrExtrapolated
-                          ? t.period.portfolioXirrAnn(f.pct(view.portfolioXirr))
-                          : t.period.portfolioXirr(f.pct(view.portfolioXirr))}
-                      </span>
+      {/* The hero and the day's card share a row from md where the content holds 600, and stack
+        where the open panel leaves less: a figure would run past its card. */}
+      <div className="@container mb-7">
+        <div className="grid grid-cols-1 gap-3.5 md:@min-[600px]:grid-cols-[1.6fr_1fr]">
+          {/* The hero (overview-hero.md § Signed): the period's net return, its % and the portfolio's
+            XIRR on its row, then the return over the income from the eve, across the card, and the
+            legend naming the two. */}
+          <Card data-hero radius={24} className="flex flex-col overflow-hidden">
+            <div className="px-[23px] pt-[21px] pb-3">
+              <div className="text-label-figure text-muted">
+                {t.analytics.overview.totalReturnNet}
+              </div>
+              <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <div
+                  // Mounted only once the view has answered, so an entry for this is never the loading
+                  // state's. The screen's entry is part of what it reads unless collapsed (*Measurement*).
+                  // React's types lack the attribute, so it is spread in.
+                  {...{ elementtiming: 'figures' }}
+                  className={`font-display text-display-capital max-md:text-display-capital-sm ${totalReturnPaint}`}
+                >
+                  <Amount parts={totalReturnValue} />
+                </div>
+                {win && (
+                  <div className="text-body">
+                    {totalReturn.uah === null ? (
+                      <span className="text-muted">{t.period.noComparison}</span>
+                    ) : (
+                      <>
+                        {/* The % needs no rate and keeps its sign's paint; only a «—» is muted. */}
+                        <span
+                          className={`font-bold whitespace-nowrap ${roi === null ? 'text-muted' : roi < 0 ? 'text-neg' : 'text-pos'}`}
+                        >
+                          {roi === null ? '—' : f.pct(roi)}
+                        </span>
+                        {view.portfolioXirr !== null && (
+                          <span className="text-muted">
+                            {' · '}
+                            {view.xirrExtrapolated
+                              ? t.period.portfolioXirrAnn(f.pct(view.portfolioXirr))
+                              : t.period.portfolioXirr(f.pct(view.portfolioXirr))}
+                          </span>
+                        )}
+                      </>
                     )}
-                  </>
+                  </div>
                 )}
               </div>
-            )}
-          </div>
-          <div className="mt-1 text-small text-muted">
-            <span>{otherCapital}</span> · <RateLine inline />
-          </div>
+            </div>
+            {/* A picture of the figures above, so hidden from assistive technology. One px clear of
+              the sides: the glass edge is an inset shadow, painted under children. */}
+            <div data-hero-area aria-hidden="true" className="mx-px h-[110px]">
+              <ReturnArea data={view.returnSeries} />
+            </div>
+            <HeroLegend />
+          </Card>
+          <DayCard view={view} />
         </div>
-        {/* A picture of the figures above, so hidden from assistive technology. One px clear of
-          the sides: the glass edge is an inset shadow, painted under children. */}
-        <div data-hero-area aria-hidden="true" className="mx-px h-[110px]">
-          <ReturnArea data={view.returnSeries} />
-        </div>
-        <HeroLegend />
-      </Card>
+      </div>
 
       <Section icon={ChartLine} title={t.analytics.overview.figures} className="mb-7">
         {/* Two across below xl, where four would squeeze the figures; four from there. A figure

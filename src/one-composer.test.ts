@@ -202,6 +202,10 @@ const NOT_A_ROUTE: Record<string, Record<string, string>> = {
     "the hero chart's time axis: days counted from the eve, no portfolio figure",
     'dates#daysBetween',
   ),
+  'src/screens/overview/DayCard.tsx': each(
+    'the label: whether the served change skips a calendar day, no portfolio figure',
+    'dates#dayBefore',
+  ),
   'src/components/ui/PeriodControl.tsx': {
     'period#PERIOD_OPTIONS': 'the options it lists',
     'period#resolveWindow': "its hints; window.test.ts holds them equal to windowView's",

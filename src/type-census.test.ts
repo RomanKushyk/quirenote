@@ -364,8 +364,8 @@ describe('the type census', () => {
     expect(users).toEqual(['src/components/ui/Amount.tsx']);
   });
 
-  // And `Amount` only where its parent is one: the 360 header's capital, the KPI cards' values, and
-  // the tiles' ruler, which draws each figure at the tile roles to measure it.
+  // And `Amount` only where its parent is one: the 360 header's capital, the KPI cards' and the
+  // «За день» card's values, and the tiles' ruler, which draws each figure at the tile roles.
   it('finds Amount only beside a kpi or display figure', () => {
     const users = SOURCES.filter(({ rel, sf }) =>
       sf.statements.some(
@@ -380,6 +380,7 @@ describe('the type census', () => {
       'src/components/ui/KpiTileGrid.tsx',
       'src/screens/Overview.tsx',
       'src/screens/Payouts.tsx',
+      'src/screens/overview/DayCard.tsx',
     ]);
   });
 

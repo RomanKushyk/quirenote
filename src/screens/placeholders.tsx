@@ -129,23 +129,32 @@ export function OverviewPlaceholder() {
         subtitle={t.screen.overview.subtitle(f.date(today))}
         actions={<PeriodSlot />}
       />
-      {/* The hero at its real size: the net return and its % and XIRR on their row, the rate
-        line's bar under them (H3), the chart a block of its height, and the legend's words. */}
-      <Card data-hero radius={24} className="mb-7 flex flex-col overflow-hidden">
-        <div className="px-[23px] pt-[21px] pb-3">
-          <div className="text-label-figure text-muted">{o.totalReturnNet}</div>
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <Dash className="font-display text-display-capital max-md:text-display-capital-sm" />
-            {/* The % and the XIRR wrap under the figure in a narrow hero, as the real row does. */}
-            <Dash className="text-body max-lg:basis-full" />
-          </div>
-          <div className="mt-1 text-small">
-            <Dash className="h-4" />
-          </div>
+      <div className="@container mb-7">
+        <div className="grid grid-cols-1 gap-3.5 md:@min-[600px]:grid-cols-[1.6fr_1fr]">
+          {/* The hero at its real size: the net return and its % and XIRR on their row, the chart
+            a block of its height, and the legend's words. */}
+          <Card data-hero radius={24} className="flex flex-col overflow-hidden">
+            <div className="@container px-[23px] pt-[21px] pb-3">
+              <div className="text-label-figure text-muted">{o.totalReturnNet}</div>
+              <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <Dash className="font-display text-display-capital max-md:text-display-capital-sm" />
+                {/* The % and the XIRR wrap under the figure at the hero widths the real row does. */}
+                <Dash className="text-body md:@max-[509px]:basis-full @max-[435px]:basis-full" />
+              </div>
+            </div>
+            <Block kind="chart" className="mx-px h-[110px]" />
+            <HeroLegend />
+          </Card>
+          <Card data-day-card radius={24} className="flex flex-col gap-2 px-[23px] py-[21px]">
+            <div className="text-label-figure text-muted">{o.dayChange}</div>
+            <Dash className="font-display text-display-tile max-md:text-kpi" />
+            <Dash className="h-4 text-small" />
+            <Block kind="chart" className="mt-1.5 h-16 rounded-[6px]" />
+            {/* Two lines where the real foot takes two. */}
+            <Dash className="mt-auto h-4 text-small @max-[384px]:h-8" />
+          </Card>
         </div>
-        <Block kind="chart" className="mx-px h-[110px]" />
-        <HeroLegend />
-      </Card>
+      </div>
 
       <Section icon={ChartLine} title={o.figures} className="mb-7">
         <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">

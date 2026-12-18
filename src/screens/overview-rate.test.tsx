@@ -128,14 +128,16 @@ function card(label: string) {
     valuePaint: value.className,
   };
 }
-/** The hero's rate line, under the figure-and-change row (H3): the figure in the other currency,
- *  then the dated rate. */
+/** The «За день» card's foot, «Капітал {capital} · {the other currency} · {the dated rate}»: the
+ *  converted figure, the foot's paint, and the rate line, which is the link's own span. */
 function capitalSub() {
-  const rate = heroFigure().parentElement!.nextElementSibling!;
+  const foot = document.querySelector<HTMLElement>('main [data-day-foot]');
+  if (foot === null) throw new Error('the «За день» card has no foot');
+  const [, figure] = foot.textContent!.split(' · ');
   return {
-    figure: rate.firstChild?.textContent,
-    figurePaint: rate.className,
-    line: rate.lastElementChild as HTMLElement,
+    figure,
+    figurePaint: foot.className,
+    line: foot.querySelector('a')!.parentElement as HTMLElement,
   };
 }
 /** The figure the sidebar's capital line shows, the text right after its `sr-only` name. */
@@ -184,8 +186,9 @@ describe('the $ view with a rate served', () => {
     expect(capitalSub().line.textContent).toBe(`НБУ${NB}50 на${NB}28.07.2026`);
   });
 
-  // H3: one 12 px `muted` line, the converted figure and the rate it was taken at.
-  it('shows the dollar total under the ₴ headline, on the muted rate line', async () => {
+  // The card's foot is one 12 px `muted` line: the capital, the converted figure and the rate it
+  // was taken at.
+  it('shows the dollar total after the capital, on the muted foot of the «За день» card', async () => {
     api.fx = { rate: 40, date: TODAY };
     await open('UAH');
 
@@ -197,7 +200,7 @@ describe('the $ view with a rate served', () => {
   });
 });
 
-describe('the rate line under the Total-capital card', () => {
+describe('the rate line in the «За день» card’s foot', () => {
   it('names the rate with the day it is NBU’s for, and links NBU’s open data', async () => {
     api.fx = { rate: 40, date: TODAY };
     await open('UAH');
@@ -248,7 +251,11 @@ describe('the rate line under the Total-capital card', () => {
     expect(subtitle()).toMatch(/ · 28\.07\.2026$/);
     expect(subtitle()).not.toMatch(/курс|₴\/\$/);
     const main = document.querySelector('main')!;
+    const [link] = within(main).getAllByRole('link', { name: 'НБУ, відкриті дані' });
     expect(within(main).getAllByRole('link', { name: 'НБУ, відкриті дані' })).toHaveLength(1);
+    // It is the card's, and the hero beside it carries none.
+    expect(link.closest('[data-day-foot]')).not.toBeNull();
+    expect(link.closest('[data-hero]')).toBeNull();
     expect(document.querySelector('aside a[href^="https://bank.gov.ua"]')).toBeNull();
   });
 });
@@ -285,7 +292,7 @@ describe('the $ view with no rate served', () => {
     expect(capitalSub().figurePaint).toContain('text-muted');
   });
 
-  it('says so under the card, and keeps «НБУ» linked', async () => {
+  it('says so in the card’s foot, and keeps «НБУ» linked', async () => {
     await open('USD');
 
     const { line } = capitalSub();
@@ -334,7 +341,7 @@ describe('the header bar of a collapsed rail, in the ₴ view', () => {
   });
 
   // R1 as wave 26 answered it (open-values-shell-controls.md § Signed): under the change, the
-  // hero's dated line, «НБУ» its link, and no caution.
+  // dated line the «За день» card's foot reads, «НБУ» its link, and no caution.
   it('reads the change over the dollar total and the dated NBU rate, «НБУ» linked', async () => {
     api.fx = { rate: 40, date: TODAY };
     await open('UAH', true);

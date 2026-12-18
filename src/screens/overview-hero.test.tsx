@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-// /overview's top (overview-hero.md § Signed; shell.md § Page; loading-and-compositions.md H3): one
-// hero card — the period's net return, its % and the portfolio's XIRR on its row, the rate line
-// under that row, the chart of the return over the income and its legend — then four tiles under
-// «Показники», where the XIRR line and the cash-short chip stay until the net-return tile leaves.
+// /overview's top (overview-hero.md § Signed; shell.md § Page): one hero card — the period's net
+// return, its % and the portfolio's XIRR on its row, the chart of the return over the income and
+// its legend, and no capital or rate line, which the «За день» card beside it carries — then four
+// tiles under «Показники», where the XIRR line and the cash-short chip stay until the net-return
+// tile leaves.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter } from 'react-router';
@@ -112,13 +113,13 @@ async function open(
   await waitFor(() => expect(document.querySelector('main [data-hero]')).not.toBeNull());
 }
 
-/** The hero's parts: the figure, the change on its row, and the rate line under that row. */
+/** The hero's parts: the figure, the change beside it, and the row that holds the two. */
 function hero() {
   const root = document.querySelector<HTMLElement>('main [data-hero]')!;
   const figure = root.querySelector<HTMLElement>('[elementtiming="figures"]')!;
   const change = figure.nextElementSibling as HTMLElement;
-  const rate = figure.parentElement!.nextElementSibling as HTMLElement;
-  return { root, figure, change, rate };
+  const row = figure.parentElement as HTMLElement;
+  return { root, figure, change, row };
 }
 
 /** The tiles under «Показники», in mount order, each read as label, value and sub-line. */
@@ -242,24 +243,36 @@ describe('the hero', () => {
     expect(roi.className).toContain('text-pos');
   });
 
-  it('puts the rate line under the change row: the other currency, then the dated NBU rate, one muted 12 px line', async () => {
+  it('carries no rate line, no link and no capital: the «За день» card beside it has them', async () => {
     const o = overviewOf(seedRows());
     await open(seedRows());
-    const { rate } = hero();
-    const NB = String.fromCharCode(0xa0);
-    expect(rate.textContent).toBe(`${f.money(o.total / 40, 'USD')} · НБУ${NB}40 на${NB}28.07.2026`);
-    expect(rate.className).toContain('text-small');
-    expect(rate.className).toContain('text-muted');
-    expect(rate.className).not.toContain('text-pos');
+    const { root, row } = hero();
+    // Not vacuous: the page does show the dollar capital and the rate, only not here.
+    const main = document.querySelector('main')!.textContent!;
+    expect(main).toContain(f.money(o.total / 40, 'USD'));
+    expect(main).toContain('НБУ');
+    expect(root.querySelector('a')).toBeNull();
+    const text = root.textContent!;
+    for (const part of [
+      'НБУ',
+      f.money(o.total),
+      f.money(o.total / 40, 'USD'),
+      uk.analytics.overview.capital,
+    ]) {
+      expect(text, part).not.toContain(part);
+    }
+    // The text block is the label and the row, and nothing under the row.
+    expect([...row.parentElement!.children]).toHaveLength(2);
+    expect(row.nextElementSibling).toBeNull();
   });
 
   it('draws its chart, 110 tall, under the text', async () => {
     await open(seedRows());
-    const { root, rate } = hero();
+    const { root, row } = hero();
     const area = root.querySelector<HTMLElement>('[data-hero-area]')!;
     expect(area).not.toBeNull();
     expect(area.className).toContain('h-[110px]');
-    expect(rate.compareDocumentPosition(area) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row.compareDocumentPosition(area) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('hands its chart the served series for the window, from the eve, at «1 місяць»', async () => {

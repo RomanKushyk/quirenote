@@ -132,6 +132,7 @@ describe('what a placeholder keeps of its screen', () => {
     const root = mount('overview');
     const text = root.textContent ?? '';
     for (const label of [
+      uk.analytics.overview.dayChange,
       uk.analytics.overview.capitalGain,
       uk.analytics.overview.totalReturnNet,
       uk.analytics.overview.depositedReinvested,
@@ -147,27 +148,64 @@ describe('what a placeholder keeps of its screen', () => {
   });
 
   // L2 (`loading-and-compositions.md` § Signed; overview-hero.md § Implementation checks): the hero
-  // at its real size, its rate line's bar under the row, its chart a block of its size, then the
-  // legend's static words; then the four tiles.
-  it('Overview holds the hero: the figure and its row as «—», the rate line under them, the chart a block, the legend', () => {
+  // at its real size, its chart a block of its size, then the legend's static words, and no bar for
+  // a rate line, which the card beside it carries; then the four tiles.
+  it('Overview holds the hero: the figure and its row as «—», the chart a block, the legend, and no rate bar', () => {
     const root = mount('overview');
     const hero = root.querySelector('[data-hero]')!;
     expect(hero).not.toBeNull();
     const [text, area, legend] = [...hero.children];
-    const [label, row, rate] = [...text.children];
+    const parts = [...text.children];
+    expect(parts).toHaveLength(2);
+    const [label, row] = parts;
     expect(label.textContent).toBe(uk.analytics.overview.totalReturnNet);
     expect(legend.textContent).toBe(
       uk.analytics.overview.legendReturn + uk.analytics.overview.legendIncome,
     );
-    // The figure and the change, on their row.
+    // The figure and the change, on their row, and no dash under it.
     expect(row.querySelectorAll('[data-dash]')).toHaveLength(2);
-    expect(rate.querySelectorAll('[data-dash]')).toHaveLength(1);
+    expect(text.querySelectorAll('[data-dash]')).toHaveLength(2);
     expect(area.getAttribute('data-placeholder')).toBe('chart');
     expect(area.className).toContain('h-[110px]');
     // The rate is the view's, so nothing is known of it before the view answers.
     const subtitle = root.querySelector('p')!.textContent;
     expect(subtitle).toMatch(/ · \d{2}\.\d{2}\.\d{4}$/);
     expect(subtitle).not.toMatch(/курс|₴\/\$/);
+  });
+
+  // Z3's placeholder (overview-hero.md § Implementation checks, L2): the card beside the hero, in
+  // the grid the real row is, so the read's answer moves neither.
+  it('Overview holds the «За день» card beside the hero: its label, a dash for the figure and one for the %, the bars as a block, the foot as a dash', () => {
+    const root = mount('overview');
+    const hero = root.querySelector('[data-hero]')!;
+    const card = root.querySelector<HTMLElement>('[data-day-card]')!;
+    expect(card, 'the card is not held').not.toBeNull();
+    expect(root.querySelectorAll('[data-day-card]')).toHaveLength(1);
+    expect(hero.nextElementSibling).toBe(card);
+    const grid = hero.parentElement!;
+    expect(grid.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(['md:@min-[600px]:grid-cols-[1.6fr_1fr]', 'gap-3.5']),
+    );
+    expect(grid.parentElement!.classList.contains('@container')).toBe(true);
+    expect(card.classList.contains('glass')).toBe(true);
+
+    expect(uk.analytics.overview.dayChange).toBe('За день');
+    expect(card.firstElementChild!.textContent).toBe(uk.analytics.overview.dayChange);
+    const dashes = [...card.querySelectorAll('[data-dash]')];
+    expect(dashes).toHaveLength(3);
+    // The figure's dash is at the figure's size, so the card holds its height.
+    expect(dashes[0].className).toContain('text-display-tile');
+    const chart = card.querySelectorAll('[data-placeholder="chart"]');
+    expect(chart).toHaveLength(1);
+    expect(chart[0].className.split(/\s+/)).toContain('h-16');
+    // The figure and the % above the bars, the foot under them.
+    const before = (a: Element, b: Element) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(before(dashes[0], dashes[1])).toBeTruthy();
+    expect(before(dashes[1], chart[0])).toBeTruthy();
+    expect(before(chart[0], dashes[2])).toBeTruthy();
+    // It is the loading state's: nothing to link, and no mark for the figures' paint.
+    expect(card.querySelector('a, [elementtiming]')).toBeNull();
   });
 
   // L2: each held «Активи» row carries its value line's block, at the line's size and r6 (H3).
@@ -287,6 +325,20 @@ describe('what a placeholder keeps of its screen', () => {
     const card = blocks[0].parentElement!;
     expect(card.querySelectorAll('[data-placeholder-row]')).toHaveLength(3);
     expect(root.querySelector('[data-placeholder].rounded-full')).toBeNull();
+  });
+
+  // Where the real lines wrap is a matter of their card's width, not the viewport's: the hero has
+  // 1.6 of 2.6 parts of the content, and the panel takes its own share.
+  it('Overview wraps the hero’s row and the day’s foot at the card widths the real ones do', () => {
+    const root = mount('overview');
+    const row = root.querySelector('[data-hero] .text-body')!;
+    expect([...row.classList]).toEqual(
+      expect.arrayContaining(['@max-[435px]:basis-full', 'md:@max-[509px]:basis-full']),
+    );
+    expect(row.className).not.toContain('max-lg:');
+    expect(row.closest('.\\@container')!.parentElement).toBe(root.querySelector('[data-hero]'));
+    const foot = root.querySelector('[data-day-card]')!.lastElementChild!;
+    expect([...foot.classList]).toEqual(expect.arrayContaining(['h-4', '@max-[384px]:h-8']));
   });
 
   // tables.md § Signed, Q2: the day's rows are one glass card of rows, each nested at r16 inside its

@@ -81,10 +81,10 @@ const CHARTS = readdirSync(here)
   .map((f) => ({ file: f, source: stripTs(readFileSync(join(here, f), 'utf8'), f) }))
   .filter(({ source }) => /<(?:Area|Line|Bar|Pie)Chart\b/.test(source));
 // THE AXIS-LESS CHARTS, BY NAME: word-sized pictures whose figures are printed beside them (the
-// /overview hero's chart, overview-hero.md § Signed, and the asset rows' lines, shell.md § Page).
-// They draw no grid, no visible axis and no tooltip; every other cartesian chart keeps the whole
-// anatomy.
-const AXIS_LESS = ['AssetLine.tsx', 'ReturnArea.tsx'];
+// /overview hero's chart and the «За день» card's bars, overview-hero.md § Signed, and the asset
+// rows' lines, shell.md § Page). They draw no grid, no visible axis and no tooltip; every other
+// cartesian chart keeps the whole anatomy.
+const AXIS_LESS = ['AssetLine.tsx', 'DayBars.tsx', 'ReturnArea.tsx'];
 const CARTESIAN = CHARTS.filter(
   ({ file, source }) => /<(?:Area|Line|Bar)Chart\b/.test(source) && !AXIS_LESS.includes(file),
 );

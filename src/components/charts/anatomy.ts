@@ -27,6 +27,13 @@ export const FOCUS_COPY = {
   legendType: 'none',
 } as const;
 
+/** A series' own range, always holding 0, so a fall reads against the 0 line. */
+export const withZero = ([min, max]: readonly [number, number]): [number, number] => {
+  const lo = Math.min(0, min);
+  const hi = Math.max(0, max);
+  return lo === hi ? [lo, hi + 1] : [lo, hi];
+};
+
 /** An r4 marker in the series colour on an r6 `card` disc, drawn as one circle. */
 export function ringed(color: string) {
   return { r: 5, fill: color, stroke: CHART.card, strokeWidth: 2 };

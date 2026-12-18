@@ -86,7 +86,7 @@ function HeaderCapital({ desktop }: { desktop: boolean }) {
           <Amount parts={capital.parts} />
         </div>
       </div>
-      {/* Under the change, the hero's dated line, «НБУ» its link
+      {/* Under the change, the dated rate line, «НБУ» its link
             (open-values-shell-controls.md § Signed). */}
       <div className="ml-auto pr-1 text-right text-label">
         {empty ? (

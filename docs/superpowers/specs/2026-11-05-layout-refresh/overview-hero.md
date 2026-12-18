@@ -69,6 +69,7 @@ The rounds, each frame its variants top to bottom:
 - **The legend (step 6).** It sits under the chart, inside the card: «Дохідність» and «Дохід», each with a 12 × 2 key in its hue, in the small role and `muted`. Two series always carry a legend, so identity is never colour alone.
 - **The card beside the hero (step 8, Z3).**
   - **Placement.** At md and up the hero and this card share a row, 1.6fr | 1fr with gap 14, the columns «Активи» | «Виплати» use. Below md the card stacks under the hero. The «Активи» | «Виплати» row keeps its own stacking point, below lg.
+    - *Amended: from md up the two share the row only where the content is at least 600 wide ([Implementation amendment](#implementation-amendment-the-row-needs-600)).*
   - **Anatomy.** It takes the «Показники» tile's anatomy and the hero's card padding. It has no title.
   - **«За день».** The label reads «За день». When the quote day before the last is not the calendar day before it, the label reads «За день, з DD.MM». The figure is the change in the net return between those two quote days, in the tile role with K2's ₴, `pos` / `neg`. Under it sits that change's % of the earlier day's capital, small and semibold, `pos` / `neg`.
   - **The bars.** They show the change in the net return on each of the window's last 14 quote days.
@@ -160,3 +161,12 @@ A builder's read of this section asked four questions. Each is settled by a reco
   - *Language, numbers, fonts* loses the 24/32 income role, and its /overview capital 46/52 (32/40 below md) becomes the hero's net return;
   - *Measurement* names the hero's net return as the figures mark;
   - *Interaction rules* names the hero's two hues.
+
+## Implementation amendment: the row needs 600
+
+The rounds drew the row at 1440 and the stack at 360. At 768 with the panel open the content is 408 wide, and the row does not fit it: the hero has 196 for a net return of «+9 398,27 ₴», which is 241 wide at 46, and the card 106 for «+72,74 ₴», 115 wide at 30. The owner ruled, in #854's question round:
+
+- **From md up the hero and the card share the row where the content is at least 600 wide, and stack where it is narrower.** At 768 they stand side by side with the rail collapsed and stack with the panel open. Below md they always stack.
+- **Why 600.** A five-digit day change, 175 wide at 30, fits its card from there. The asset rows already show their value line from a 600 container.
+- **Rejected:** smaller figures in a kept row (a five-digit day change still overflows at 408), the row from lg only (it stacks at 768 beside the rail, where it fits), and the row as drawn at every width (the hero clips its figure).
+- **Sources.** Carbon's 2x Grid calls left-hand navigation "the most common example of a grid influencer", a component that "condenses a page’s underlying grid". Cloudscape's column layout counts its columns from the container's width. Android sizes a layout by "the display area available to your app". WCAG 2.2 SC 1.4.10 asks for content "without loss of information or functionality".

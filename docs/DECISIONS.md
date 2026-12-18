@@ -770,7 +770,8 @@ segment's knob, and its on track `accent`; it draws no symbol, because the two f
 apart in lightness and the knob changes side. A full-bleed bar takes square corners. Only asset avatars and colour dots stay round.
 The logo's plate takes the rule; the «q» inside it is drawn geometry. The rule binds controls
 and surfaces, not data marks: a chart's bar takes a fixed 4 on the corners its wave rounds, and
-its baseline stays square. A placeholder's chart block stands in for the plot, not a surface: it
+its baseline stays square; the «За день» card's bars, a picture with no axis, take 2 on all four
+(`overview-hero.md`). A placeholder's chart block stands in for the plot, not a surface: it
 takes a fixed 6 wherever it nests. Measure the RENDERED
 height, never the class list. A control whose label wraps keeps the radius
 of its one-line height, as Primer's wrapping button keeps its own.
@@ -1201,8 +1202,8 @@ failed fetch is stored nowhere, and the same reader does not ask again inside RF
 on caching a failure. The fetch is no crawl and checks no
 `robots.txt`. THE APP FETCHES NO RATE AND STORES NONE: it converts at `/view`'s `fx`, the rate with
 the day it is NBU's for, and a figure converted with none reads «—» (*Language, numbers, fonts*).
-It shows the rate once, on Overview's Total-capital card, as a line under the figure in the other
-currency: «НБУ», the rate and the day, whatever the day is, or «НБУ — курс недоступний» with none.
+It shows the rate once on Overview, in the «За день» card's foot, after the capital in both
+currencies: «НБУ», the rate and the day, whatever the day is, or «НБУ — курс недоступний» with none.
 «НБУ» is a link to NBU's open-data page in the UI's language, which opens in the same tab and wears
 no icon.
 **Why.** A blanket `Disallow` is final even where a statute licenses the use: any exception is a
@@ -3146,8 +3147,8 @@ and borders and the chart series the thirty, the accent the ten, so a second act
 one takes the glass knob or a ghost. The fill is opt-in, as React Spectrum's required `variant` makes
 it: a Button and `buttonVariants()` have no default variant, so every fill is named at its site, and
 `accent-wiring.test.ts` counts them, one per view (a dialog or sheet is its own), naming the
-condition that keeps any two apart. A chart with one hue draws in the ten: the capital line and
-/seasonality's bars, whose day bars name who pays in words rather than in colour. The /overview
+condition that keeps any two apart. A chart with one hue draws in the ten: the capital line, the
+/overview day's bars, where a fall is a bar under the line and never a second hue, and /seasonality's bars, whose day bars name who pays in words rather than in colour. The /overview
 hero's chart has two: the net return in the accent over the income in `income`, the slate under a
 name of its own so a payout's repaint leaves it alone, and a legend names both.
 Every neutral control (the ghost, the knob, a list row, a text control, the toast's close) hovers with an `ink` 5 % veil and never fades; the primary steps to

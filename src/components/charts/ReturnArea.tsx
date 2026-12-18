@@ -4,18 +4,11 @@ import { Area, AreaChart, ReferenceLine, ResponsiveContainer, XAxis, YAxis } fro
 import { CHART } from '@quirenote/core/colors';
 import { daysBetween } from '@quirenote/core/dates';
 import type { ReturnPoint } from '@quirenote/core/view/overview';
-import { CHART_MOTION } from './anatomy';
+import { CHART_MOTION, withZero } from './anatomy';
 
 // The /overview hero's chart (overview-hero.md § Signed): the net return over the income after
 // tax, from the eve. Axis-less, no grid and no tooltip: its figures stand above it, and its legend
 // under it names the two hues.
-/** The two layers' own range, always holding 0, so a fall reads against the 0 line. */
-const withZero = ([min, max]: readonly [number, number]): [number, number] => {
-  const lo = Math.min(0, min);
-  const hi = Math.max(0, max);
-  return lo === hi ? [lo, hi + 1] : [lo, hi];
-};
-
 /** A layer's line, or its fill alone: drawn apart, so both fills sit under both lines. */
 function layer(key: 'netReturn' | 'income', hue: string, fillId: string, part: 'fill' | 'line') {
   return (
