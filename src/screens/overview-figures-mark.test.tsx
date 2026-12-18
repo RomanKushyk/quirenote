@@ -116,7 +116,6 @@ describe("the mark of the figures' paint", () => {
     expect(hero!.firstElementChild!.firstElementChild!.textContent).toBe(
       uk.analytics.overview.totalReturnNet,
     );
-    // The tile below carries the same figure, unmarked: the one mark is the hero's.
     expect(mark.textContent).toBe(f.signedMoney(o.totalReturn.uah!));
   });
 

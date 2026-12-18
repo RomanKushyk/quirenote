@@ -245,9 +245,32 @@ describe('what a placeholder keeps of its screen', () => {
     const tiles = [...heading.nextElementSibling!.children];
     expect(tiles.map((t) => t.firstElementChild!.textContent)).toEqual([
       o.capitalGain,
-      o.totalReturnNet,
+      o.incomeReceived,
       o.depositedReinvested,
       o.freeCash,
+    ]);
+  });
+
+  it('Overview holds the income as a tile with one dash under its figure, and names it once', () => {
+    const root = mount('overview');
+    const o = uk.analytics.overview;
+    const heading = [...root.querySelectorAll('h2')].find((h) => h.textContent === o.figures)!;
+    const income = [...heading.nextElementSibling!.children][1];
+    expect(income.firstElementChild!.textContent).toBe(o.incomeReceived);
+    const [, value, sub] = [...income.children];
+    expect(value.querySelectorAll('[data-dash]')).toHaveLength(1);
+    expect(sub.querySelectorAll('[data-dash]')).toHaveLength(1);
+    expect(root.textContent!.split(o.incomeReceived)).toHaveLength(2);
+  });
+
+  it('Overview holds «Виплати» as the two cards, «Найближчі виплати» and «Підказка ребалансу»', () => {
+    const root = mount('overview');
+    const o = uk.analytics.overview;
+    const heading = [...root.querySelectorAll('h2')].find((h) => h.textContent === o.payouts)!;
+    const cards = [...heading.nextElementSibling!.children];
+    expect(cards.map((c) => c.firstElementChild!.textContent)).toEqual([
+      o.nextPayouts,
+      o.rebalanceHint,
     ]);
   });
 
@@ -329,7 +352,7 @@ describe('what a placeholder keeps of its screen', () => {
 
   // Where the real lines wrap is a matter of their card's width, not the viewport's: the hero has
   // 1.6 of 2.6 parts of the content, and the panel takes its own share.
-  it('Overview wraps the hero’s row and the day’s foot at the card widths the real ones do', () => {
+  it('Overview wraps the hero’s row, the day’s foot and the income’s split at the card widths the real ones do', () => {
     const root = mount('overview');
     const row = root.querySelector('[data-hero] .text-body')!;
     expect([...row.classList]).toEqual(
@@ -339,6 +362,14 @@ describe('what a placeholder keeps of its screen', () => {
     expect(row.closest('.\\@container')!.parentElement).toBe(root.querySelector('[data-hero]'));
     const foot = root.querySelector('[data-day-card]')!.lastElementChild!;
     expect([...foot.classList]).toEqual(expect.arrayContaining(['h-4', '@max-[384px]:h-8']));
+    // The seed's split at «Від початку» is 230 wide, so it wraps in a tile narrower than that.
+    const income = [...root.querySelectorAll('.glass')].find(
+      (c) => c.firstElementChild!.textContent === uk.analytics.overview.incomeReceived,
+    )!;
+    expect(income.classList.contains('@container')).toBe(true);
+    const split = income.lastElementChild!.querySelector('[data-dash]')!;
+    expect([...split.classList]).toEqual(expect.arrayContaining(['h-4', '@max-[231px]:h-8']));
+    expect(split.className).not.toContain('max-md:');
   });
 
   // tables.md § Signed, Q2: the day's rows are one glass card of rows, each nested at r16 inside its

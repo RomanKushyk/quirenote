@@ -164,17 +164,13 @@ export function OverviewPlaceholder() {
             value={<Dash />}
             sub={<Dash className="h-4" />}
           />
-          {/* Both sub-lines carry static words that wrap in a 360 tile, and fit one line from md. */}
+          {/* The split wraps under the figure at the tile widths the real one does. */}
           <KpiCard
             variant="tile"
-            label={o.totalReturnNet}
+            className="@container"
+            label={o.incomeReceived}
             value={<Dash />}
-            sub={
-              <>
-                <Dash className="h-4 max-md:h-8" />
-                <Dash className="mt-1 h-4 max-md:h-8" />
-              </>
-            }
+            sub={<Dash className="h-4 @max-[231px]:h-8" />}
           />
           <KpiCard
             variant="tile"
@@ -226,18 +222,6 @@ export function OverviewPlaceholder() {
               <div className="mb-1.5 text-label-caps text-muted uppercase">{o.nextPayouts}</div>
               <Rows className="flex flex-col gap-2" rowClassName="h-[18px]" />
             </Card>
-
-            <KpiCard
-              label={o.incomeReceived}
-              valueSize="income"
-              value={<Dash />}
-              sub={
-                <>
-                  <Dash className="h-4" />
-                  <Dash className="h-4" />
-                </>
-              }
-            />
 
             <Card radius={24} className="px-5 pt-5 pb-2">
               <div className="mb-1.5 text-label-caps text-muted uppercase">{o.rebalanceHint}</div>

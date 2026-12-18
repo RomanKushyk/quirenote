@@ -49,8 +49,7 @@ export function Overview() {
   // and a payout dated before today is not next. The hero's chart follows the period; the rows'
   // lines run from first purchase.
   const { overview: view, today, lines } = useView(overviewOf[period]);
-  const { total, cash, cashShort, deposited, reinvested, net, totalReturn, income, incomeNet } =
-    view;
+  const { total, cash, cashShort, deposited, reinvested, net, totalReturn, incomeNet } = view;
   const win = view.window;
   // A window with no baseline has no figure: a non-finite one renders «—» in `muted` (`paint`).
   const netUah = net.uah ?? NaN;
@@ -60,7 +59,7 @@ export function Overview() {
   // Each tile's figure is drawn tweened, and its final value sizes the tiles (`KpiTileGrid`).
   const signedParts = (n: number) => (usd ? f.signedMoneyParts(n, 'USD') : f.signedMoneyParts(n));
   const depositParts = (n: number) => (usd ? f.moneyParts(n, 'USD') : f.moneyWholeParts(n));
-  const cashParts = (n: number) => (usd ? f.moneyParts(n, 'USD') : f.moneyParts(n));
+  const plainParts = (n: number) => (usd ? f.moneyParts(n, 'USD') : f.moneyParts(n));
 
   const netTarget = usd ? toUsd(netUah, rate) : netUah;
   const tweenedNet = useTweenedNumber(netTarget);
@@ -72,6 +71,17 @@ export function Overview() {
   const totalReturnValue = signedParts(tweenedTotalReturn);
   const totalReturnPaint = paint(tweenedTotalReturn, totalReturnUah < 0 ? 'text-neg' : 'text-pos');
   const roi = totalReturn.roi;
+
+  const incomeTarget = usd ? toUsd(incomeNet.total, rate) : incomeNet.total;
+  const tweenedIncome = useTweenedNumber(incomeTarget);
+  const incomePart = (n: number) => (usd ? f.money(toUsd(n, rate), 'USD') : f.money(n));
+  // After tax like the total over it, so the two add up to it; with no rate, one bare «—».
+  const incomeSub = Number.isFinite(incomeTarget)
+    ? t.analytics.prose.dividendsCouponsSplit(
+        incomePart(incomeNet.dividends),
+        incomePart(incomeNet.coupons),
+      )
+    : '—';
 
   const depositedUsd = toUsd(deposited, rate);
   const reinvestedUsd = toUsd(reinvested, rate);
@@ -92,12 +102,12 @@ export function Overview() {
 
   const cashTarget = usd ? toUsd(cash, rate) : cash;
   const tweenedCash = useTweenedNumber(cashTarget);
-  const cashValue = cashParts(tweenedCash);
+  const cashValue = plainParts(tweenedCash);
   const finalFigures = [
     signedParts(netTarget),
-    signedParts(totalReturnTarget),
+    plainParts(incomeTarget),
     depositParts(depositedTarget),
-    cashParts(cashTarget),
+    plainParts(cashTarget),
   ];
 
   const shareSegments = view.rows.map((r) => ({
@@ -207,39 +217,10 @@ export function Overview() {
           />
           <KpiCard
             variant="tile"
-            label={t.analytics.overview.totalReturnNet}
-            value={<Amount parts={totalReturnValue} />}
-            valueClassName={`whitespace-nowrap ${paint(tweenedTotalReturn, totalReturnUah < 0 ? 'text-neg' : 'text-pos')}`}
-            sub={
-              <>
-                {totalReturn.uah === null
-                  ? t.period.noComparison
-                  : totalReturn.roi === null
-                    ? '—'
-                    : t.analytics.prose.onNetDeposits(f.pct(totalReturn.roi))}
-                {/* The cards that MOVE point at the window's left end. This one carries its
-                  denominator name already, so the date joins it rather than replacing it. */}
-                {totalReturn.roi !== null && win !== undefined && ` · ${f.dateShort(win.from)}`}
-                {/* THE PORTFOLIO XIRR LANDS HERE, and the argument is about BOUNDARIES: this
-                  card is the one figure already measured at the portfolio's edge, and
-                  `portfolioXirr` is defined entirely there too. Every column on `/yield` is
-                  measured at the ASSET boundary, so this number has no honest cell in that
-                  table — under the XIRR column it reads as the assets' total, and in a Total
-                  row of dashes it reads as a table that broke. */}
-                {view.portfolioXirr !== null && (
-                  <div className="mt-1 text-small font-normal text-muted">
-                    {view.xirrExtrapolated
-                      ? t.period.portfolioXirrAnn(f.pct(view.portfolioXirr))
-                      : t.period.portfolioXirr(f.pct(view.portfolioXirr))}
-                  </div>
-                )}
-              </>
-            }
-            subClassName={
-              totalReturn.roi === null
-                ? 'text-muted'
-                : `font-semibold ${totalReturn.roi < 0 ? 'text-neg' : 'text-pos'}`
-            }
+            label={t.analytics.overview.incomeReceived}
+            value={<Amount parts={plainParts(tweenedIncome)} />}
+            valueClassName={paint(tweenedIncome)}
+            sub={incomeSub}
           />
           <KpiCard
             variant="tile"
@@ -364,24 +345,6 @@ export function Overview() {
                 ))}
               </div>
             </Card>
-
-            <KpiCard
-              label={t.analytics.overview.incomeReceived}
-              value={<Amount parts={f.moneyParts(income.total)} />}
-              valueSize="income"
-              sub={
-                <>
-                  {t.analytics.prose.dividendsCouponsSplit(
-                    f.money(income.dividends),
-                    f.money(income.coupons),
-                  )}
-                  {/* The two categories printed above come from the GROSS figure while only the
-                    NET total is read here, so the split and the total are deliberately on
-                    different bases. */}
-                  <div>{t.analytics.prose.netOfTax(f.money(incomeNet.total))}</div>
-                </>
-              }
-            />
 
             <Card radius={24} className="px-5 pt-5 pb-2">
               <div className="mb-1.5 text-label-caps text-muted uppercase">

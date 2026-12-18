@@ -117,11 +117,9 @@ async function open(
 const heroFigure = () =>
   document.querySelector<HTMLElement>('main [data-hero] [elementtiming="figures"]')!;
 /** A tile of the page, read off the label that heads it: its value, its sub-line, and the paint of
- *  the value. The hero shares the net return's label, so it is passed over. */
+ *  the value. */
 function card(label: string) {
-  const value = within(document.querySelector('main')!)
-    .getAllByText(label)
-    .find((el) => !el.closest('[data-hero]'))!.nextElementSibling!;
+  const value = within(document.querySelector('main')!).getByText(label).nextElementSibling!;
   return {
     value: value.textContent,
     sub: value.nextElementSibling?.textContent ?? '',
@@ -167,7 +165,13 @@ describe('the $ view with a rate served', () => {
     expect(heroFigure().textContent).toBe(f.signedMoney(o.totalReturn.uah! / 40, 'USD'));
     expect(capital.figure).toBe(f.money(o.total));
     expect(card(t.capitalGain).value).toBe(f.signedMoney(o.net.uah! / 40, 'USD'));
-    expect(card(t.totalReturnNet).value).toBe(f.signedMoney(o.totalReturn.uah! / 40, 'USD'));
+    expect(card(t.incomeReceived)).toMatchObject({
+      value: f.money(o.incomeNet.total / 40, 'USD'),
+      sub: uk.analytics.prose.dividendsCouponsSplit(
+        f.money(o.incomeNet.dividends / 40, 'USD'),
+        f.money(o.incomeNet.coupons / 40, 'USD'),
+      ),
+    });
     expect(card(t.depositedReinvested)).toMatchObject({
       value: f.money(o.deposited / 40, 'USD'),
       sub: uk.analytics.prose.plusReinvested(f.money(o.reinvested / 40, 'USD')),
@@ -267,7 +271,8 @@ describe('the $ view with no rate served', () => {
 
     expect(heroFigure().textContent).toBe(NONE);
     expect(card(t.capitalGain).value).toBe(NONE);
-    expect(card(t.totalReturnNet).value).toBe(NONE);
+    // The split's figures convert too, so the sub is one bare «—», as beside «+ … реінвестовано».
+    expect(card(t.incomeReceived)).toMatchObject({ value: NONE, sub: NONE });
     // The reinvested amount is a figure too, and a «—» beside «+ … реінвестовано» reads as a sum.
     expect(card(t.depositedReinvested)).toMatchObject({ value: NONE, sub: NONE });
     expect(card(t.freeCash).value).toBe(NONE);
@@ -283,7 +288,7 @@ describe('the $ view with no rate served', () => {
 
     expect(heroFigure().className).toContain('text-muted');
     expect(heroFigure().className).not.toMatch(/text-(pos|neg)/);
-    for (const label of [t.capitalGain, t.totalReturnNet, t.depositedReinvested, t.freeCash]) {
+    for (const label of [t.capitalGain, t.incomeReceived, t.depositedReinvested, t.freeCash]) {
       const { valuePaint } = card(label);
       expect(valuePaint, label).toContain('text-muted');
       expect(valuePaint, label).not.toMatch(/text-(pos|neg)/);

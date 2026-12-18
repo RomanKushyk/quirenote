@@ -95,15 +95,13 @@ async function mount(path: string) {
 const UNIT = '.text-unit';
 const main = () => document.querySelector('main')!;
 
-/** A KPI card's value: the element after the label that names it, inside `main`. The hero shares
- *  the net return's label, so it is passed over. */
+/** A KPI card's value: the element after the label that names it, inside `main`. */
 async function valueOf(label: string) {
   let el: Element | null = null;
   await waitFor(() => {
     el =
-      [...main().querySelectorAll('div')].find(
-        (d) => d.textContent === label && !d.closest('[data-hero]'),
-      )?.nextElementSibling ?? null;
+      [...main().querySelectorAll('div')].find((d) => d.textContent === label)
+        ?.nextElementSibling ?? null;
     expect(el).not.toBeNull();
   });
   return el as unknown as Element;
@@ -137,10 +135,9 @@ describe('K2 on the figures drawn today', () => {
     const ov = uk.analytics.overview;
     expectK2(await heroFigure(), f.signedMoney(o.totalReturn.uah!));
     expectK2(await valueOf(ov.capitalGain), f.signedMoney(o.net.uah!));
-    expectK2(await valueOf(ov.totalReturnNet), f.signedMoney(o.totalReturn.uah!));
+    expectK2(await valueOf(ov.incomeReceived), f.money(o.incomeNet.total));
     expectK2(await valueOf(ov.depositedReinvested), f.moneyWhole(o.deposited));
     expectK2(await valueOf(ov.freeCash), f.money(o.cash));
-    expectK2(await valueOf(ov.incomeReceived), f.money(o.income.total));
   });
 
   it('the two money KPIs on /payouts set their ₴ apart, and its table keeps one string', async () => {
@@ -197,11 +194,12 @@ describe('K2 on the figures drawn today', () => {
     expect(figure.className).toContain('max-md:text-display-capital-sm');
   });
 
-  it('«Отриманий дохід» is at the display row’s income role', async () => {
+  it('«Отриманий дохід» is at the tile role, 22 below md, as the other tiles are', async () => {
     await mount('/overview');
-    expect((await valueOf(uk.analytics.overview.incomeReceived)).className).toMatch(
-      /(?:^|\s)text-display-income(?:\s|$)/,
-    );
+    const { className } = await valueOf(uk.analytics.overview.incomeReceived);
+    expect(className).toMatch(/(?:^|\s)text-display-tile(?:\s|$)/);
+    expect(className).toContain('max-md:text-kpi');
+    expect(className).not.toContain('text-display-income');
   });
 });
 

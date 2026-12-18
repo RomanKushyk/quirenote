@@ -2,8 +2,8 @@
 // /overview's top (overview-hero.md § Signed; shell.md § Page): one hero card — the period's net
 // return, its % and the portfolio's XIRR on its row, the chart of the return over the income and
 // its legend, and no capital or rate line, which the «За день» card beside it carries — then four
-// tiles under «Показники», where the XIRR line and the cash-short chip stay until the net-return
-// tile leaves.
+// tiles under «Показники»: the capital gain and the income after tax, which add up to the hero's
+// figure, then the deposits and the free cash with its cash-short chip.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter } from 'react-router';
@@ -133,6 +133,21 @@ function tiles() {
     return { tile, label: label.textContent, value, sub };
   });
 }
+
+/** The «Отриманий дохід» tile, found by its label so that its place is not what is read. */
+function incomeTile() {
+  const tile = tiles().find((t) => t.label === uk.analytics.overview.incomeReceived);
+  expect(tile, 'no «Отриманий дохід» tile under «Показники»').toBeDefined();
+  return tile!;
+}
+
+/** A printed figure in kopecks, its digits signed by a leading minus: sums of what is drawn. */
+const kopecks = (printed: string) =>
+  (printed.startsWith('−') ? -1 : 1) * Number(printed.replace(/\D/g, ''));
+
+/** The income tile's sub as the tile prints it, from the net dividends and coupons. */
+const splitOf = (n: { dividends: number; coupons: number }) =>
+  uk.analytics.prose.dividendsCouponsSplit(f.money(n.dividends), f.money(n.coupons));
 
 /** A deposit a year before the history opens, so that the full history spans over 365 days. */
 const spanningAYear = () => ({
@@ -398,17 +413,32 @@ describe('a window with no baseline (loading-and-compositions.md § Перене
   // Held since February, first valued in June: a 3-month window opens against nothing valued.
   const late = () => ({ ...seedRows(), prices: SEED.prices.filter((p) => p.asOf >= '2026-06-01') });
 
-  it('reads «—» in muted on both tiles, over «немає з чим порівняти в цьому періоді»', async () => {
+  it('reads «—» in muted on «Приріст капіталу», over «немає з чим порівняти в цьому періоді»', async () => {
     await open(late(), 'UAH', true, '3m');
-    const [gain, totalReturn] = tiles();
-    for (const t of [gain, totalReturn]) {
-      expect(t.value.textContent, t.label!).toBe('—');
-      expect(t.value.className, t.label!).toContain('text-muted');
-      expect(t.sub.textContent!.startsWith(uk.period.noComparison), t.label!).toBe(true);
-      expect(t.sub.className, t.label!).toContain('text-muted');
-      expect(t.value.textContent! + t.sub.textContent!, t.label!).not.toContain('0,00');
-    }
-    expect(totalReturn.sub.textContent).not.toContain('XIRR');
+    const [gain] = tiles();
+    expect(gain.label).toBe(uk.analytics.overview.capitalGain);
+    expect(gain.value.textContent).toBe('—');
+    expect(gain.value.className).toContain('text-muted');
+    expect(gain.sub.textContent!.startsWith(uk.period.noComparison)).toBe(true);
+    expect(gain.sub.className).toContain('text-muted');
+    expect(gain.value.textContent! + gain.sub.textContent!).not.toContain('0,00');
+  });
+
+  it('still counts the window’s payouts in «Отриманий дохід», beside a hero and a gain that read «—»', async () => {
+    const o = overviewOf(late(), '3m');
+    // Not vacuous: the window has no baseline and paid something, after tax.
+    expect(o.totalReturn.uah).toBeNull();
+    expect(o.incomeNet.total).toBeGreaterThan(0);
+    await open(late(), 'UAH', true, '3m');
+    const [gain] = tiles();
+    expect(gain.value.textContent).toBe('—');
+    expect(gain.sub.textContent!.startsWith(uk.period.noComparison)).toBe(true);
+    expect(hero().figure.textContent).toBe('—');
+    expect(hero().change.textContent).toBe(uk.period.noComparison);
+    const income = incomeTile();
+    expect(income.value.textContent).toBe(f.money(o.incomeNet.total));
+    expect(income.value.className).not.toMatch(/text-(muted|pos|neg)/);
+    expect(income.sub.textContent).toBe(splitOf(o.incomeNet));
   });
 
   it('reads «—» in muted as the hero’s figure, then the same words, with no % and no XIRR, and draws no chart', async () => {
@@ -440,13 +470,13 @@ describe('a window with no baseline (loading-and-compositions.md § Перене
 });
 
 describe('the four tiles under «Показники»', () => {
-  it('are today’s four figures, in today’s order, each value its ₴ apart', async () => {
+  it('read the capital gain, the income, the deposits and the cash, in that order, each value its ₴ apart', async () => {
     await open(seedRows());
     const ov = uk.analytics.overview;
     const got = tiles();
     expect(got.map((t) => t.label)).toEqual([
       ov.capitalGain,
-      ov.totalReturnNet,
+      ov.incomeReceived,
       ov.depositedReinvested,
       ov.freeCash,
     ]);
@@ -457,16 +487,70 @@ describe('the four tiles under «Показники»', () => {
     }
   });
 
-  it('keep the XIRR line under the total return', async () => {
+  it('carry no XIRR line and no net return: the hero alone prints both', async () => {
     const o = overviewOf(seedRows());
     expect(o.portfolioXirr).not.toBeNull();
     await open(seedRows());
-    const [, totalReturn, deposited, cash] = tiles();
-    const line = o.xirrExtrapolated
-      ? uk.period.portfolioXirrAnn(f.pct(o.portfolioXirr!))
-      : uk.period.portfolioXirr(f.pct(o.portfolioXirr!));
-    expect(totalReturn.sub.textContent).toContain(line);
-    for (const other of [deposited, cash]) expect(other.sub.textContent).not.toMatch(/XIRR/);
+    const ov = uk.analytics.overview;
+    for (const t of tiles()) expect(t.tile.textContent, t.label!).not.toMatch(/XIRR/);
+    expect(hero().root.textContent).toMatch(/XIRR/);
+    // The label stands once on the page, in the hero.
+    expect(document.querySelector('main')!.textContent!.split(ov.totalReturnNet)).toHaveLength(2);
+    expect(hero().root.textContent).toContain(ov.totalReturnNet);
+  });
+
+  describe('«Отриманий дохід»', () => {
+    it('shows the income after tax: unsigned, in no sign colour, at the tile role', async () => {
+      const o = overviewOf(seedRows());
+      // Not vacuous: tax was withheld, so the net total is not the gross one.
+      expect(o.incomeNet.taxes).toBeGreaterThan(0);
+      expect(o.incomeNet.total).toBeLessThan(o.income.total);
+      await open(seedRows());
+      const { value } = incomeTile();
+      expect(value.textContent).toBe(f.money(o.incomeNet.total));
+      expect(value.textContent).not.toMatch(/^[+−]/);
+      expect(value.className).not.toMatch(/text-(muted|pos|neg)/);
+      expect(value.className).toMatch(/(?:^|\s)text-display-tile(?:\s|$)/);
+      expect(value.className).toContain('max-md:text-kpi');
+      expect(value.className).not.toContain('text-display-income');
+    });
+
+    it('splits it after tax in muted, alone: «дивіденди {d} · купони {c}»', async () => {
+      const o = overviewOf(seedRows());
+      expect(o.incomeNet.dividends).toBeLessThan(o.income.dividends);
+      await open(seedRows());
+      const { sub } = incomeTile();
+      expect(sub.textContent).toBe(splitOf(o.incomeNet));
+      expect(sub.className).toContain('text-muted');
+    });
+
+    // Both windows hold p7's withholding, so the gross figures could not stand in for the net.
+    it.each(['all', '3m'] as const)(
+      'adds up to the kopeck in %s: its dividends and coupons make the tile, and the gain with it makes the hero',
+      async (period) => {
+        const o = overviewOf(seedRows(), period);
+        expect(o.incomeNet.taxes).toBeGreaterThan(0);
+        expect(o.incomeNet.total).not.toBeCloseTo(o.income.total, 2);
+        await open(seedRows(), 'UAH', true, period);
+        const [gain] = tiles();
+        const income = incomeTile();
+        const split = [...income.sub.textContent!.matchAll(/\d[\d\s]*,\d{2}/g)].map((m) =>
+          kopecks(m[0]),
+        );
+        expect(split).toHaveLength(2);
+        expect(split[0] + split[1]).toBe(kopecks(income.value.textContent!));
+        expect(kopecks(gain.value.textContent!) + kopecks(income.value.textContent!)).toBe(
+          kopecks(hero().figure.textContent!),
+        );
+      },
+    );
+
+    it('is named once on the page, among the tiles', async () => {
+      await open(seedRows());
+      const label = uk.analytics.overview.incomeReceived;
+      expect(document.querySelector('main')!.textContent!.split(label)).toHaveLength(2);
+      expect(tiles().map((t) => t.label)).toContain(label);
+    });
   });
 
   describe('with a figure wider than its tile (wave 31)', () => {
@@ -474,14 +558,19 @@ describe('the four tiles under «Показники»', () => {
     // figure's width are answered here, the ruler's by the role it is drawn at.
     const realStyle = window.getComputedStyle.bind(window);
     let gridWidth = 0;
-    function lay(width: number, widths: Record<string, number>) {
+    function lay(
+      width: number,
+      widths: Record<string, number>,
+      /** One figure, read off its text, that is wider than the rest. */
+      wider?: { text: string; widths: Record<string, number> },
+    ) {
       gridWidth = width;
       vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
         this: Element,
       ) {
         const role = (this as HTMLElement).dataset?.role;
         const width = role
-          ? widths[role]
+          ? (wider?.text === this.textContent ? wider.widths : widths)[role]
           : this.classList.contains('xl:grid-cols-4')
             ? gridWidth
             : 0;
@@ -516,6 +605,23 @@ describe('the four tiles under «Показники»', () => {
         expect(t.value.className, t.label!).not.toContain('text-display-tile');
       }
       expect((tiles()[0].tile.parentElement as HTMLElement).style.gridTemplateColumns).toBe('');
+    });
+
+    it('measures the income’s figure among the four: where it alone overflows 30 they step down', async () => {
+      const o = overviewOf(seedRows());
+      lay(
+        920,
+        { 'display-tile': 100, kpi: 80, h3: 60 },
+        {
+          text: f.money(o.incomeNet.total),
+          widths: { 'display-tile': 217.8, kpi: 159.71, h3: 123.42 },
+        },
+      );
+      await open(seedRows());
+      await waitFor(() => expect(tiles()[0].value.className).toMatch(/(?:^|\s)text-kpi(?:\s|$)/));
+      for (const t of tiles()) {
+        expect(t.value.className, t.label!).toMatch(/(?:^|\s)text-kpi(?:\s|$)/);
+      }
     });
 
     it('drops to one column past h3, the size decided again from the top', async () => {
@@ -578,5 +684,20 @@ describe('the four tiles under «Показники»', () => {
     expect(got[3].sub.textContent).toContain(uk.analytics.cashShort);
     for (const t of got.slice(0, 3))
       expect(t.sub.textContent).not.toContain(uk.analytics.cashShort);
+  });
+});
+
+describe('«Виплати»', () => {
+  it('holds «Найближчі виплати» and «Підказка ребалансу», and no income card', async () => {
+    await open(seedRows());
+    const ov = uk.analytics.overview;
+    const heading = within(document.querySelector('main')!).getByRole('heading', {
+      name: ov.payouts,
+    });
+    const cards = [...heading.nextElementSibling!.children];
+    expect(cards.map((c) => c.firstElementChild!.textContent)).toEqual([
+      ov.nextPayouts,
+      ov.rebalanceHint,
+    ]);
   });
 });

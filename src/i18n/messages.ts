@@ -663,7 +663,6 @@ export const en = {
       nbuLabel: 'NBU, open data',
       plusReinvested: (amount: string) => `+ ${amount} reinvested`,
       sinceDate: (pct: string, date: string) => `${pct} since ${date}`,
-      onNetDeposits: (pct: string) => `${pct} on net deposits`,
       couponOf: (asset: string) => `Coupon ${asset}`,
       dividendOf: (asset: string) => `${asset} dividend`,
       // The Payouts table's own tag — lowercase, one word per row.
@@ -675,7 +674,6 @@ export const en = {
         `dividends ${dividends} · coupons ${coupons}`,
       showingSnapshots: (shown: number, total: number, since: string) =>
         `Showing last ${shown} snapshots · ${total} total since ${since}`,
-      netOfTax: (amount: string) => `net of tax ${amount}`,
       seasonalityNote:
         // WINDOW-AGNOSTIC: under a window a day can carry income and still draw a
         // grey stub because the income fell outside, so the footnote has to name the
@@ -1585,8 +1583,7 @@ export const en = {
     withholdingAboveTotal: (total: string) =>
       `The withholding has to be smaller than the total amount, ${total}.`,
     // THE LEDGER ROW'S OWN LINE. The withheld half arrives already signed,
-    // through `signedMoney`, so this template carries no glyph of its own; the net
-    // half reuses the wording `analytics.prose.netOfTax` settled. «Утримано» is
+    // through `signedMoney`, so this template carries no glyph of its own. «Утримано» is
     // deliberately absent — spelled out, the row overruns on a four-figure payout.
     withheldAndNet: (withheld: string, net: string) => `${withheld} · net of tax ${net}`,
     // The chip on a row dated after today, which counts in no figure until its day; the title
@@ -2373,7 +2370,6 @@ export const uk: Dict = {
       nbuLabel: 'НБУ, відкриті дані',
       plusReinvested: (amount: string) => `+ ${amount} реінвестовано`,
       sinceDate: (pct: string, date: string) => `${pct} від ${date}`,
-      onNetDeposits: (pct: string) => `${pct} на чисті поповнення`,
       couponOf: (asset: string) => `Купон ${asset}`,
       dividendOf: (asset: string) => `Дивіденд ${asset}`,
       dividendTag: 'дивіденд',
@@ -2384,7 +2380,6 @@ export const uk: Dict = {
         `дивіденди ${dividends} · купони ${coupons}`,
       showingSnapshots: (shown: number, total: number, since: string) =>
         `Показано останні ${shown} ${plural(shown, 'зріз', 'зрізи', 'зрізів')} · усього ${total} від ${since}`,
-      netOfTax: (amount: string) => `після податку ${amount}`,
       seasonalityNote:
         '* очікувано — спрогнозовано за датою наступного купона активу. Сірі стовпчики — дні без доходу У ВИБРАНОМУ ПЕРІОДІ.',
       seasonalityNoteByMonth:

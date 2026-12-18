@@ -45,12 +45,11 @@ const ROLES: Record<string, { size: string; line: string; tracking?: string; wei
   'display-header': { size: '18px', line: '23px', tracking: '-0.01em', weight: '600' },
   // The display row's hero figure.
   'display-hero': { size: '36px', line: '44px', tracking: '-0.01em', weight: '600' },
-  // The display row's /overview capital, 32 below md, its tiles and «Отриманий дохід»; line heights
-  // at Material 3's steps, as display-hero's 44 is.
+  // The display row's /overview net return, 32 below md, and its tiles; line heights at Material
+  // 3's steps, as display-hero's 44 is.
   'display-capital': { size: '46px', line: '52px', tracking: '-0.01em', weight: '600' },
   'display-capital-sm': { size: '32px', line: '40px', tracking: '-0.01em', weight: '600' },
   'display-tile': { size: '30px', line: '36px', tracking: '-0.01em', weight: '600' },
-  'display-income': { size: '24px', line: '32px', tracking: '-0.01em', weight: '600' },
   // K2's unit, a share of the figure it stands beside, taking no line box of its own.
   unit: { size: '70%', line: '0', tracking: '0em', weight: '500' },
 };
@@ -70,7 +69,7 @@ const STYLE_VALUE: Record<string, RegExp> = {
 
 /** A numeric `fontSize` outside a style (SVG text, chart ticks) may only be a role's or the
  *  display row's px. */
-const FONT_SIZES = new Set([11, 12, 13, 15, 17, 18, 22, 24, 26, 30, 32, 36, 46]);
+const FONT_SIZES = new Set([11, 12, 13, 15, 17, 18, 22, 26, 30, 32, 36, 46]);
 
 /** The fields' iOS 16 below md (`index.css`): the one size off the table, at its three sites. */
 const FIELDS: Record<string, Record<string, number>> = {

@@ -5,13 +5,12 @@ import { TileStep } from './kpi-tile-fit';
 // One glass, no tones, tokens only (`sidebar-plane.test.ts` holds this file to that by name).
 // Padding 23 / 21: the glass's 1px edge is drawn inset over it; the content sits 22 / 20 inside.
 
-type ValueSize = 'lg' | 'md' | 'sm' | 'income';
+type ValueSize = 'lg' | 'md' | 'sm';
 
 const VALUE_SIZE: Record<ValueSize, string> = {
   lg: 'text-title',
   md: 'text-kpi',
   sm: 'text-kpi',
-  income: 'text-display-income',
 };
 
 // `valueSize` and `variant` are explicit variants, not className overrides, so a caller cannot end
