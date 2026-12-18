@@ -85,6 +85,7 @@ The rounds, each frame its variants top to bottom:
   - The other three tiles hold as built, the cash-short chip included. Wave 31's fit rule holds for the four.
 - **«Виплати» (step 9).** «Найближчі виплати» and «Підказка ребалансу». The «Отриманий дохід» card leaves for the tiles.
 - **«Активи».** Unchanged. Whether its lines should plot value is #850.
+  - *Answered by wave 45: they plot each asset's net return over the period, and the figure beside them is the total return ([overview-row-lines.md](overview-row-lines.md#signed)).*
 
 ## Rejected
 

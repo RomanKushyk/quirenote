@@ -53,6 +53,7 @@ The rounds draw assets in today's hues; only the final applies C3. No pick turns
   - The hero's area follows the period: it starts at the window's first snapshot, sliced from the served chart, and stays cropped to its own range.
     - *Overturned by wave 32: the chart starts on the eve and draws the net return and the income after tax, not the total ([overview-hero.md](overview-hero.md#signed)).*
 - **The asset rows' lines (by #731; item 9).** Each asset row's line reads the asset's value series that #731 adds to `GET /view`, not the paged `/view/balances`. The rows draw the same: [the hero's round](renders/w26s3q2.jpeg).
+  - *Overturned by wave 45: the line reads the asset's net return over the selected period, not its value ([overview-row-lines.md](overview-row-lines.md#signed)).*
 - **The «Атрибути» bar's unsigned cases (step 3, A; item 10).** The bar is drawn only with a value and a range.
   - A fund whose actual return is negative: no bar; the hero prints it in `neg`, and the caption is held.
   - A fund with no actual return yet: no bar; the hero reads «—», and the caption «Фактична (річна) ще не рахується · очікувана {expected} %».
@@ -120,6 +121,7 @@ The rounds draw assets in today's hues; only the final applies C3. No pick turns
 - #732: the hero slices `balances.chart` by the period's window. `Overview.tsx`'s XIRR and chip stay in their tiles.
   - *Overturned by wave 32: the hero draws its own served series from the eve, and the XIRR leaves the tiles for the hero ([overview-hero.md](overview-hero.md#signed)).*
 - #733: the asset rows read the series #731 adds to `GET /view`.
+  - *Overturned by wave 45: they read the asset's net return over the period ([overview-row-lines.md](overview-row-lines.md#signed)).*
 - #696: no bar without a value and a range; the two captions join the catalogue.
   - *Overturned by wave 35: the bar is gone; «дата погашення не вказана» retires, and «Фактична (річна) ще не рахується» stays without «· очікувана {expected} %» ([attributes-chart.md](attributes-chart.md#signed)).*
 - #734: the first look's steps are links, each to its screen.
