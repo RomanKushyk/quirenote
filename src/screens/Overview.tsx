@@ -51,7 +51,8 @@ export function Overview() {
   const { overview: view, today, lines } = useView(overviewOf[period]);
   const { total, cash, cashShort, deposited, reinvested, net, totalReturn, incomeNet } = view;
   const win = view.window;
-  // A window with no baseline has no figure: a non-finite one renders «—» in `muted` (`paint`).
+  // No baseline, or a gift with no value, leaves no figure: a non-finite one renders «—» in `muted`
+  // (`paint`).
   const netUah = net.uah ?? NaN;
   const totalReturnUah = totalReturn.uah ?? NaN;
 
@@ -72,16 +73,20 @@ export function Overview() {
   const totalReturnPaint = paint(tweenedTotalReturn, totalReturnUah < 0 ? 'text-neg' : 'text-pos');
   const roi = totalReturn.roi;
 
-  const incomeTarget = usd ? toUsd(incomeNet.total, rate) : incomeNet.total;
+  const incomeUah = incomeNet.total ?? NaN;
+  const incomeTarget = usd ? toUsd(incomeUah, rate) : incomeUah;
   const tweenedIncome = useTweenedNumber(incomeTarget);
   const incomePart = (n: number) => (usd ? f.money(toUsd(n, rate), 'USD') : f.money(n));
-  // After tax like the total over it, so the two add up to it; with no rate, one bare «—».
-  const incomeSub = Number.isFinite(incomeTarget)
-    ? t.analytics.prose.dividendsCouponsSplit(
-        incomePart(incomeNet.dividends),
-        incomePart(incomeNet.coupons),
-      )
-    : '—';
+  // After tax like the total over it, so the parts add up to it, a gift named where the period holds
+  // one; with no rate, one bare «—».
+  const incomeSub =
+    !usd || Number.isFinite(rate)
+      ? t.analytics.prose.dividendsCouponsSplit(
+          incomePart(incomeNet.dividends),
+          incomePart(incomeNet.coupons),
+          incomeNet.gifts === undefined ? undefined : incomePart(incomeNet.gifts ?? NaN),
+        )
+      : '—';
 
   const depositedUsd = toUsd(deposited, rate);
   const reinvestedUsd = toUsd(reinvested, rate);
@@ -204,9 +209,12 @@ export function Overview() {
             // `win.from` and no copy is invented.
             sub={
               win
-                ? net.pct === null
+                ? totalReturn.uah === null
                   ? t.period.noComparison
-                  : t.analytics.prose.sinceDate(f.pct(net.pct), f.dateShort(win.from))
+                  : net.pct === null
+                    ? // Compared, but a gift's cost is unknown.
+                      '—'
+                    : t.analytics.prose.sinceDate(f.pct(net.pct), f.dateShort(win.from))
                 : undefined
             }
             subClassName={

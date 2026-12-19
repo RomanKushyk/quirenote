@@ -38,7 +38,8 @@ function signClass(v: number): string {
   return v < 0 ? 'text-neg' : 'text-pos';
 }
 
-// An asset with no quote has no gain, in ₴ or in %: «—», muted, as `/yield` renders it.
+// No quote, or a gift whose cost is unknown, leaves no gain, in ₴ or in %: «—», muted, as `/yield`
+// renders it.
 function gainClass(v: number | undefined): string {
   return v === undefined ? 'text-muted' : signClass(v);
 }
@@ -158,7 +159,7 @@ export function Portfolio() {
                     <td className={TD}>
                       <Tag variant="neutral">{t.asset.yieldShort[r.asset.yieldType]}</Tag>
                     </td>
-                    <td className={`${TD} text-right`}>{f.num(r.invested)}</td>
+                    <td className={`${TD} text-right`}>{f.num(r.invested ?? NaN)}</td>
                     <td className={`${TD} text-right`}>
                       {r.reinvested > 0 ? f.num(r.reinvested) : '—'}
                     </td>
@@ -191,21 +192,21 @@ export function Portfolio() {
                   </td>
                   <td className={`${TD} ${TOTAL}`}></td>
                   <td className={`${TD} ${TOTAL} text-right font-bold`}>
-                    {f.num(totals.invested)}
+                    {f.num(totals.invested ?? NaN)}
                   </td>
                   <td className={`${TD} ${TOTAL} text-right font-bold`}>
                     {f.num(totals.reinvested)}
                   </td>
                   <td className={`${TD} ${TOTAL} text-right font-bold`}>{f.num(totals.value)}</td>
                   <td
-                    className={`${TD} ${TOTAL} text-right font-bold ${signClass(totals.net.uah)}`}
+                    className={`${TD} ${TOTAL} text-right font-bold ${gainClass(totals.net.uah)}`}
                   >
-                    {f.signedNum(totals.net.uah)}
+                    {f.signedNum(totals.net.uah ?? NaN)}
                   </td>
                   <td
-                    className={`${TD} ${TOTAL} text-right font-bold ${signClass(totals.net.pct)}`}
+                    className={`${TD} ${TOTAL} text-right font-bold ${gainClass(totals.net.pct)}`}
                   >
-                    {f.pct(totals.net.pct)}
+                    {f.pct(totals.net.pct ?? NaN)}
                   </td>
                   <td className={`${TD} ${TOTAL} text-right font-bold`}>
                     <Share pct={totals.share} fractionDigits={0} />
@@ -236,7 +237,7 @@ export function Portfolio() {
                 // cancels the wrap the band exists to provide.
                 footer={editing ? rowActions(r.asset) : undefined}
               >
-                <Fact label={t.analytics.invested}>{f.num(r.invested)}</Fact>
+                <Fact label={t.analytics.invested}>{f.num(r.invested ?? NaN)}</Fact>
                 <Fact label={t.analytics.ofItReinvested}>
                   {r.reinvested > 0 ? f.num(r.reinvested) : '—'}
                 </Fact>
@@ -264,17 +265,19 @@ export function Portfolio() {
               ruled
               footer={cashShort ? <CashShortChip /> : undefined}
             >
-              <Fact label={t.analytics.invested}>{f.num(totals.invested)}</Fact>
+              <Fact label={t.analytics.invested}>{f.num(totals.invested ?? NaN)}</Fact>
               <Fact label={t.analytics.ofItReinvested}>{f.num(totals.reinvested)}</Fact>
               <Fact label={t.analytics.valueNow}>{f.num(totals.value)}</Fact>
               <Fact label={t.analytics.share}>
                 <Share pct={totals.share} fractionDigits={0} />
               </Fact>
               <Fact label={t.analytics.capitalGainUah}>
-                <span className={signClass(totals.net.uah)}>{f.signedNum(totals.net.uah)}</span>
+                <span className={gainClass(totals.net.uah)}>
+                  {f.signedNum(totals.net.uah ?? NaN)}
+                </span>
               </Fact>
               <Fact label={t.analytics.capitalGainPct}>
-                <span className={signClass(totals.net.pct)}>{f.pct(totals.net.pct)}</span>
+                <span className={gainClass(totals.net.pct)}>{f.pct(totals.net.pct ?? NaN)}</span>
               </Fact>
             </RecordCard>
           </RecordList>

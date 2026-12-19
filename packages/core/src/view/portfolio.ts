@@ -7,13 +7,13 @@ import {
   heldValueOf,
   heldValues,
   investedByAsset,
-  netResult,
+  ledgerGain,
   reinvestedByAsset,
   reinvestedTotal,
   sharePct,
   shareTotal,
-  soldNet,
   soldNetByAsset,
+  unvaluedGifts,
   usableTotal,
 } from '../derive';
 import type { Asset, Transaction } from '../types';
@@ -88,7 +88,8 @@ export interface PortfolioRow {
   asset: Asset;
   /** Absent for a held position no snapshot values, and its gain with it. */
   value: number | undefined;
-  invested: number;
+  /** Absent while a gift of the asset has no value, and its gain with it. */
+  invested: number | undefined;
   reinvested: number;
   /** Value plus the asset's sale proceeds net of a sell's withholding, less what went in: the
    *  Total row's `net`, per row. */
@@ -109,10 +110,11 @@ export interface IncomeEngineView extends IncomeEngineResult {
 export interface PortfolioView {
   rows: PortfolioRow[];
   totals: {
-    invested: number;
+    /** Absent, and `net` with it, while any gift's value is unknown. */
+    invested: number | undefined;
     reinvested: number;
     value: number;
-    net: { uah: number; pct: number };
+    net: ReturnType<typeof ledgerGain>;
     /** 100 like any share, and absent on the same total the rows' shares are. */
     share: number | null;
   };
@@ -130,6 +132,7 @@ export interface PortfolioView {
 export function portfolioView({ assets, snapshots, transactions }: LedgerInput): PortfolioView {
   const values = heldValues(assets, snapshots, transactions);
   const invested = investedByAsset(transactions);
+  const unknownCost = unvaluedGifts(transactions);
   const reinvested = reinvestedByAsset(transactions);
   const sold = soldNetByAsset(transactions);
   const total = headlineTotal(snapshots, transactions);
@@ -139,13 +142,14 @@ export function portfolioView({ assets, snapshots, transactions }: LedgerInput):
   const returns = yieldView({ assets, snapshots, transactions, period: 'all' }).rows;
   const rows = returns.map(({ asset, deltaTotal }) => {
     const value = heldValueOf(values, asset.id);
-    const inv = invested[asset.id] ?? 0;
+    const inv = unknownCost.has(asset.id) ? undefined : (invested[asset.id] ?? 0);
     return {
       asset,
       value,
       invested: inv,
       reinvested: reinvested[asset.id] ?? 0,
-      pnl: value === undefined ? undefined : value + (sold[asset.id] ?? 0) - inv,
+      pnl:
+        value === undefined || inv === undefined ? undefined : value + (sold[asset.id] ?? 0) - inv,
       pnlPct: deltaTotal,
       share: value === undefined ? null : sharePct(value, base),
     };
@@ -156,10 +160,11 @@ export function portfolioView({ assets, snapshots, transactions }: LedgerInput):
   return {
     rows,
     totals: {
-      invested: Object.values(invested).reduce((a, b) => a + b, 0),
+      invested:
+        unknownCost.size > 0 ? undefined : Object.values(invested).reduce((a, b) => a + b, 0),
       reinvested: reinvestedTotal(transactions),
       value: total,
-      net: netResult(values, invested, soldNet(transactions)),
+      net: ledgerGain(values, transactions),
       share: usableTotal(base) ? 100 : null,
     },
     cash,

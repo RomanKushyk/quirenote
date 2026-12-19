@@ -627,11 +627,7 @@ function CapitalLine() {
       {capital.value}
       <span aria-hidden> · </span>
       {/* BY SIGN, because `AppHeader` colours the same figure by sign. */}
-      <span
-        className={
-          capital.pct === undefined ? '' : (capital.net ?? 0) < 0 ? 'text-neg' : 'text-pos'
-        }
-      >
+      <span className={capital.net === undefined ? '' : capital.net < 0 ? 'text-neg' : 'text-pos'}>
         {capital.pct ?? '—'}
       </span>
     </div>

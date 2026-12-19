@@ -130,9 +130,9 @@ describe('seed aggregates reproduce renderVals (D5)', () => {
     expect(taxed[0].type).toBe('dividend_accrual');
     expect(taxed[0].taxWithheld).toBeCloseTo(95.28, 2);
     // Strictly below its own amount — `transaction_tax_bound_ck`'s rule, which the seed may not violate.
-    expect(taxed[0].taxWithheld!).toBeLessThan(taxed[0].amount);
+    expect(taxed[0].taxWithheld!).toBeLessThan(taxed[0].amount!);
     const r2 = SEED_TRANSACTIONS.find((t) => t.id === 'r2')!;
-    expect(r2.amount).toBeLessThanOrEqual(taxed[0].amount - taxed[0].taxWithheld!);
+    expect(r2.amount).toBeLessThanOrEqual(taxed[0].amount! - taxed[0].taxWithheld!);
   });
 
   // A FIGURE LIVES IN A TEST OR NOT AT ALL: this total lived only in
@@ -213,7 +213,7 @@ describe('backup envelope round-trip on the seed (D12)', () => {
     const result = parseBackup(JSON.stringify(env));
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.data.formatVersion).toBe(19);
+    expect(result.data.formatVersion).toBe(20);
     expect(result.data.assets).toHaveLength(4);
     // One price per quote: the seed quotes a position only while the ledger holds it.
     expect(result.data.prices).toHaveLength(572);

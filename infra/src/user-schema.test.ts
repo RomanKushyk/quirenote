@@ -428,6 +428,13 @@ describe('transaction', () => {
     await accepts(insertTx(nextId(), 'buy', `${ASSET}, 12.5, 8.0, NULL`));
   });
 
+  // `022`: a gift is units that arrive with no price, so its amount is NULL and the build values it.
+  // THE ACCEPTING TWIN OF EVERY GIFT REFUSAL BELOW: a refusal written before the type is admitted
+  // is green for the wrong reason.
+  it('accepts a gift with an asset, a quantity and no amount', async () => {
+    await accepts(insertTx(nextId(), 'gift', `${ASSET}, 35, NULL, NULL`, 'NULL'));
+  });
+
   it('refuses a deposit that invents a quantity', async () => {
     await refuses(insertTx(nextId(), 'deposit', 'NULL, 1, NULL, NULL'));
   });
@@ -488,13 +495,15 @@ describe('transaction', () => {
     await accepts(insertTx(nextId(), 'sell', `${ASSET}, 5, NULL, 10`));
   });
 
-  it('refuses a withholding on any of the five types that take none', async () => {
+  it('refuses a withholding on any type that takes none', async () => {
     for (const type of ['buy', 'reinvest', 'redemption']) {
       await refuses(insertTx(nextId(), type, `${ASSET}, 5, NULL, 10`));
     }
     for (const type of ['deposit', 'withdrawal']) {
       await refuses(insertTx(nextId(), type, 'NULL, NULL, NULL, 10'));
     }
+    // A gift has no amount to bound a withholding by, so only the type's own check refuses it.
+    await refuses(insertTx(nextId(), 'gift', `${ASSET}, 5, NULL, 10`, 'NULL'));
   });
 
   it('refuses a withholding that is not STRICTLY below its own amount', async () => {
@@ -567,6 +576,122 @@ describe('transaction', () => {
     }
     // A row that moves nothing still states nothing, which is the other check.
     await accepts(insertTx(nextId(), 'deposit', 'NULL, NULL, NULL, NULL'));
+  });
+});
+
+describe('transaction — a gift', () => {
+  const gift = (tail: string, amount = 'NULL') => insertTx(nextId(), 'gift', tail, amount);
+
+  it('refuses one with no asset, a position nothing owns', async () => {
+    await refuses(gift('NULL, 35, NULL, NULL'));
+  });
+
+  it('refuses one with no quantity, which is all it states', async () => {
+    await refuses(gift(`${ASSET}, NULL, NULL, NULL`));
+  });
+
+  it('refuses a zero or a negative quantity', async () => {
+    await refuses(gift(`${ASSET}, 0, NULL, NULL`));
+    await refuses(gift(`${ASSET}, -1, NULL, NULL`));
+  });
+
+  it('refuses one carrying an amount: the price is the build’s, not a stored column', async () => {
+    await refuses(gift(`${ASSET}, 35, NULL, NULL`, '407.75'));
+    await refuses(gift(`${ASSET}, 35, NULL, NULL`, '0'));
+  });
+
+  it('refuses one carrying a unit price', async () => {
+    await refuses(gift(`${ASSET}, 35, 11.65, NULL`));
+  });
+
+  it('refuses one carrying a withholding', async () => {
+    await refuses(gift(`${ASSET}, 35, NULL, 5`));
+  });
+
+  it('takes a note like every type', async () => {
+    await accepts(insertTx(nextId(), 'gift', `${ASSET}, 35, NULL, NULL`, 'NULL', `'x'`));
+  });
+
+  // The column lost its NOT NULL for the gift, so the amount check carries it for the rest: a check
+  // written `NULL OR amount > 0` would let any type through with no amount at all.
+  describe('leaves every other type needing a positive amount', () => {
+    const OTHER_TAILS: Record<string, string> = {
+      deposit: 'NULL, NULL, NULL, NULL',
+      withdrawal: 'NULL, NULL, NULL, NULL',
+      buy: `${ASSET}, 5, NULL, NULL`,
+      sell: `${ASSET}, 5, NULL, NULL`,
+      reinvest: `${ASSET}, 5, NULL, NULL`,
+      redemption: `${ASSET}, 5, NULL, NULL`,
+      dividend_payout: `${ASSET}, NULL, NULL, NULL`,
+      interest_payout: `${ASSET}, NULL, NULL, NULL`,
+    };
+
+    it.each(Object.keys(OTHER_TAILS))('%s', async (type) => {
+      await accepts(insertTx(nextId(), type, OTHER_TAILS[type], '100'));
+      await refuses(insertTx(nextId(), type, OTHER_TAILS[type], 'NULL'));
+      await refuses(insertTx(nextId(), type, OTHER_TAILS[type], '0'));
+    });
+  });
+});
+
+// `022` is hand-written, as `020` and `021` are: the checks are `012`'s and `003` and `012` are frozen.
+// Its text is read inside each case, so a missing file fails the case and not the whole suite.
+describe('`022` changes the checks a gift touches, in place', () => {
+  const FILE = '022_gift.sql';
+  const CHANGED = [
+    'transaction_type_ck',
+    'transaction_amount_ck',
+    'transaction_quantity_absent_ck',
+    'transaction_quantity_required_ck',
+    'transaction_asset_present_ck',
+  ];
+  const stmts = () => statements(readFileSync(fileUrl(FILE), 'utf8'));
+  const defOf = async (name: string) => {
+    const { rows } = await db.query<{ def: string }>(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+        WHERE conname = $1 AND conrelid = 'transaction'::regclass`,
+      [name],
+    );
+    return rows[0]?.def ?? '';
+  };
+
+  it('is a file the runner applies', () => {
+    expect(MIGRATIONS).toContain(FILE);
+  });
+
+  it('drops each check by name, with IF EXISTS, and adds it back afterwards', () => {
+    const all = stmts();
+    for (const name of CHANGED) {
+      const drop = all.findIndex((x) => x.includes(`DROP CONSTRAINT IF EXISTS "${name}"`));
+      const add = all.findIndex((x) => x.includes(`ADD CONSTRAINT "${name}" CHECK`));
+      expect(drop, `${name} dropped`).toBeGreaterThanOrEqual(0);
+      expect(add, `${name} added`).toBeGreaterThan(drop);
+      expect(all[add], `${name} names the type`).toContain("'gift'");
+    }
+  });
+
+  it('lets the amount column be NULL', () => {
+    expect(stmts().some((x) => /ALTER COLUMN "amount" DROP NOT NULL/.test(x))).toBe(true);
+  });
+
+  it('puts the type check back last, so no row is admitted before the other checks are ready for it', () => {
+    const all = stmts();
+    expect(all.at(-2)).toContain('DROP CONSTRAINT IF EXISTS "transaction_type_ck"');
+    expect(all.at(-1)).toContain('ADD CONSTRAINT "transaction_type_ck" CHECK');
+  });
+
+  it('leaves the cluster with each check naming the gift, and the amount nullable', async () => {
+    for (const name of CHANGED) expect(await defOf(name), name).toContain("'gift'");
+    const { rows } = await db.query<{ is_nullable: string }>(
+      `SELECT is_nullable FROM information_schema.columns
+        WHERE table_name = 'transaction' AND column_name = 'amount'`,
+    );
+    expect(rows).toEqual([{ is_nullable: 'YES' }]);
+  });
+
+  it('leaves the checks that refuse a price or a withholding not naming it', async () => {
+    expect(await defOf('transaction_unit_price_absent_ck')).not.toContain('gift');
+    expect(await defOf('transaction_tax_absent_ck')).not.toContain('gift');
   });
 });
 

@@ -74,17 +74,20 @@ function lineStartsIn(
     const rows = transactions.filter((t) => t.assetId === id);
     const inside = rows.filter((t) => t.date >= from[id]);
     const first = inside.map((t) => t.date).sort()[0];
-    // Held none on the eve, its first row inside a purchase: it starts there, sold before or never
-    // held, as a level 0 before it would look like a holding. *Metric families and windows*
-    const opensByBuy =
+    // Held none on the eve, its first row inside a purchase or a gift: it starts there, sold before
+    // or never held, as a level 0 before it would look like a holding. *Metric families and windows*
+    const opensInside =
       holdsNone(held[id]) &&
-      inside.some((t) => t.date === first && (t.type === 'buy' || t.type === 'reinvest'));
-    const since = opensByBuy ? first : from[id];
+      inside.some(
+        (t) => t.date === first && (t.type === 'buy' || t.type === 'reinvest' || t.type === 'gift'),
+      );
+    const since = opensInside ? first : from[id];
     const valued = series.filter((p) => p.date >= since && Object.hasOwn(p, id));
-    // The 0 added before a purchase is no valued day; the eve, or a late start's first quote, is.
-    if (valued.length < (opensByBuy ? 2 : 1)) continue;
+    // The 0 added before the first units is no valued day; the eve, or a late start's first quote, is
+    // one.
+    if (valued.length < (opensInside ? 2 : 1)) continue;
     starts[id] = {
-      from: dayBefore(opensByBuy ? valued[0].date : from[id]),
+      from: dayBefore(opensInside ? valued[0].date : from[id]),
       zero: round2(open[id] + cashOf(rows.filter((t) => t.date < from[id]))),
     };
   }

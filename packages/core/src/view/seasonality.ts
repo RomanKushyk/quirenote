@@ -5,9 +5,9 @@ import {
   owedCouponDate,
   scheduledCouponMonths,
 } from '../accrual';
-import { investedByAsset, transactionsFromWindow, unitsByAsset } from '../derive';
+import { knownInvestedByAsset, transactionsFromWindow, unitsByAsset } from '../derive';
 import type { PeriodWindow } from '../period';
-import type { Asset, Transaction } from '../types';
+import { isRowOf, type Asset, type Transaction } from '../types';
 import type { LedgerInput, PaymentDatesInput, PeriodInput } from './input';
 import { windowView } from './window';
 
@@ -83,7 +83,7 @@ function expectedByDayOfMonth(
   paymentDates?: PaymentDatesInput['paymentDates'],
 ): Split {
   const split: Split = new Map();
-  const invested = investedByAsset(transactions);
+  const invested = knownInvestedByAsset(transactions);
   const units = unitsByAsset(transactions);
   for (const a of assets) {
     const coupon = couponProjection(
@@ -154,7 +154,7 @@ function expectedByMonth(
   paymentDates?: PaymentDatesInput['paymentDates'],
 ): Split {
   const split: Split = new Map();
-  const invested = investedByAsset(transactions);
+  const invested = knownInvestedByAsset(transactions);
   const units = unitsByAsset(transactions);
   for (const a of assets) {
     // One walk decides the bar and fills it: the projection walked off another calendar can owe
@@ -259,7 +259,8 @@ export function anchorAssetGrowth(
   assetId: string,
 ): { first: number; last: number } | undefined {
   const matches = transactions
-    .filter((t) => t.type === 'dividend_accrual' && t.assetId === assetId)
+    .filter((t) => isRowOf(t, ['dividend_accrual']))
+    .filter((t) => t.assetId === assetId)
     .sort((a, b) => a.date.localeCompare(b.date));
   // ONE PAYOUT IS NOT A TREND, and windowing this made that reachable: the card's
   // copy hardcodes «і зростають», so a single payout in the window rendered a

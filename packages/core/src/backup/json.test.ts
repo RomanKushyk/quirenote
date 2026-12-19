@@ -7,6 +7,7 @@ import {
   backupEnvelopeSchema,
   buildBackup,
   parseBackup,
+  transactionRecordSchema,
   type BackupEnvelope,
 } from './json';
 
@@ -102,7 +103,7 @@ describe('buildBackup', () => {
   it('assembles the pinned envelope shape', () => {
     const env = envelope();
     expect(env.format).toBe('quirenote-backup');
-    expect(env.formatVersion).toBe(19);
+    expect(env.formatVersion).toBe(20);
     expect(env.exportedAt).toBe('2026-07-28T12:00:00');
     expect(Object.keys(env)).not.toContain('dbVersion');
     expect(env.settings).toEqual(SETTINGS);
@@ -311,13 +312,13 @@ describe('parseBackup rejections', () => {
     expect(result.issues[0]).toMatch(/Not a quirenote-backup file/);
   });
 
-  it('rejects formatVersion 20 with a clear single issue', () => {
-    const result = parseBackup(mutated((env) => void (env.formatVersion = 20)));
+  it('rejects formatVersion 21 with a clear single issue', () => {
+    const result = parseBackup(mutated((env) => void (env.formatVersion = 21)));
     expect(result).toMatchObject({ ok: false });
     if (result.ok) return;
     expect(result.issues).toHaveLength(1);
-    expect(result.issues[0]).toMatch(/Unsupported formatVersion 20/);
-    expect(result.issues[0]).toMatch(/formatVersion 19/);
+    expect(result.issues[0]).toMatch(/Unsupported formatVersion 21/);
+    expect(result.issues[0]).toMatch(/formatVersion 20/);
   });
 
   // `String` of a parsed value can throw: an array joins itself once per level of nesting, and
@@ -351,19 +352,19 @@ describe('parseBackup rejections', () => {
 
     it('a formatVersion that is an array nested 20,000 deep', () => {
       expect(oneIssue(deepArrayAt('formatVersion'))).toMatch(
-        /^Unsupported formatVersion \(an array\) — this app reads formatVersion 19 only\./,
+        /^Unsupported formatVersion \(an array\) — this app reads formatVersion 20 only\./,
       );
     });
 
     it('a formatVersion whose toString is not callable', () => {
       expect(oneIssue(mutated((env) => void (env.formatVersion = { toString: 1 })))).toMatch(
-        /^Unsupported formatVersion \(an object\) — this app reads formatVersion 19 only\./,
+        /^Unsupported formatVersion \(an object\) — this app reads formatVersion 20 only\./,
       );
     });
 
     it('a formatVersion that is an array holding such an object', () => {
       expect(oneIssue(mutated((env) => void (env.formatVersion = [{ toString: 1 }])))).toMatch(
-        /^Unsupported formatVersion \(an array\) — this app reads formatVersion 19 only\./,
+        /^Unsupported formatVersion \(an array\) — this app reads formatVersion 20 only\./,
       );
     });
   });
@@ -499,7 +500,7 @@ describe('parseBackup rejections', () => {
       amount: 1000,
     };
     const env = buildBackup(ASSETS, PRICES, [legacy], SETTINGS, '2026-09-01T12:00:00');
-    expect(env.formatVersion).toBe(19);
+    expect(env.formatVersion).toBe(20);
     expect(env.transactions).toHaveLength(1);
     const readBack = parseBackup(JSON.stringify(env));
     expect(readBack.ok).toBe(false);
@@ -793,7 +794,7 @@ describe('the withholding and the note at the envelope door', () => {
     // What the reader lets each type carry, written out rather than read from
     // `carriesWithholding` / `targetsAsset` / `movesPosition` — it asks those predicates, so a
     // fixture that asked them too would flip with them. A `Record<TxType, …>` and not a
-    // list of six: a ninth type has no row here and the build stops before this loop
+    // list of six: a tenth type has no row here and the build stops before this loop
     // under-tests it.
     //
     // ONLY THE `withholding` COLUMN IS ASSERTED — every type is parsed and compared
@@ -809,12 +810,15 @@ describe('the withholding and the note at the envelope door', () => {
       interest_payout: { asset: true, quantity: false, withholding: true },
       reinvest: { asset: true, quantity: true, withholding: false },
       redemption: { asset: true, quantity: true, withholding: false },
+      gift: { asset: true, quantity: true, withholding: false },
     };
     for (const type of Object.keys(CARRIES) as TxType[]) {
       const result = parseBackup(
         withRow(
           payout({
             type,
+            // A gift is stored with no price, so it is refused here for the withholding alone.
+            amount: type === 'gift' ? undefined : 100,
             assetId: CARRIES[type].asset ? 'reit' : '',
             taxWithheld: 5,
             ...(CARRIES[type].quantity ? { quantity: 10 } : {}),
@@ -1434,5 +1438,161 @@ describe('a sell’s withholding moved the version', () => {
     expect(result.issues).toEqual([
       `Unsupported formatVersion 18 — this app reads formatVersion ${BACKUP_FORMAT_VERSION} only.`,
     ]);
+  });
+});
+
+// A gift is units that arrive with no price: stored with an asset and a quantity and no amount, the build
+// valuing it at the day's quote. Every other type still carries its amount.
+describe('a gift in the backup', () => {
+  const HELD = ASSETS[0].id;
+  const GIFT: Transaction = {
+    id: 'g1',
+    date: '2026-07-01',
+    type: 'gift',
+    assetId: HELD,
+    quantity: 35,
+  };
+  const withRow = (row: Record<string, unknown>) =>
+    mutated((env) => (env.transactions as Record<string, unknown>[]).push(row));
+  const giftRow = (extra: Record<string, unknown> = {}) => ({ ...GIFT, ...extra });
+  // Where the pushed row sits among the envelope's transactions.
+  const AT = TRANSACTIONS.length;
+
+  it('is format 20', () => {
+    expect(BACKUP_FORMAT_VERSION).toBe(20);
+  });
+
+  it('is written with no amount key', () => {
+    const env = buildBackup(
+      ASSETS,
+      PRICES,
+      [...TRANSACTIONS, GIFT],
+      SETTINGS,
+      '2026-07-28T12:00:00',
+    );
+    const row = env.transactions.find((t) => t.id === GIFT.id)!;
+    expect(row).toStrictEqual(GIFT);
+    expect(Object.hasOwn(row, 'amount')).toBe(false);
+  });
+
+  it('round-trips through the file, still with no amount', () => {
+    const written = buildBackup(
+      ASSETS,
+      PRICES,
+      [...TRANSACTIONS, GIFT],
+      SETTINGS,
+      '2026-07-28T12:00:00',
+    );
+    const result = parseBackup(JSON.stringify(written));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const row = result.data.transactions.find((t) => t.id === GIFT.id)!;
+    expect(row).toStrictEqual(GIFT);
+    expect(Object.hasOwn(row, 'amount')).toBe(false);
+    expect(result.data.transactions).toHaveLength(TRANSACTIONS.length + 1);
+  });
+
+  it('is read from a file written by hand', () => {
+    const result = parseBackup(withRow(giftRow()));
+    expect(result.ok).toBe(true);
+  });
+
+  it('moved the version: a format-19 file, whose reader wants an amount on every row, is the older one', () => {
+    const result = parseBackup(
+      mutated((env) => {
+        env.formatVersion = 19;
+        (env.transactions as Record<string, unknown>[]).push(giftRow());
+      }),
+    );
+    if (result.ok) throw new Error('expected a refusal');
+    expect(result.issues).toEqual([
+      `Unsupported formatVersion 19 — this app reads formatVersion ${BACKUP_FORMAT_VERSION} only.`,
+    ]);
+  });
+
+  it.each([
+    ['an amount', { amount: 407.75 }, 'amount'],
+    ['an amount of zero', { amount: 0 }, 'amount'],
+    ['a unit price', { unitPrice: 11.65 }, 'unitPrice'],
+    ['a withholding', { taxWithheld: 5 }, 'taxWithheld'],
+  ])('refuses %s, naming the row and the field', (_, extra, field) => {
+    const result = parseBackup(withRow(giftRow(extra)));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.issues.join(' | ')).toMatch(new RegExp(`transactions[.]${AT}[.]${field}`));
+  });
+
+  it('refuses one with no quantity, naming the field', () => {
+    // JSON drops the key, so the file carries a gift with none.
+    const result = parseBackup(withRow(giftRow({ quantity: undefined })));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.issues.join(' | ')).toMatch(new RegExp(`transactions[.]${AT}[.]quantity`));
+  });
+
+  it('refuses one with no asset, and one whose asset is not in the file', () => {
+    const blank = parseBackup(withRow(giftRow({ assetId: '' })));
+    expect(blank.ok).toBe(false);
+    if (blank.ok) return;
+    expect(blank.issues.join(' | ')).toMatch(/only a deposit or a withdrawal may omit an asset/);
+    expect(parseBackup(withRow(giftRow({ assetId: 'not-in-the-file' }))).ok).toBe(false);
+  });
+
+  it('leaves every other type needing its amount', () => {
+    const CARRIES: Record<TxType, { asset: boolean; quantity: boolean }> = {
+      buy: { asset: true, quantity: true },
+      sell: { asset: true, quantity: true },
+      deposit: { asset: false, quantity: false },
+      withdrawal: { asset: false, quantity: false },
+      dividend_accrual: { asset: true, quantity: false },
+      interest_payout: { asset: true, quantity: false },
+      reinvest: { asset: true, quantity: true },
+      redemption: { asset: true, quantity: true },
+      gift: { asset: true, quantity: true },
+    };
+    for (const type of Object.keys(CARRIES) as TxType[]) {
+      if (type === 'gift') continue;
+      const result = parseBackup(
+        withRow({
+          id: 'no-amount',
+          date: '2026-07-01',
+          type,
+          assetId: CARRIES[type].asset ? HELD : '',
+          ...(CARRIES[type].quantity ? { quantity: 10 } : {}),
+        }),
+      );
+      expect(result.ok, type).toBe(false);
+      if (result.ok) continue;
+      expect(result.issues.join(' | '), type).toMatch(new RegExp(`transactions[.]${AT}[.]amount`));
+    }
+  });
+
+  describe('at the mutation door', () => {
+    // The fields a row is refused at: asserting the path keeps a refusal for another reason from passing.
+    const refusedAt = (row: Record<string, unknown>) => {
+      const result = transactionRecordSchema.safeParse(row);
+      return result.success ? [] : result.error.issues.map((issue) => issue.path.join('.'));
+    };
+
+    it('accepts one with an asset and a quantity and no price', () => {
+      expect(transactionRecordSchema.safeParse(GIFT).success).toBe(true);
+    });
+
+    it.each([
+      ['an amount', { amount: 407.75 }, 'amount'],
+      ['a unit price', { unitPrice: 11.65 }, 'unitPrice'],
+      ['a withholding', { taxWithheld: 5 }, 'taxWithheld'],
+    ])('refuses one with %s, at that field', (_, extra, field) => {
+      expect(refusedAt({ ...GIFT, ...extra })).toContain(field);
+    });
+
+    it('refuses one with no quantity, at that field', () => {
+      expect(refusedAt({ ...GIFT, quantity: undefined })).toContain('quantity');
+    });
+
+    it('still refuses any other type with no amount, at that field', () => {
+      const bare = { id: 'b9', date: '2026-07-01', type: 'buy', assetId: HELD, quantity: 10 };
+      expect(refusedAt(bare)).toContain('amount');
+    });
   });
 });

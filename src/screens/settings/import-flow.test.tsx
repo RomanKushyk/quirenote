@@ -410,7 +410,7 @@ describe('confirming', () => {
     await screen.findByRole('alertdialog');
     // Another tab edited a transaction and renamed an asset: the same ids, the same counts.
     const [first] = api.rows.transactions;
-    api.rows.transactions[0] = { ...first, amount: first.amount + 1000 };
+    api.rows.transactions[0] = { ...first, amount: first.amount! + 1000 };
     api.rows.assets[0] = { ...api.rows.assets[0], name: 'Renamed elsewhere' };
     api.version += 1;
 
@@ -420,7 +420,7 @@ describe('confirming', () => {
     expect(requests('POST', '/imports')).toEqual([]);
     expect(saved).toEqual([]);
     expect(api.rows.assets[0].name).toBe('Renamed elsewhere');
-    expect(api.rows.transactions[0].amount).toBe(first.amount + 1000);
+    expect(api.rows.transactions[0].amount).toBe(first.amount! + 1000);
 
     // Confirmed against the diff now shown, it goes through.
     fireEvent.click(await confirm());

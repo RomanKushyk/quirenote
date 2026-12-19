@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { userDb } from './__fixtures__/pglite';
 import { insertUser, withUuids, writeLedger, type LedgerRows } from './__fixtures__/user-ledger';
-import { SCHEMA_TYPE, dataTag, readLedger, readRows } from './ledger';
+import { SCHEMA_TYPE, dataTag, readLedger, readRows, transactionColumns } from './ledger';
 import type { SqlClient } from './migrate';
 
 const OWNER = '9f1e2d3c-0000-4000-8000-0000000000a1';
@@ -130,7 +130,7 @@ describe('readLedger', () => {
     ]);
   });
 
-  it('reads back every transaction as core holds it, each of the eight types included', async () => {
+  it('reads back every transaction as core holds it, each type the fixture writes included', async () => {
     const { transactions } = await readLedger(client(), OWNER);
     expect(byId(transactions)).toEqual(byId(LEDGER.transactions));
     expect(new Set(transactions.map((t) => t.type))).toEqual(
@@ -145,6 +145,50 @@ describe('readLedger', () => {
         'redemption',
       ]),
     );
+  });
+
+  // A GIFT IS STORED WITH NO AMOUNT, so the column is NULL and the row reaches core without the key:
+  // `Number(null)` would read it as a 0 and the build's valuation would see a priced row. Written by
+  // hand, so the read is tested apart from any writer.
+  describe('a gift', () => {
+    const GIFT_ID = '9f1e2d3c-0000-4000-8000-0000000000c3';
+    const held = LEDGER.assets[0].id;
+    const insertGift = async () => {
+      const account = (
+        await db.query<{ id: string }>(
+          `SELECT id FROM account WHERE user_id = $1 AND provider = 'inzhur'`,
+          [OWNER],
+        )
+      ).rows[0].id;
+      await db.query(
+        `INSERT INTO transaction (dataset_id, id, user_id, account_id, date, type, amount, asset_id,
+                                  quantity, unit_price, tax_withheld, note, created_at)
+         SELECT dataset_id, $2, user_id, $3, '2026-09-03', 'gift', NULL, $4, 35, NULL, NULL, NULL, now()
+           FROM app_user WHERE user_id = $1`,
+        [OWNER, GIFT_ID, account, held],
+      );
+    };
+
+    it('reads back with its asset and quantity and no amount key', async () => {
+      await insertGift();
+      const { transactions } = await readLedger(client(), OWNER);
+      const gift = transactions.find((t) => t.id === GIFT_ID)!;
+      expect(gift).toStrictEqual({
+        id: GIFT_ID,
+        date: '2026-09-03',
+        type: 'gift',
+        assetId: held,
+        quantity: 35,
+      });
+      expect(Object.hasOwn(gift, 'amount')).toBe(false);
+    });
+
+    it('leaves every other row as it was, now nine types in all', async () => {
+      await insertGift();
+      const { transactions } = await readLedger(client(), OWNER);
+      expect(byId(transactions.filter((t) => t.id !== GIFT_ID))).toEqual(byId(LEDGER.transactions));
+      expect(new Set(transactions.map((t) => t.type)).size).toBe(9);
+    });
   });
 
   // ABSENT IS THE ONLY SPELLING OF NONE: a `null` key would reach every composer that asks
@@ -294,7 +338,7 @@ describe('readLedger', () => {
 
 describe('the write half of the vocabulary', () => {
   // The schema keeps the spec's name for the one type core renamed.
-  it('names each of core’s eight types as the schema spells it', () => {
+  it('names each of core’s nine types as the schema spells it', () => {
     expect(SCHEMA_TYPE).toEqual({
       buy: 'buy',
       sell: 'sell',
@@ -304,7 +348,30 @@ describe('the write half of the vocabulary', () => {
       interest_payout: 'interest_payout',
       reinvest: 'reinvest',
       redemption: 'redemption',
+      gift: 'gift',
     });
+  });
+
+  // The bind values of a write: a gift has no amount, and `String(undefined)` would send the text
+  // 'undefined' to a numeric column.
+  it('binds a gift’s amount as NULL, never as the text of nothing', () => {
+    const gift: Transaction = {
+      id: 'g1',
+      date: '2026-09-03',
+      type: 'gift',
+      assetId: 'a1',
+      quantity: 35,
+    };
+    expect(transactionColumns(gift)).toEqual([
+      '2026-09-03',
+      'gift',
+      null,
+      'a1',
+      '35',
+      null,
+      null,
+      null,
+    ]);
   });
 
   describe('the strong tag a write sends back', () => {

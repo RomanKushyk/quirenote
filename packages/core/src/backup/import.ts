@@ -234,6 +234,8 @@ function codeFor(issue: ZodIssueLike, field: string | undefined): IssueCode {
   const temporal = temporalKindAt(issue.path);
   if (temporal === 'datetime') return 'expected-datetime';
   if (temporal === 'date') return 'expected-date';
+  // Before the amount's own arm: a gift's is not a bad number, it is one that must not be there.
+  if (issue.params?.rule === 'gift') return 'price-on-gift';
   if (field === 'amount' || field === 'price') return 'expected-positive-amount';
   // The one-way units rule. `custom` with no message is the shape
   // `transactionRowsSchema` emits for it — this is where it gets its words.

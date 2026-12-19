@@ -7,7 +7,7 @@ import { assetRecordSchema } from '@quirenote/core/backup/json';
 import { ledgerUnits } from '@quirenote/core/derive';
 import { mergePatch, opIssues, opSchema, type Op } from '@quirenote/core/ops';
 import type { AssetFormValues } from '@quirenote/core/schemas';
-import type { Asset, Transaction } from '@quirenote/core/types';
+import type { Asset, PaidTransaction, Transaction } from '@quirenote/core/types';
 import { pricesOfQuotes, type PriceRow } from '@quirenote/core/valuation';
 import { dayQuotes, type DayQuotes } from '@quirenote/core/view/serve';
 
@@ -80,7 +80,7 @@ const deposit = (n: number): Transaction => ({
   assetId: '',
   amount: 100_000,
 });
-const buy = (n: number, of: number, quantity = 10): Transaction => ({
+const buy = (n: number, of: number, quantity = 10): PaidTransaction => ({
   id: u(n),
   date: '2026-03-02',
   type: 'buy',

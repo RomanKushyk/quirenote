@@ -20,13 +20,13 @@ describe('a partial sale', () => {
     // Energy still holds 5 000 of its 6 000 units, so its value counts beside the proceeds.
     const sidebar = capitalView(input).net;
     expect(sidebar.uah).toBeCloseTo(9452.61, 2);
-    expect(sidebar.pct * 100).toBeCloseTo(6.32, 2);
+    expect(sidebar.pct! * 100).toBeCloseTo(6.32, 2);
     for (const net of [
       overviewView({ ...input, period: 'all' }).net,
       portfolioView(input).totals.net,
     ]) {
-      expect(net.uah).toBeCloseTo(sidebar.uah, 6);
-      expect(net.pct).toBeCloseTo(sidebar.pct, 10);
+      expect(net.uah).toBeCloseTo(sidebar.uah!, 6);
+      expect(net.pct).toBeCloseTo(sidebar.pct!, 10);
     }
   });
 });
@@ -147,7 +147,7 @@ describe('a position sold out after the last snapshot', () => {
     const delta = 60_500 / 59_208 - 1;
     expect(byId(yieldView(at).rows, 'energy').deltaTotal).toBeCloseTo(delta, 10);
     const row = byId(portfolioView(input).rows, 'energy');
-    expect(row.pnl! / row.invested).toBeCloseTo(row.pnlPct!, 10);
+    expect(row.pnl! / row.invested!).toBeCloseTo(row.pnlPct!, 10);
   });
 });
 
@@ -189,8 +189,8 @@ describe("Portfolio's per-asset return is /yield's Δ at the full history", () =
       );
       // An unvalued position's row has no gain, while the Total counts what went into it as
       // spent: the seam `headlineTotalAsOf` documents. Neither ledger sells one.
-      const gains = view.rows.reduce((sum, r) => sum + (r.pnl ?? -r.invested), 0);
-      expect(gains).toBeCloseTo(view.totals.net.uah, 6);
+      const gains = view.rows.reduce((sum, r) => sum + (r.pnl ?? -r.invested!), 0);
+      expect(gains).toBeCloseTo(view.totals.net.uah!, 6);
     },
   );
 

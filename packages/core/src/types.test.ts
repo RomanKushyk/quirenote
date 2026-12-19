@@ -7,6 +7,7 @@ import {
   PAYOUT_TYPES,
   POSITION_MOVING,
   targetsAsset,
+  type Transaction,
   type TxType,
   WITHHOLDING_TYPES,
 } from './types';
@@ -38,13 +39,14 @@ const ANSWERS: Record<TxType, TypeAnswers> = {
   interest_payout: { asset: true, moves: false, payout: true, withholding: true },
   reinvest: { asset: true, moves: true, payout: false, withholding: false },
   redemption: { asset: true, moves: true, payout: false, withholding: false },
+  gift: { asset: true, moves: true, payout: false, withholding: false },
 };
 
 const TYPES = Object.keys(ANSWERS) as TxType[];
 
 describe('a type-keyed site answers for every type, or it does not compile', () => {
-  it('a synthetic ninth member of the union has no row, and that is the guard', () => {
-    // THE ONLY PLACE IN THIS REPO THAT ADDS A NINTH TYPE. `ANSWERS` is short a
+  it('a synthetic tenth member of the union has no row, and that is the guard', () => {
+    // THE ONLY PLACE IN THIS REPO THAT ADDS A TENTH TYPE. `ANSWERS` is short a
     // `transfer` row, so the line below is an error, and `@ts-expect-error` turns it
     // into the assertion.
     //
@@ -60,21 +62,21 @@ describe('a type-keyed site answers for every type, or it does not compile', () 
     // type someone might really add, the assignment would stop erring the day they
     // added it, and this line would read as an unused directive rather than as the
     // row `ANSWERS` is missing.
-    // @ts-expect-error a ninth type has no row in ANSWERS, and that error is the guard
-    const withNinth: Record<TxType | '__a-ninth-type', TypeAnswers> = ANSWERS;
-    expect(Object.keys(withNinth)).toHaveLength(8);
+    // @ts-expect-error a tenth type has no row in ANSWERS, and that error is the guard
+    const withTenth: Record<TxType | '__a-tenth-type', TypeAnswers> = ANSWERS;
+    expect(Object.keys(withTenth)).toHaveLength(9);
   });
 
   it('targetsAsset: exactly deposit and withdrawal name no asset', () => {
-    // The predicate used to be a NEGATION of a private list, so a ninth type was
+    // The predicate used to be a NEGATION of a private list, so a new type was
     // "targets an asset" by default and the form would have demanded one for a row
-    // that names none. It is a switch over all eight now, and `targetsAsset`'s own
+    // that names none. It is a switch over every type now, and `targetsAsset`'s own
     // doc comment carries the two store CHECKs it pairs with.
     for (const type of TYPES) expect(targetsAsset(type), type).toBe(ANSWERS[type].asset);
   });
 
-  it('movesPosition: exactly the four types W7 lets carry a quantity', () => {
-    expect([...POSITION_MOVING]).toEqual(['buy', 'sell', 'reinvest', 'redemption']);
+  it('movesPosition: exactly the five types the store lets carry a quantity', () => {
+    expect([...POSITION_MOVING]).toEqual(['buy', 'sell', 'reinvest', 'redemption', 'gift']);
     for (const type of TYPES) expect(movesPosition(type), type).toBe(ANSWERS[type].moves);
   });
 
@@ -88,5 +90,27 @@ describe('a type-keyed site answers for every type, or it does not compile', () 
     for (const type of TYPES) {
       expect(carriesWithholding(type), type).toBe(ANSWERS[type].withholding);
     }
+  });
+});
+
+describe('a gift is a row with no price of its own', () => {
+  it('has no amount as stored, and every other type still needs one', () => {
+    // Compile-time only: `pnpm typecheck` is what fails when the union is not a union.
+    const gift: Transaction = {
+      id: 'g1',
+      date: '2026-08-12',
+      type: 'gift',
+      assetId: 'a1',
+      quantity: 35,
+    };
+    // @ts-expect-error a buy without an amount is not a row
+    const buy: Transaction = {
+      id: 'b1',
+      date: '2026-08-12',
+      type: 'buy',
+      assetId: 'a1',
+      quantity: 1,
+    };
+    expect([gift.type, buy.type]).toEqual(['gift', 'buy']);
   });
 });

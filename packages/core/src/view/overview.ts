@@ -23,14 +23,16 @@ import {
   headlineTotalAsOf,
   portfolioXirr,
   investedByAsset,
+  knownInvestedByAsset,
   unitsByAsset,
+  unvaluedGifts,
   netDeposits,
   sharePct,
   topUpAmount,
   usableTotal,
   valuedQuotes,
 } from '../derive';
-import { movesPosition, type Asset, type Snapshot, type Transaction } from '../types';
+import { isRowOf, movesPosition, type Asset, type Snapshot, type Transaction } from '../types';
 import type { ClockInput, LedgerInput, PaymentDatesInput, PeriodInput } from './input';
 import { windowView } from './window';
 import { firstQuotes, xirrIsExtrapolatedIn, yieldTableRowsIn } from './yield';
@@ -97,7 +99,7 @@ function closeOf(snapshots: Snapshot[], transactions: Transaction[], w: PeriodWi
 interface LateStarts {
   /** The positions' values at their first quotes inside the window. */
   opened: number;
-  /** Their trades up to those quotes, or all of them where no quote comes. */
+  /** Their trades and gifts up to those quotes, or all of them where no quote comes. */
   trades: Set<Transaction>;
   /** Both as external capital on their own days: a value in, a trade's cash across. */
   flows: Transaction[];
@@ -148,6 +150,26 @@ function lateStartsIn(
   };
 }
 
+/** The income after tax, a gift's value in it: named and counted only where the rows hold one, and
+ *  null, the total with it, while one has no value. */
+export interface IncomeNet extends Omit<ReturnType<typeof incomeReceivedNet>, 'total'> {
+  gifts?: number | null;
+  total: number | null;
+}
+
+// A late start's gift up to its first quote is inside that quote's value, so it is no income as well;
+// where no quote comes, the position is outside the portfolio for the whole window.
+function incomeNetOf(rows: Transaction[], late: LateStarts): IncomeNet {
+  const paid = incomeReceivedNet(rows);
+  const received = rows.filter((t) => t.type === 'gift' && !late.trades.has(t));
+  if (received.length === 0) return paid;
+  const gifts = received.reduce<number | null>(
+    (sum, t) => (sum === null || t.amount === undefined ? null : sum + t.amount),
+    0,
+  );
+  return { ...paid, gifts, total: gifts === null ? null : paid.total + gifts };
+}
+
 // The window's rows with its late starts as external flows, for what is measured at the
 // portfolio's edge.
 function insideOf(
@@ -169,8 +191,9 @@ function netReturnOf(close: number, open: number, inside: Transaction[]): number
 export interface ReturnPoint {
   date: string;
   netReturn: number;
-  /** The income after tax since the eve: the part of `netReturn` that is not the price move. */
-  income: number;
+  /** The income after tax and the gifts since the eve: the part of `netReturn` that is not the price
+   *  move. Null from a gift with no value on. */
+  income: number | null;
 }
 
 /** The hero's two layers: the eve at 0, each quote day in the window, and the window's last day
@@ -183,11 +206,15 @@ export function returnSeriesIn(
   if (w === undefined || !hasBaseline(snapshots, transactions, w)) return null;
   const open = headlineTotalAsOf(snapshots, transactions, dayBefore(w.from));
   const inside = insideOf(snapshots, transactions, w);
-  const point = (date: string, close: number, rows: Transaction[]): ReturnPoint => ({
-    date,
-    netReturn: round2(netReturnOf(close, open, rows)),
-    income: round2(incomeReceivedNet(rows).total),
-  });
+  const late = lateStartsIn(snapshots, transactions, w);
+  const point = (date: string, close: number, rows: Transaction[]): ReturnPoint => {
+    const income = incomeNetOf(rows, late).total;
+    return {
+      date,
+      netReturn: round2(netReturnOf(close, open, rows)),
+      income: income === null ? null : round2(income),
+    };
+  };
   const days = [...new Set(snapshots.map((s) => s.date))]
     .filter((d) => d >= w.from && d < w.to)
     .sort();
@@ -282,7 +309,7 @@ export function totalReturnKpiIn(
 /** The portfolio's CAPITAL gain over a window — value moved, payouts excluded, the same
  *  shape as `/yield`'s per-asset column summed. Windowed because the card is measured
  *  ACROSS the two ends: a full-history figure under a sub-line naming the window's left
- *  end says one thing and means another. */
+ *  end says one thing and means another. Null with no baseline, and while a gift's cost is unknown. */
 export function netResultIn(
   snapshots: Snapshot[],
   transactions: Transaction[],
@@ -298,6 +325,7 @@ export function netResultIn(
     w === undefined ? 0 : sum(heldQuotesAsOf(snapshots, transactions, dayBefore(w.from)));
   const late = lateStartsIn(snapshots, transactions, w);
   const inside = transactionsFromWindow(transactions, w).filter((t) => !late.trades.has(t));
+  if (unvaluedGifts(inside).size > 0) return { uah: null, pct: null };
   const basis = open + late.opened + sum(investedByAsset(inside));
   const uah = close + soldNet(inside) - basis;
   return { uah, pct: basis === 0 ? 0 : uah / basis };
@@ -370,7 +398,7 @@ export function nextPayoutRows(
   paymentDates?: PaymentDatesInput['paymentDates'],
 ): PayoutRow[] {
   const rows: PayoutRow[] = [];
-  const invested = investedByAsset(transactions);
+  const invested = knownInvestedByAsset(transactions);
   const units = unitsByAsset(transactions);
 
   for (const asset of assets) {
@@ -397,9 +425,9 @@ export function nextPayoutRows(
 
     if (asset.payoutSchedule === 'none') continue;
 
-    const accruals = transactions.filter(
-      (t) => t.type === 'dividend_accrual' && t.assetId === asset.id,
-    );
+    const accruals = transactions
+      .filter((t) => isRowOf(t, ['dividend_accrual']))
+      .filter((t) => t.assetId === asset.id);
     if (accruals.length === 0) continue;
     const latest = accruals.reduce((a, b) => (a.date > b.date ? a : b));
     const monthsPer = { monthly: 1, quarterly: 3, semiannual: 6, maturity: 0 }[
@@ -449,7 +477,7 @@ export interface OverviewView {
   xirrExtrapolated: boolean;
   /** THE ONE FLOW CARD, measured between the window's two ends. */
   income: ReturnType<typeof incomeReceived>;
-  incomeNet: ReturnType<typeof incomeReceivedNet>;
+  incomeNet: IncomeNet;
   rows: OverviewAssetRow[];
   underweight: UnderweightResult | undefined;
   nextPayouts: PayoutRow[];
@@ -485,7 +513,7 @@ export function overviewView(
     portfolioXirr: portfolioXirrIn(snapshots, transactions, w),
     xirrExtrapolated: xirrIsExtrapolatedIn(w),
     income: incomeReceived(windowed),
-    incomeNet: incomeReceivedNet(windowed),
+    incomeNet: incomeNetOf(windowed, lateStartsIn(snapshots, transactions, w)),
     rows: yieldTableRowsIn(assets, snapshots, transactions, w).map(({ asset, totalReturn }) => {
       const value = heldValueOf(values, asset.id);
       const share = value === undefined ? null : sharePct(value, base);

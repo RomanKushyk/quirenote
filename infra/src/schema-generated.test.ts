@@ -49,6 +49,27 @@ it('regenerating the schema reproduces the committed SQL', () => {
       '\tCONSTRAINT "transaction_tax_absent_ck" CHECK ("transaction"."type" IN (\'dividend_payout\', \'interest_payout\') OR "transaction"."tax_withheld" IS NULL),\n',
       '\tCONSTRAINT "transaction_tax_absent_ck" CHECK ("transaction"."type" IN (\'dividend_payout\', \'interest_payout\', \'sell\') OR "transaction"."tax_withheld" IS NULL),\n',
     ], // 021
+    ['\t"amount" numeric NOT NULL,\n', '\t"amount" numeric,\n'], // 022, and each below
+    [
+      "'interest_payout', 'reinvest', 'redemption')),\n",
+      "'interest_payout', 'reinvest', 'redemption', 'gift')),\n",
+    ],
+    [
+      '\tCONSTRAINT "transaction_amount_ck" CHECK ("transaction"."amount" > 0),\n',
+      '\tCONSTRAINT "transaction_amount_ck" CHECK (("transaction"."type" = \'gift\' AND "transaction"."amount" IS NULL) OR ("transaction"."type" <> \'gift\' AND "transaction"."amount" IS NOT NULL AND "transaction"."amount" > 0)),\n',
+    ],
+    [
+      "\"transaction_quantity_absent_ck\" CHECK (\"transaction\".\"type\" IN ('buy', 'sell', 'reinvest', 'redemption')",
+      "\"transaction_quantity_absent_ck\" CHECK (\"transaction\".\"type\" IN ('buy', 'sell', 'reinvest', 'redemption', 'gift')",
+    ],
+    [
+      "\"transaction_quantity_required_ck\" CHECK (\"transaction\".\"type\" NOT IN ('buy', 'sell', 'reinvest', 'redemption')",
+      "\"transaction_quantity_required_ck\" CHECK (\"transaction\".\"type\" NOT IN ('buy', 'sell', 'reinvest', 'redemption', 'gift')",
+    ],
+    [
+      '\'interest_payout\') OR "transaction"."asset_id" IS NOT NULL',
+      '\'interest_payout\', \'gift\') OR "transaction"."asset_id" IS NOT NULL',
+    ],
   ];
   for (const [line, now] of CHANGED_SINCE_003) {
     expect(committed, 'CHANGED_SINCE_003 names a line 003 does not carry').toContain(line);

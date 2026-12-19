@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { SEED_TRANSACTIONS } from '../seed';
-import { monthlyPayouts, payoutLogRows, payoutsView } from './payouts';
+import { SEED_ASSETS, SEED_TRANSACTIONS } from '../seed';
+import type { Transaction } from '../types';
+import { monthlyPayouts, payoutLogRows, payoutsView, type PayoutsView } from './payouts';
 import { OFF_LIST_INPUT, PUBLISHED_INPUT } from './test-ledgers';
 
 describe('monthlyPayouts', () => {
@@ -102,5 +103,43 @@ describe('payoutsView — the next payouts', () => {
       payoutsView(input).nextPayouts.map((r) => r.date);
     expect(dates(OFF_LIST_INPUT)).toEqual(['2027-12-01']);
     expect(dates({ ...OFF_LIST_INPUT, paymentDates: undefined })).toEqual(['2027-12-02']);
+  });
+});
+
+// Units that arrive with no price are no payout: the screen's figures, its months and its log are the
+// payouts alone, and a gift beside them moves none. (The next payouts are left out: held units are paid
+// on, so a gift of a coupon bond may move its projection.)
+describe('payoutsView with a gift in the ledger', () => {
+  const gift: Transaction = {
+    id: 'g1',
+    date: '2026-06-15',
+    type: 'gift',
+    assetId: SEED_ASSETS[0].id,
+    quantity: 10,
+    amount: 500,
+  };
+  const withGift = [...SEED_TRANSACTIONS, gift];
+  const viewOf = (transactions: Transaction[]) =>
+    payoutsView({ ...PUBLISHED_INPUT, assets: SEED_ASSETS, transactions });
+
+  it('counts none of it as income, in the total, the months or the log', () => {
+    const figures = ({ income, reinvested, reinvestedPct, months, log }: PayoutsView) => ({
+      income,
+      reinvested,
+      reinvestedPct,
+      months,
+      log,
+    });
+    expect(figures(viewOf(withGift))).toEqual(figures(viewOf(SEED_TRANSACTIONS)));
+  });
+
+  it('leaves the monthly figures and the log rows as they were', () => {
+    expect(monthlyPayouts(withGift)).toEqual(monthlyPayouts(SEED_TRANSACTIONS));
+    expect(payoutLogRows(withGift)).toEqual(payoutLogRows(SEED_TRANSACTIONS));
+  });
+
+  it('takes no reinvested share from it: the payouts put back in are the same', () => {
+    expect(viewOf(withGift).reinvested).toBe(viewOf(SEED_TRANSACTIONS).reinvested);
+    expect(viewOf(withGift).reinvestedPct).toBe(viewOf(SEED_TRANSACTIONS).reinvestedPct);
   });
 });

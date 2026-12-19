@@ -13,18 +13,24 @@ import type { TxType } from './types';
 // out rather than read from `carriesWithholding` / `movesPosition` / `targetsAsset`: a test that
 // asks the predicates the schema asked cannot fail when one is wrong, because the row
 // it builds flips with them. A `Record<TxType, …>` and not a list — a list is short one
-// member when a ninth type arrives and nothing notices; this refuses to compile.
-const CARRIES: Record<TxType, { asset: boolean; quantity: boolean; withholding: boolean }> = {
-  buy: { asset: true, quantity: true, withholding: false },
-  sell: { asset: true, quantity: true, withholding: true },
-  deposit: { asset: false, quantity: false, withholding: false },
-  withdrawal: { asset: false, quantity: false, withholding: false },
-  dividend_accrual: { asset: true, quantity: false, withholding: true },
-  interest_payout: { asset: true, quantity: false, withholding: true },
-  reinvest: { asset: true, quantity: true, withholding: false },
-  redemption: { asset: true, quantity: true, withholding: false },
+// member when a new type arrives and nothing notices; this refuses to compile.
+const CARRIES: Record<
+  TxType,
+  { asset: boolean; quantity: boolean; withholding: boolean; amount: boolean }
+> = {
+  buy: { asset: true, quantity: true, withholding: false, amount: true },
+  sell: { asset: true, quantity: true, withholding: true, amount: true },
+  deposit: { asset: false, quantity: false, withholding: false, amount: true },
+  withdrawal: { asset: false, quantity: false, withholding: false, amount: true },
+  dividend_accrual: { asset: true, quantity: false, withholding: true, amount: true },
+  interest_payout: { asset: true, quantity: false, withholding: true, amount: true },
+  reinvest: { asset: true, quantity: true, withholding: false, amount: true },
+  redemption: { asset: true, quantity: true, withholding: false, amount: true },
+  gift: { asset: true, quantity: true, withholding: false, amount: false },
 };
 const everyType = Object.keys(CARRIES) as TxType[];
+// The amount a row of this type is typed with: a gift carries no price, so its field stays blank.
+const amountOf = (type: TxType, typed: string) => (CARRIES[type].amount ? typed : '');
 
 describe('the number grammar follows the language (README §8)', () => {
   const uk = amountInputSchema('uk');
@@ -143,7 +149,7 @@ describe('transactionSchema', () => {
   });
 
   it('rejects unknown types, and an empty assetId on a type that targets an asset', () => {
-    expect(transactionSchema('en').safeParse({ ...base, type: 'gift' }).success).toBe(false);
+    expect(transactionSchema('en').safeParse({ ...base, type: 'transfer' }).success).toBe(false);
     expect(transactionSchema('en').safeParse({ ...base, assetId: '' }).success).toBe(false);
   });
 
@@ -395,7 +401,7 @@ describe('the comma is a decimal mark in Ukrainian and a thousands mark in Engli
     for (const lang of ['uk', 'en'] as const) {
       const viaCard = amountInputSchema(lang).parse('1,240');
       const viaPanel = transactionSchema(lang).parse({ ...base, amount: '1,240' }).amount;
-      expect(viaCard, `${lang}: the two doors disagree`).toBeCloseTo(viaPanel, 6);
+      expect(viaCard, `${lang}: the two doors disagree`).toBeCloseTo(viaPanel!, 6);
     }
     // The readings really do differ per language, or the assertion above would hold for
     // the wrong reason.
@@ -459,6 +465,7 @@ describe('the transaction refinements #31 adds, and the count rule completes', (
         ...base,
         type,
         assetId: CARRIES[type].asset ? 'reit' : '',
+        amount: amountOf(type, base.amount),
         quantity: '10',
       });
       expect(parsed.success, type).toBe(CARRIES[type].quantity);
@@ -473,7 +480,14 @@ describe('the transaction refinements #31 adds, and the count rule completes', (
     // «—» everywhere, silently.
     for (const type of everyType) {
       const assetId = CARRIES[type].asset ? 'reit' : '';
-      const blank = transactionSchema('uk').safeParse({ ...base, type, assetId, quantity: '' });
+      const amount = amountOf(type, base.amount);
+      const blank = transactionSchema('uk').safeParse({
+        ...base,
+        type,
+        assetId,
+        amount,
+        quantity: '',
+      });
       // A blank count is refused on exactly the types that take one and ACCEPTED on the
       // rest — both halves asserted, so a wrong row of `CARRIES` fails rather than
       // dropping its case.
@@ -481,7 +495,8 @@ describe('the transaction refinements #31 adds, and the count rule completes', (
       if (!blank.success) {
         expect(blank.error.issues.map((i) => i.path.join('.'))).toContain('quantity');
         expect(
-          transactionSchema('uk').safeParse({ ...base, type, assetId, quantity: '10' }).success,
+          transactionSchema('uk').safeParse({ ...base, type, assetId, amount, quantity: '10' })
+            .success,
           type,
         ).toBe(true);
       }
@@ -533,13 +548,14 @@ describe('the asset is required only on the types that target one', () => {
   });
 
   it('requires one on every type that DOES target an asset, and on no other', () => {
-    // BOTH HALVES against `CARRIES`, over all eight: the two rows that answer `false` are
+    // BOTH HALVES against `CARRIES`, over every type: the two rows that answer `false` are
     // the only cells the loops above cannot defend, because the schema NORMALIZES a
     // portfolio-level assetId rather than refusing it, so a fixture carrying one parses.
     for (const type of everyType) {
       const parsed = transactionSchema('uk').safeParse({
         ...base,
         type,
+        amount: amountOf(type, base.amount),
         quantity: CARRIES[type].quantity ? '10' : '',
       });
       expect(parsed.success, type).toBe(!CARRIES[type].asset);
@@ -652,13 +668,14 @@ describe('the withholding and the note at the form door', () => {
     // `transaction_tax_absent_ck`. It REFUSES rather than normalizing, which is
     // `quantity`'s precedent and not `assetId`'s: the panel clears the value on a type
     // change, so the refusal never fires at a control nobody can see. Every type is PARSED
-    // and its outcome asserted rather than six selected out of eight — a `continue` turns
+    // and its outcome asserted rather than a subset selected — a `continue` turns
     // a wrong row of `CARRIES` from a failing assertion into a missing one.
     for (const type of everyType) {
       const parsed = transactionSchema('uk').safeParse({
         ...base,
         type,
         assetId: CARRIES[type].asset ? 'a1' : '',
+        amount: amountOf(type, base.amount),
         quantity: CARRIES[type].quantity ? '10' : '',
         taxWithheld: '5',
       });
@@ -715,12 +732,13 @@ describe('the withholding and the note at the form door', () => {
     }
   });
 
-  it('takes a note on every one of the eight types', () => {
+  it('takes a note on every type', () => {
     for (const type of everyType) {
       const ok = transactionSchema('uk').safeParse({
         ...base,
         type,
         assetId: CARRIES[type].asset ? 'a1' : '',
+        amount: amountOf(type, base.amount),
         quantity: CARRIES[type].quantity ? '10' : '',
         note: 'Звірено з випискою',
       });
@@ -767,5 +785,77 @@ describe('the withholding and the note at the form door', () => {
       expect('note' in parsed && parsed.note === '', String(note)).toBe(false);
     }
     expect(transactionSchema('uk').parse({ ...base, note: '  Звірено  ' }).note).toBe('Звірено');
+  });
+});
+
+describe('a gift at the form door', () => {
+  const gift = {
+    date: '2026-08-12',
+    type: 'gift' as const,
+    assetId: 'a1',
+    amount: '',
+    quantity: '35',
+  };
+  const issuesOf = (r: { success: boolean; error?: { issues: { path: PropertyKey[] }[] } }) =>
+    r.error?.issues.map((i) => i.path.join('.')) ?? [];
+
+  it('parses with a blank amount, a quantity and an asset, and keeps no amount', () => {
+    const parsed = transactionSchema('uk').safeParse(gift);
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(parsed.data.amount).toBeUndefined();
+    expect(parsed.data.quantity).toBe(35);
+    expect(parsed.data.assetId).toBe('a1');
+  });
+
+  it('reads the quantity in the language, a gift being typed with the same grammar', () => {
+    const uk = transactionSchema('uk').parse({ ...gift, quantity: '35,5' });
+    const en = transactionSchema('en').parse({ ...gift, quantity: '35.5' });
+    expect([uk.quantity, en.quantity]).toEqual([35.5, 35.5]);
+  });
+
+  it('refuses a typed amount: the build values a gift, nobody types its price', () => {
+    for (const [lang, amount] of [
+      ['uk', '407,75'],
+      ['en', '407.75'],
+    ] as const) {
+      const bad = transactionSchema(lang).safeParse({ ...gift, amount });
+      expect(bad.success, lang).toBe(false);
+      expect(issuesOf(bad), lang).toContain('amount');
+    }
+  });
+
+  it('refuses a missing quantity, which a gift cannot lack', () => {
+    const bad = transactionSchema('uk').safeParse({ ...gift, quantity: '' });
+    expect(bad.success).toBe(false);
+    expect(issuesOf(bad)).toContain('quantity');
+  });
+
+  it('refuses a withholding: the units arrive as they were received', () => {
+    const bad = transactionSchema('uk').safeParse({ ...gift, taxWithheld: '5' });
+    expect(bad.success).toBe(false);
+    expect(issuesOf(bad)).toContain('taxWithheld');
+  });
+
+  it('refuses a missing asset', () => {
+    const bad = transactionSchema('uk').safeParse({ ...gift, assetId: '' });
+    expect(bad.success).toBe(false);
+    expect(issuesOf(bad)).toContain('assetId');
+  });
+
+  it('leaves every other type refusing a blank amount', () => {
+    // Only the gift is priced by the build; a blank amount elsewhere is still a missing number.
+    for (const type of everyType) {
+      if (type === 'gift') continue;
+      const bad = transactionSchema('uk').safeParse({
+        date: gift.date,
+        type,
+        assetId: CARRIES[type].asset ? 'a1' : '',
+        amount: '',
+        quantity: CARRIES[type].quantity ? '10' : '',
+      });
+      expect(bad.success, type).toBe(false);
+      expect(issuesOf(bad), type).toContain('amount');
+    }
   });
 });

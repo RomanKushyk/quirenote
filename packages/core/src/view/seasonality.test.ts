@@ -519,3 +519,70 @@ describe('A42 — /seasonality under the window: one series moves, the other can
     expect(anchorAssetGrowth(falling, 'reit')).toBeUndefined();
   });
 });
+
+// A gift is received units, not a payout: no day or month of the screen gains a bar for it, and no card
+// names it. The expected bars are left out, since held units are paid on and may move a projection.
+describe('seasonalityView with a gift in the ledger', () => {
+  const gift: Transaction = {
+    id: 'g1',
+    date: '2026-06-15',
+    type: 'gift',
+    assetId: SEED_ASSETS[0].id,
+    quantity: 10,
+    amount: 500,
+  };
+  const viewOf = (transactions: Transaction[], period: PeriodOption) =>
+    seasonalityView({
+      assets: SEED_ASSETS,
+      snapshots: buildSeedSnapshots(),
+      transactions,
+      period,
+    });
+  const received = (v: ReturnType<typeof viewOf>) => ({
+    days: v.days.map(({ day, actual, actualByAsset }) => ({ day, actual, actualByAsset })),
+    months: v.months.map(({ month, actual, actualByAsset }) => ({ month, actual, actualByAsset })),
+    anchor: v.anchor?.day,
+    anchorAsset: v.anchorAsset?.id,
+    anchorGrowth: v.anchorGrowth,
+    quiet: v.quiet,
+  });
+
+  it.each(PERIOD_OPTIONS)('reads the bars and the cards the payouts alone give (%s)', (period) => {
+    expect(received(viewOf([...SEED_TRANSACTIONS, gift], period))).toEqual(
+      received(viewOf(SEED_TRANSACTIONS, period)),
+    );
+  });
+
+  it('keeps the bars an estimated coupon is expected in, when no price values the gift', () => {
+    const assets = SEED_ASSETS.map((a) =>
+      a.id === 'ovdp8976' ? { ...a, couponAmount: undefined, couponRatePct: undefined } : a,
+    );
+    const expected = (rows: Transaction[]) => {
+      const v = seasonalityView({
+        assets,
+        snapshots: buildSeedSnapshots(),
+        transactions: [...SEED_TRANSACTIONS, ...rows],
+        period: 'all',
+      });
+      return [v.days, v.months].map((bars) =>
+        bars.flatMap((b) => b.expectedByAsset.filter((e) => e.assetId === 'ovdp8976')),
+      );
+    };
+    const before = expected([]);
+    for (const bars of before) expect(bars.length).toBeGreaterThan(0);
+    const bare: Transaction = {
+      id: 'g2',
+      date: '2026-02-04',
+      type: 'gift',
+      assetId: 'ovdp8976',
+      quantity: 1,
+    };
+    expect(expected([bare])).toEqual(before);
+  });
+
+  it('gives its day no actual bar', () => {
+    const day15 = viewOf([...SEED_TRANSACTIONS, gift], 'all').days.find((d) => d.day === 15)!;
+    expect(day15.actual).toBe(0);
+    expect(day15.actualByAsset).toEqual([]);
+  });
+});

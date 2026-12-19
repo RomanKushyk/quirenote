@@ -135,7 +135,7 @@ describe('K2 on the figures drawn today', () => {
     const ov = uk.analytics.overview;
     expectK2(await heroFigure(), f.signedMoney(o.totalReturn.uah!));
     expectK2(await valueOf(ov.capitalGain), f.signedMoney(o.net.uah!));
-    expectK2(await valueOf(ov.incomeReceived), f.money(o.incomeNet.total));
+    expectK2(await valueOf(ov.incomeReceived), f.money(o.incomeNet.total!));
     expectK2(await valueOf(ov.depositedReinvested), f.moneyWhole(o.deposited));
     expectK2(await valueOf(ov.freeCash), f.money(o.cash));
   });

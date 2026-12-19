@@ -361,7 +361,8 @@ export const transaction = pgTable(
     accountId: uuid('account_id').notNull(),
     date: date().notNull(),
     type: text().notNull(),
-    amount: numeric().notNull(),
+    // NULL for a gift, whose units arrive with no price, and for nothing else: `transaction_amount_ck`.
+    amount: numeric(),
     // NULL for portfolio-level rows (deposit / withdrawal), never ''.
     // Enforced below, in both directions.
     assetId: uuid('asset_id'),
@@ -384,8 +385,8 @@ export const transaction = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   },
   (t) => [
-    // The SPEC's eight names. The app's `dividend_accrual` is rejected on
-    // purpose until the migration maps it to `dividend_payout`.
+    // The SPEC's names, and `gift`, which `022` carries to the clusters. The app's
+    // `dividend_accrual` is rejected on purpose until the migration maps it to `dividend_payout`.
     //
     // `tax` LEFT on the redesign: a withholding is a field on the payout it was
     // taken from, never a row of its own. The self-referential key that was to
@@ -395,9 +396,13 @@ export const transaction = pgTable(
     check(
       'transaction_type_ck',
       sql`${t.type} IN ('deposit', 'withdrawal', 'buy', 'sell', 'dividend_payout',
-        'interest_payout', 'reinvest', 'redemption')`,
+        'interest_payout', 'reinvest', 'redemption', 'gift')`,
     ),
-    check('transaction_amount_ck', sql`${t.amount} > 0`),
+    // `IS NOT NULL` is spelled out: a CHECK passes on NULL, so `> 0` alone would admit a buy with none.
+    check(
+      'transaction_amount_ck',
+      sql`(${t.type} = 'gift' AND ${t.amount} IS NULL) OR (${t.type} <> 'gift' AND ${t.amount} IS NOT NULL AND ${t.amount} > 0)`,
+    ),
     // A negative quantity would flip a position movement independently of
     // `type`, and nothing else records units.
     check('transaction_quantity_sign_ck', sql`${t.quantity} IS NULL OR ${t.quantity} > 0`),
@@ -410,7 +415,7 @@ export const transaction = pgTable(
     // was true until there were no legacy rows to carry.
     check(
       'transaction_quantity_absent_ck',
-      sql`${t.type} IN ('buy', 'sell', 'reinvest', 'redemption') OR ${t.quantity} IS NULL`,
+      sql`${t.type} IN ('buy', 'sell', 'reinvest', 'redemption', 'gift') OR ${t.quantity} IS NULL`,
     ),
     // THE CONVERSE (D125). A row that moves a position must state its count.
     //
@@ -430,7 +435,7 @@ export const transaction = pgTable(
     // nothing and says nothing about why.
     check(
       'transaction_quantity_required_ck',
-      sql`${t.type} NOT IN ('buy', 'sell', 'reinvest', 'redemption') OR ${t.quantity} IS NOT NULL`,
+      sql`${t.type} NOT IN ('buy', 'sell', 'reinvest', 'redemption', 'gift') OR ${t.quantity} IS NOT NULL`,
     ),
     // THE PRICE TAKES THE SAME RULE AS THE COUNT. It is the other half of one
     // fact — what a position movement cost per unit — and the app enforces both
@@ -488,9 +493,9 @@ export const transaction = pgTable(
     // what keeps a withholding attributable. They used to leave a gap on
     // purpose: a biconditional would have forced an asset onto every `tax`
     // row, and the spec wanted one only where the tax related to a payout. With
-    // that type retired there are eight types, two must name NO asset and six
-    // must name one, and across the eight the two rules ARE the biconditional —
-    // no type is left to judgement for the first time.
+    // that type retired, two types must name NO asset and every other must name
+    // one, so across them the two rules ARE the biconditional — no type is left
+    // to judgement.
     //
     // THE WIDENING IS NOT COSMETIC. Taxes are attributed by the row's OWN asset
     // (`sumByAsset` keys on it), so a payout naming none would put its
@@ -523,7 +528,7 @@ export const transaction = pgTable(
     check(
       'transaction_asset_present_ck',
       sql`${t.type} NOT IN ('buy', 'sell', 'reinvest', 'redemption', 'dividend_payout',
-        'interest_payout') OR ${t.assetId} IS NOT NULL`,
+        'interest_payout', 'gift') OR ${t.assetId} IS NOT NULL`,
     ),
     primaryKey({ columns: [t.userId, t.id] }), // contract 3
     // The ledger in date order for one user. On DSQL, promotion adds ASYNC and

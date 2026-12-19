@@ -5,30 +5,16 @@
 // IT LIVES ON THIS SIDE OF THE SEAM, not in the package, and that is the whole reason the
 // package can state it imports nothing but itself: the edge runs one way only. Here it is an
 // ordinary infra test reaching for the domain layer, like every other one.
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { getTableColumns } from 'drizzle-orm';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { REPO } from '../../src/repo-root';
 import { asset } from '../schema/user';
 import { userDb } from './__fixtures__/pglite';
 import { COLOR_KEYS } from '@quirenote/core/colors';
 import type { Asset, TxType } from '@quirenote/core/types';
 import type { PGlite } from '@electric-sql/pglite';
 
-// From THIS file, never from `process.cwd()` — a cwd-relative read is a silent pass the
-// moment anything runs vitest from somewhere else.
-const SQL = readFileSync(join(REPO, 'infra/migrations/003_user_schema.sql'), 'utf8');
-
-/** The quoted values inside a named `CHECK (... IN (...))` in the generated SQL. */
-function checkValues(constraint: string): string[] {
-  const m = new RegExp(`"?${constraint}"?[^(]*CHECK\\s*\\([^)]*IN\\s*\\(([^)]*)\\)`, 'i').exec(SQL);
-  if (!m) throw new Error(`no CHECK named ${constraint} in the generated SQL`);
-  return [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
-}
-
 // Every TxType must name its spec counterpart. `Record<TxType, …>` is the point:
-// adding a ninth type to core/types.ts fails the BUILD here, before this test can
+// adding a tenth type to core/types.ts fails the BUILD here, before this test can
 // quietly compare two sets that both forgot it. REMOVING one fails here too, which
 // is what coupled the retirement of `tax` to the DDL.
 const SPEC_NAME = {
@@ -40,6 +26,7 @@ const SPEC_NAME = {
   interest_payout: 'interest_payout',
   reinvest: 'reinvest',
   redemption: 'redemption',
+  gift: 'gift',
 } satisfies Record<TxType, string>;
 
 // The keys of T that are NOT optional — TS includes `undefined` in `T[K]` for an
@@ -71,8 +58,16 @@ describe('the schema agrees with the app model', () => {
     db = await userDb();
   });
 
-  it('accepts every TxType the app can produce, under the spec name', () => {
-    expect(new Set(checkValues('transaction_type_ck'))).toEqual(new Set(Object.values(SPEC_NAME)));
+  // The check as migrated, read from the catalogue: `003` is frozen and later files widen it, so its
+  // text names only the types it was written for.
+  it('accepts every TxType the app can produce, under the spec name', async () => {
+    const { rows } = await db.query<{ def: string }>(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+        WHERE conname = 'transaction_type_ck'`,
+    );
+    expect(rows).toHaveLength(1);
+    const values = [...rows[0].def.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(new Set(values)).toEqual(new Set(Object.values(SPEC_NAME)));
   });
 
   it('makes required app fields NOT NULL', () => {

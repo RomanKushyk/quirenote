@@ -32,7 +32,8 @@ export interface CapitalCard {
   pct: string | undefined;
   /** The same total in the OTHER currency, formatted. */
   counter: string | undefined;
-  /** The raw net percentage, so a light surface can paint it by sign. */
+  /** The raw net percentage, so a light surface can paint it by sign: `undefined` beside a `pct` of
+   *  «—» while a gift's cost is unknown. */
   net: number | undefined;
 }
 
@@ -57,18 +58,19 @@ export function useCapitalCard(): CapitalCard {
   }
   const parts = currency === 'UAH' ? f.moneyWholeParts(tweened) : f.moneyParts(tweened, 'USD');
   const value = joined(parts);
+  const pct = f.pct(kpis.net.pct ?? NaN);
   return currency === 'UAH'
     ? {
         value,
         parts,
-        pct: f.pct(kpis.net.pct),
+        pct,
         counter: f.money(usdTotal, 'USD'),
         net: kpis.net.pct,
       }
     : {
         value,
         parts,
-        pct: f.pct(kpis.net.pct),
+        pct,
         counter: f.money(total),
         net: kpis.net.pct,
       };

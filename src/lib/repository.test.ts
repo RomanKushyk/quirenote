@@ -207,7 +207,7 @@ describe('export → erase → import round-trip', () => {
     const kpis = headlineKpis(days, after.transactions);
     expect(kpis.total).toBeCloseTo(149016.36, 2);
     expect(kpis.net.uah).toBeCloseTo(4452.61, 2);
-    expect(kpis.net.pct * 100).toBeCloseTo(3.08, 2);
+    expect(kpis.net.pct! * 100).toBeCloseTo(3.08, 2);
     expect(headlineTotal(days, after.transactions)).toBeCloseTo(149016.36, 2);
   });
 

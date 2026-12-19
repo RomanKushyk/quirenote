@@ -3,11 +3,13 @@
 import {
   carriesWithholding,
   isPayout,
+  isRowOf,
   movesPosition,
   PAYOUT_TYPES,
   unitDelta,
   unnamedType,
   type Asset,
+  type PaidType,
   type Snapshot,
   type Transaction,
 } from './types';
@@ -241,16 +243,37 @@ export function totalCapital(s: Snapshot, txs: Transaction[]): number {
   return headlineTotalAsOf([s], txs, s.date);
 }
 
-function sumByAsset(txs: Transaction[], types: readonly Transaction['type'][]) {
+function sumByAsset(txs: Transaction[], types: readonly PaidType[]) {
   const out: Record<string, number> = {};
   for (const t of txs) {
-    if (types.includes(t.type)) out[t.assetId] = (out[t.assetId] ?? 0) + t.amount;
+    if (isRowOf(t, types)) out[t.assetId] = (out[t.assetId] ?? 0) + t.amount;
   }
   return out;
 }
 
+/** The assets with a gift no price values: what their units cost is unknown. */
+export function unvaluedGifts(txs: Transaction[]): Set<string> {
+  return new Set(
+    txs.filter((t) => t.type === 'gift' && t.amount === undefined).map((t) => t.assetId),
+  );
+}
+
+/** What is known to have gone into each asset, a gift at its value on the day it came in: an
+ *  estimate's base, which a gift with no value leaves short rather than empty. */
+export function knownInvestedByAsset(txs: Transaction[]): Record<string, number> {
+  const out = sumByAsset(txs, ['buy', 'reinvest']);
+  for (const t of txs) {
+    if (t.type === 'gift') out[t.assetId] = (out[t.assetId] ?? 0) + (t.amount ?? 0);
+  }
+  return out;
+}
+
+/** What went into each asset. One with an unvalued gift has no key: its cost is unknown, never 0
+ *  (*Metric families and windows*). */
 export function investedByAsset(txs: Transaction[]): Record<string, number> {
-  return sumByAsset(txs, ['buy', 'reinvest']);
+  const out = knownInvestedByAsset(txs);
+  for (const id of unvaluedGifts(txs)) delete out[id];
+  return out;
 }
 
 /**
@@ -262,7 +285,8 @@ export function purchaseUnitPrice(
   assetId: string,
 ): { price: number; date: string } | undefined {
   const buys = txs
-    .filter((t) => t.assetId === assetId && t.type === 'buy' && t.quantity !== undefined)
+    .filter((t) => isRowOf(t, ['buy']))
+    .filter((t) => t.assetId === assetId && t.quantity !== undefined)
     .sort((a, b) => a.date.localeCompare(b.date));
   const first = buys[0];
   if (first === undefined) return undefined;
@@ -354,7 +378,7 @@ export function reinvestedTotal(txs: Transaction[]): number {
 }
 
 export function depositedTotal(txs: Transaction[]): number {
-  return txs.filter((t) => t.type === 'deposit').reduce((a, t) => a + t.amount, 0);
+  return sumWhere(txs, ['deposit']);
 }
 
 /** `sold` is not cosmetic: a closed position leaves `values` while its basis
@@ -368,6 +392,17 @@ export function netResult(
   const i = Object.values(invested).reduce((a, b) => a + b, 0);
   const uah = v + sold - i;
   return { uah, pct: i === 0 ? 0 : uah / i };
+}
+
+/** The whole ledger's capital gain, absent while any gift's cost is unknown: a sum with an unknown
+ *  part is unknown (*Metric families and windows*). */
+export function ledgerGain(
+  values: Record<string, number>,
+  txs: Transaction[],
+): { uah: number | undefined; pct: number | undefined } {
+  return unvaluedGifts(txs).size > 0
+    ? { uah: undefined, pct: undefined }
+    : netResult(values, investedByAsset(txs), soldNet(txs));
 }
 
 export function yieldSinceStart(value: number, invested: number): number {
@@ -424,10 +459,10 @@ export function topUpAmount(value: number, targetPct: number, total: number): nu
 export function headlineKpis(
   snaps: Snapshot[],
   txs: Transaction[],
-): { total: number; net: { uah: number; pct: number } } {
+): { total: number; net: ReturnType<typeof ledgerGain> } {
   return {
     total: headlineTotal(snaps, txs),
-    net: netResult(heldQuotesAsOf(snaps, txs), investedByAsset(txs), soldNet(txs)),
+    net: ledgerGain(heldQuotesAsOf(snaps, txs), txs),
   };
 }
 
@@ -450,8 +485,8 @@ export function incomeReceived(txs: Transaction[]): {
 // rather than replacing them. Every *Pct returns a FRACTION and a zero
 // denominator returns null, never NaN. docs/reference/FORMULA-AUDIT.md
 
-const sumWhere = (txs: Transaction[], types: readonly Transaction['type'][]) =>
-  txs.reduce((s, t) => (types.includes(t.type) ? s + t.amount : s), 0);
+const sumWhere = (txs: Transaction[], types: readonly PaidType[]) =>
+  txs.reduce((s, t) => (isRowOf(t, types) ? s + t.amount : s), 0);
 
 export function investedOwnByAsset(txs: Transaction[]): Record<string, number> {
   return sumByAsset(txs, ['buy']);
@@ -603,9 +638,10 @@ function externalFlowAmount(t: Transaction): number | null {
     case 'dividend_accrual':
     case 'interest_payout':
     case 'reinvest':
+    case 'gift':
       return null;
     default:
-      return unnamedType(t.type, null);
+      return unnamedType(t, null);
   }
 }
 
@@ -643,9 +679,10 @@ export function netDeposits(txs: Transaction[]): number {
       case 'dividend_accrual':
       case 'interest_payout':
       case 'reinvest':
+      case 'gift':
         return s;
       default:
-        return unnamedType(t.type, s);
+        return unnamedType(t, s);
     }
   }, 0);
 }
@@ -670,7 +707,7 @@ export function incomeReceivedNet(txs: Transaction[]): {
   let coupons = 0;
   let taxes = 0;
   for (const t of txs) {
-    if (!isPayout(t.type)) continue;
+    if (!isRowOf(t, PAYOUT_TYPES)) continue;
     const net = t.amount - (t.taxWithheld ?? 0);
     if (t.type === 'dividend_accrual') dividends += net;
     else coupons += net;
@@ -681,7 +718,7 @@ export function incomeReceivedNet(txs: Transaction[]): {
 
 /**
  * Free cash on a date: the ledger’s signed sum up to it, and nothing stored
- * (*Metric families and windows*). Every row crosses the account, so there is no
+ * (*Metric families and windows*). Every row but a gift crosses the account, so there is no
  * exclusion left — a payout CREDITS `amount − coalesce(taxWithheld, 0)` and a
  * reinvest DEBITS its own amount, which is what makes a payout and a reinvest of
  * UNEQUAL size reportable where two exclusions could only ever net them to zero.
@@ -695,7 +732,7 @@ export function incomeReceivedNet(txs: Transaction[]): {
  * valued the day before it opens counts each row exactly once.
  */
 export function freeCashFromLedger(txs: Transaction[], asOf?: string): number {
-  // The `default:` arm takes `never`, so a ninth type fails to COMPILE here — one
+  // The `default:` arm takes `never`, so a tenth type fails to COMPILE here — one
   // that slid past would be a zero nobody chose.
   return txs.reduce((s, t): number => {
     if (asOf !== undefined && t.date > asOf) return s;
@@ -713,8 +750,11 @@ export function freeCashFromLedger(txs: Transaction[], asOf?: string): number {
       case 'dividend_accrual':
       case 'interest_payout':
         return s + t.amount - (t.taxWithheld ?? 0);
+      // Units came in and no cash moved.
+      case 'gift':
+        return s;
       default:
-        return unnamedType(t.type, s);
+        return unnamedType(t, s);
     }
   }, 0);
 }

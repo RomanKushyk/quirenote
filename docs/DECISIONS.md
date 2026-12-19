@@ -114,7 +114,7 @@ write and `GET /me` the read (*Cloud target*); and the sanitiser of those fields
 rule for each, is core's (`settings.ts`), so both sides run it: the server on a write and on the
 read `GET /me` serves, and the app's `migrateSettings` for the account's ten. The backup's `settings` member is the default currency alone, with no per-device field and no
 rate: a restore the person opts into sets it as any other change of it does.
-The JSON backup envelope is format 19: it names no dataset, no database version and no rate, an asset's
+The JSON backup envelope is format 20: it names no dataset, no database version and no rate, an asset's
 colour key is its ordinal slot, `c1` to `c8`, and it refuses a newer, an
 older and an unreadable version, A `__proto__` KEY in any object the schemas read — the envelope, settings, a row, its
 `inzhur` — and AN ASSET ID THAT IS ANY OWN PROPERTY NAME OF `Object.prototype`
@@ -148,7 +148,8 @@ database version and then the rate from the envelope each bumped it: a file that
 an older build's. A colour key names a slot, never a holding (*Design pipeline*), so a file whose
 keys name holdings is format 16's, and format 17's reader stopped at `c4`; widening the keys is a
 reader change, so format 18 refuses both as older and never migrates either; format 18's reader
-refused a sell's withholding, so format 19 refuses a format-18 file as older, never migrated.
+refused a sell's withholding and format 19's a gift, so format 20 refuses both files as older,
+never migrated.
 A strict reader needs a strict writer, so the file is read back through the parser before it is
 saved and a download that fails it is shut, both destructive dialogs' backup and the import's
 safety backup with it. The export is terminal, the server the only truth and the file there to be
@@ -413,7 +414,19 @@ cash AT A DATE is the ledger's signed sum up to it, a payout or a sell contribut
 the payout or the sell it was taken from, never a row of its own: taxes paid count both, the payout
 figures read the payouts' own withholding alone, and `/yield`'s capital gain, total return, XIRR and
 curve, Overview's capital card, `/portfolio`'s capital gain in ₴ per row and in its Total, and the
-sidebar's capital line count a sell's proceeds net of it, while the sold amount stays gross. Nothing bounds free cash, so a share is taken
+sidebar's capital line count a sell's proceeds net of it, while the sold amount stays gross. A GIFT
+is units in with no cash moved: the row stores its asset and its quantity and no amount, and the
+build values it at the asset's price on its day, carried as any price is, times the units. That value is
+income, beside the payouts and no payout itself, so Payouts, Seasonality, cash yield and taxes paid
+leave it out; it is the units' cost too, in the invested sum and the capital gain, and it is no
+deposit, so the total return and the XIRR meet it only as units that came in for nothing. Overview's
+income tile counts it and names it where the period holds one. With no price on or before its day the
+value is unknown, and whatever is made of it is ABSENT, never 0: the asset's cost and capital gain,
+the portfolio's, and a period's income, while the total return stands, and a
+coupon projected from the cost runs on the part that is known; the quotes form's accrual, which reads
+the rows as stored, runs on what was paid. A late start's gift up to
+its first quote is inside that quote's value, so it is no income as well, and where no quote comes it
+moves nothing in the window, as a buy there does not. Nothing bounds free cash, so a share is taken
 only of a USABLE total, positive and finite, only while free cash is at or above zero, and only of a
 value at or above zero; otherwise it is ABSENT and renders «—» with the accessible name "cannot be computed", and the rebalance plan
 proposes nothing. Free cash below zero or unreadable carries a `warn` warning on every screen
@@ -432,7 +445,12 @@ preview read every row.
 makes the full history collapse onto its unwindowed twin. The net return's series starts on that
 day because the change is valued from it: Ghostfolio subtracts its range's first day from every
 point, and Portfolio Performance starts a period at the end of its first day. External flows are
-not performance (GIPS Handbook 1.A.35), so a deposit or a buy moves neither of its layers. A late start reads its opening off a price
+not performance (GIPS Handbook 1.A.35), so a deposit or a buy moves neither of its layers. A gift
+moves both: it is the owner's without being the owner's money, and one figure as income and as cost is
+what keeps net return = capital gain + income, as CoinLedger reads free units as income at their
+market value on receipt. A cost read as 0 would print the whole gift as a capital gain, and a total that
+left the asset out would not be its value less its cost; Baird calculates no gain where the cost basis is
+missing. A late start reads its opening off a price
 the store holds, as Morningstar starts a fund's return at its first priced month and MSCI includes a
 security at its first close, and Portfolio Performance counts a security delivered in as a cash flow
 beside the deposits: a later price carried back, or the purchase price, values a day no

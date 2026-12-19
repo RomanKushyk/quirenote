@@ -44,6 +44,7 @@ const MOUNTS = [
   'src/screens/dialog-focus.test.tsx',
   'src/screens/dialog-order.test.tsx',
   'src/screens/empty-account.test.tsx',
+  'src/screens/gift-figures.test.tsx',
   'src/screens/ledger-delete-coupon.test.tsx',
   'src/screens/ledger-table.test.tsx',
   'src/screens/overview-day.test.tsx',

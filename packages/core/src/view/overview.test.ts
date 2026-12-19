@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { buildSeedSnapshots, SEED_ASSETS, SEED_TRANSACTIONS } from '../seed';
 import { headlineTotalAsOf, incomeReceivedNet, netDeposits } from '../derive';
 import { PERIOD_OPTIONS } from '../period';
 import type { Asset, Transaction } from '../types';
-import { rebuildSnapshots, type PriceRow } from '../valuation';
+import { rebuildSnapshots, valuedGifts, type PriceRow } from '../valuation';
 import { xirr, type CashFlow } from '../xirr';
 import type { ClockInput, LedgerInput } from './input';
 import {
@@ -669,12 +669,16 @@ function expectSeedSeries(
     const s = seed.get(p.date);
     expect(s, `${p.date} is a seed day`).toBeDefined();
     expect(p.netReturn, `${p.date} net return`).toBeCloseTo(s!.netReturn + lift(p.date), 2);
-    expect(p.income, `${p.date} income`).toBeCloseTo(s!.income + lift(p.date), 2);
+    expect(p.income, `${p.date} income`).toBeCloseTo(s!.income! + lift(p.date), 2);
   }
 }
 
-// The net return is the capital gain up to the day plus the income after tax, and the close is the
-// printed figure: the same identity overview-series.test.ts holds every ledger to.
+// What gifts received count as income, in the rows given.
+const giftsIn = (rows: Transaction[]) =>
+  rows.filter((t) => t.type === 'gift').reduce((sum, t) => sum + (t.amount ?? 0), 0);
+
+// The net return is the capital gain up to the day plus the income after tax and the gifts received,
+// and the close is the printed figure: the same identity overview-series.test.ts holds every ledger to.
 function expectIdentity(l: Ledger, v: OverviewView): void {
   const w = v.window!;
   const series = seriesOf(v);
@@ -685,15 +689,16 @@ function expectIdentity(l: Ledger, v: OverviewView): void {
       txs,
       { from: w.from, to: p.date, clamped: false },
     ).uah!;
-    const income = incomeReceivedNet(txs.filter((t) => t.date >= w.from)).total;
+    const inside = txs.filter((t) => t.date >= w.from);
+    const income = incomeReceivedNet(inside).total + giftsIn(inside);
     expect(p.netReturn, `${p.date} net return`).toBeCloseTo(gain + income, 2);
     expect(p.income, `${p.date} income`).toBeCloseTo(income, 2);
   }
   const last = series.at(-1)!;
   expect(last.netReturn, 'the last point is the printed figure').toBeCloseTo(v.totalReturn.uah!, 2);
-  expect(last.income, 'the last point’s income is the tile’s').toBeCloseTo(v.incomeNet.total, 2);
+  expect(last.income, 'the last point’s income is the tile’s').toBeCloseTo(v.incomeNet.total!, 2);
   expect(last.netReturn, 'the last point is the gain plus the income').toBeCloseTo(
-    v.net.uah! + v.incomeNet.total,
+    v.net.uah! + v.incomeNet.total!,
     2,
   );
 }
@@ -837,7 +842,7 @@ describe('the XIRR over a late position', () => {
       t.date >= '2026-06-27' &&
       t.date <= '2026-07-27' &&
       (t.type === 'deposit' || t.type === 'withdrawal'),
-  ).map((t): CashFlow => ({ date: t.date, amount: t.type === 'deposit' ? -t.amount : t.amount }));
+  ).map((t): CashFlow => ({ date: t.date, amount: t.type === 'deposit' ? -t.amount! : t.amount! }));
   // The position's value at its first quote comes in on the day given.
   const flows = (joinedOn: string): CashFlow[] => [
     {
@@ -900,7 +905,7 @@ describe('a payout from the late position before its first quote', () => {
   const v = month(ledger);
 
   it('counts as income: the income tile rises by its 90 after tax', () => {
-    expect(v.incomeNet.total).toBeCloseTo(seedMonth.incomeNet.total + 90, 2);
+    expect(v.incomeNet.total!).toBeCloseTo(seedMonth.incomeNet.total! + 90, 2);
   });
 
   it('raises the net return by those 90 on top of the move after the first quote', () => {
@@ -1009,5 +1014,287 @@ describe('a position quoted on the eve is not late', () => {
 
   it('counts in the capital gain the whole move since its last quote before the window', () => {
     expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + move, 2);
+  });
+});
+
+// A gift is received on its day: the units' value at that day's quote is income, and the same figure is
+// their cost. A composer reads the ledger as the build serves it, each gift valued at its day's quote
+// or left with no amount where no quote stands on or before the day.
+function servedOf(rows: Transaction[], prices: PriceRow[]): Ledger {
+  const l = ledgerOf(rows, prices);
+  const transactions = valuedGifts(l.transactions, {
+    user: [...SEED_PRICES, ...prices],
+    archive: [],
+  });
+  return { ...l, transactions };
+}
+
+const giftOf = (id: string, date: string, quantity: number): Transaction => ({
+  id,
+  date,
+  type: 'gift',
+  assetId: LATE,
+  quantity,
+});
+
+describe('a position opened inside the period by a gift', () => {
+  const gift = giftOf('g-open', '2026-07-10', 100);
+  // Built when the suite runs, so a missing `valuedGifts` fails these cases and not the whole file.
+  let ledger: Ledger;
+  let v: OverviewView;
+  beforeAll(() => {
+    ledger = servedOf([gift], [quote('2026-07-10', 10), quote('2026-07-27', 10.5)]);
+    v = month(ledger);
+  });
+  // 100 units: received at 10 on the day, quoted at 10,5 at the close.
+  const received = 100 * 10;
+  const worth = 100 * 10.5;
+
+  it('adds its whole value to the total return: received, not deposited', () => {
+    expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + worth, 2);
+  });
+
+  it('leaves the external capital the total return is measured against where it was', () => {
+    const returnBasis = seedMonth.totalReturn.uah! / seedMonth.totalReturn.roi!;
+    expect(v.totalReturn.roi!).toBeCloseTo((seedMonth.totalReturn.uah! + worth) / returnBasis, 6);
+  });
+
+  it('adds to the capital gain only the move since its day', () => {
+    expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + (worth - received), 2);
+  });
+
+  it('names the gift in the income tile, which counts it with the payouts after tax', () => {
+    expect(v.incomeNet.gifts).toBeCloseTo(received, 2);
+    expect(v.incomeNet.total!).toBeCloseTo(seedMonth.incomeNet.total! + received, 2);
+    expect(v.incomeNet.dividends).toBeCloseTo(seedMonth.incomeNet.dividends, 2);
+    expect(v.incomeNet.coupons).toBeCloseTo(seedMonth.incomeNet.coupons, 2);
+  });
+
+  it('is no payout: the gross income stays the seed’s', () => {
+    expect(v.income).toEqual(seedMonth.income);
+  });
+
+  it('names no gift on a period that holds none', () => {
+    expect(Object.hasOwn(seedMonth.incomeNet, 'gifts')).toBe(false);
+    const before = servedOf(
+      [giftOf('g-before', '2026-05-10', 100)],
+      [quote('2026-05-10', 10), quote('2026-07-27', 10.5)],
+    );
+    const inMonth = month(before);
+    expect(Object.hasOwn(inMonth.incomeNet, 'gifts')).toBe(false);
+    expect(inMonth.incomeNet.total!).toBeCloseTo(seedMonth.incomeNet.total!, 2);
+    // Held on the eve and quoted there, so only its move inside the period counts.
+    expect(inMonth.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + 100 * 0.5, 2);
+    expect(inMonth.net.uah!).toBeCloseTo(seedMonth.net.uah! + 100 * 0.5, 2);
+  });
+
+  it('counts at the full history too, named and in the return', () => {
+    const seedAll = overviewView({ ...ledgerOf([], []), period: 'all' });
+    const all = overviewView({ ...ledger, period: 'all' });
+    expect(all.incomeNet.gifts).toBeCloseTo(received, 2);
+    expect(all.totalReturn.uah!).toBeCloseTo(seedAll.totalReturn.uah! + worth, 2);
+    expect(all.net.uah!).toBeCloseTo(seedAll.net.uah! + (worth - received), 2);
+  });
+
+  it('lifts both layers of the chart by the value received from its day, and the close by the move', () => {
+    expectSeedSeries(v, '2026-07-26', (day) => (day >= gift.date ? received : 0));
+    const last = seriesOf(v).at(-1)!;
+    const seedLast = seriesOf(seedMonth).at(-1)!;
+    expect(last.netReturn).toBeCloseTo(seedLast.netReturn + worth, 2);
+    expect(last.income!).toBeCloseTo(seedLast.income! + received, 2);
+  });
+
+  it('keeps net return equal to capital gain plus income and gifts at every point', () => {
+    expectIdentity(ledger, v);
+  });
+
+  it('puts the gift in no flow of the money-weighted return: the terminal value carries it', () => {
+    const external = ledger.transactions
+      .filter(
+        (t) =>
+          t.date >= '2026-06-27' &&
+          t.date <= '2026-07-27' &&
+          (t.type === 'deposit' || t.type === 'withdrawal'),
+      )
+      .map((t): CashFlow => ({
+        date: t.date,
+        amount: t.type === 'deposit' ? -t.amount! : t.amount!,
+      }));
+    const flows: CashFlow[] = [
+      {
+        date: '2026-06-27',
+        amount: -headlineTotalAsOf(ledger.snapshots, ledger.transactions, '2026-06-26'),
+      },
+      ...external,
+      {
+        date: '2026-07-27',
+        amount: headlineTotalAsOf(ledger.snapshots, ledger.transactions, '2026-07-27'),
+      },
+    ];
+    expect(v.portfolioXirr!).toBeCloseTo(xirr(flows)!, 8);
+  });
+});
+
+describe('a gift in the period that no quote values', () => {
+  // The first quote stands ten days after the gift, so its value on its day is unknown.
+  const gift = giftOf('g-bare', '2026-07-10', 100);
+  let v: OverviewView;
+  beforeAll(() => {
+    v = month(servedOf([gift], [quote('2026-07-20', 10.2), quote('2026-07-27', 10.5)]));
+  });
+
+  it('leaves the income tile’s total absent, never the payouts alone', () => {
+    expect(v.incomeNet.total).toBeNull();
+    // Named all the same: the period does hold a gift, and its value is unknown.
+    expect(v.incomeNet.gifts).toBeNull();
+  });
+
+  it('leaves the capital gain absent, both the figure and its percentage', () => {
+    expect(v.net).toEqual({ uah: null, pct: null });
+  });
+
+  it('keeps the total return, which needs no cost: the units’ worth over the external capital', () => {
+    expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + 100 * 10.5, 2);
+    expect(v.totalReturn.roi).not.toBeNull();
+  });
+
+  it('keeps the chart the seed’s before the gift, and reads no income from its day on', () => {
+    expectSeedSeries(v, '2026-07-09');
+    const series = seriesOf(v);
+    const from = series.filter((p) => p.date >= gift.date);
+    expect(from.length, 'points from the gift’s day').toBeGreaterThan(3);
+    for (const p of from) expect(p.income, `${p.date} income`).toBeNull();
+    for (const p of series) {
+      expect(Number.isFinite(p.netReturn), `${p.date} net return`).toBe(true);
+    }
+  });
+
+  it('ends the chart on the printed total return', () => {
+    expect(seriesOf(v).at(-1)!.netReturn).toBeCloseTo(v.totalReturn.uah!, 2);
+  });
+});
+
+describe('a gift no quote values, on a bond whose coupon is estimated', () => {
+  // No stated coupon, so the estimate runs on what went into the bond.
+  const assets = SEED_ASSETS.map((a) =>
+    a.id === 'ovdp8976' ? { ...a, couponAmount: undefined, couponRatePct: undefined } : a,
+  );
+  const coupon = (rows: Transaction[]) =>
+    nextPayoutRows(assets, [...SEED_TRANSACTIONS, ...rows], '2026-07-28').find(
+      (r) => r.assetId === 'ovdp8976',
+    );
+
+  it('keeps the coupon the known cost estimates, rather than reading the cost as 0', () => {
+    const before = coupon([]);
+    expect(before).toMatchObject({ kind: 'coupon', approx: true });
+    expect(before!.amount).toBeGreaterThan(0);
+    expect(
+      coupon([
+        { id: 'g-bond', date: '2026-02-04', type: 'gift', assetId: 'ovdp8976', quantity: 1 },
+      ]),
+    ).toEqual(before);
+  });
+});
+
+describe('a gift of the late position', () => {
+  // The late fund is held on the eve and first quoted on 30.06, its fifth unit onward the seed's move.
+  const quoted = (rows: Transaction[]) => servedOf([...HELD, ...rows], QUOTES);
+
+  describe('on its first quote’s day, which the quote already holds', () => {
+    const gift = giftOf('g-first', FIRST_QUOTE, 2);
+    let ledger: Ledger;
+    let v: OverviewView;
+    beforeAll(() => {
+      ledger = quoted([gift]);
+      v = month(ledger);
+    });
+
+    it('is valued at that quote', () => {
+      expect(ledger.transactions.find((t) => t.id === gift.id)!.amount).toBeCloseTo(2 * 1020, 2);
+    });
+
+    it('is inside the position’s first quote, not income as well: only the move of all seven units counts', () => {
+      expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + 7 * STEP, 2);
+      expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + 7 * STEP, 2);
+      expect(v.incomeNet.total!).toBeCloseTo(seedMonth.incomeNet.total!, 2);
+    });
+
+    it('leaves the chart the seed’s until the second quote', () => {
+      expectSeedSeries(v, '2026-07-26');
+    });
+  });
+
+  // Outside the portfolio for the whole window, as its buys and sales there are.
+  describe('in a window that never quotes it', () => {
+    const v = month(servedOf([...HELD, giftOf('g-never', '2026-07-05', 3)], []));
+
+    it('moves no figure of the window, and the income names no gift', () => {
+      expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah!, 2);
+      expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah!, 2);
+      expect(v.incomeNet).toEqual(seedMonth.incomeNet);
+    });
+  });
+
+  describe('before its first quote, which has no price to value it by', () => {
+    const gift = giftOf('g-early', '2026-06-28', 3);
+    let ledger: Ledger;
+    let v: OverviewView;
+    beforeAll(() => {
+      ledger = quoted([gift]);
+      v = month(ledger);
+    });
+
+    it('is left with no amount', () => {
+      expect(
+        Object.hasOwn(
+          ledger.transactions.find((t) => t.id === gift.id)!,
+          'amount',
+        ),
+      ).toBe(false);
+    });
+
+    it('is inside the first quote too, so its unknown cost leaves the figures standing', () => {
+      expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + 8 * STEP, 2);
+      expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + 8 * STEP, 2);
+      expect(v.incomeNet.total!).toBeCloseTo(seedMonth.incomeNet.total!, 2);
+    });
+
+    it('leaves the chart the seed’s until the second quote, with an income at every point', () => {
+      expectSeedSeries(v, '2026-07-26');
+      for (const p of seriesOf(v)) expect(p.income, p.date).not.toBeNull();
+    });
+  });
+
+  describe('after its first quote', () => {
+    const gift = giftOf('g-after', '2026-07-05', 2);
+    let ledger: Ledger;
+    let v: OverviewView;
+    beforeAll(() => {
+      ledger = quoted([gift]);
+      v = month(ledger);
+    });
+    // Received at the carried 1020, then quoted at 1028,15 with the five held units.
+    const received = 2 * 1020;
+
+    it('is income, named: the units’ value on the day', () => {
+      expect(v.incomeNet.gifts).toBeCloseTo(received, 2);
+      expect(v.incomeNet.total!).toBeCloseTo(seedMonth.incomeNet.total! + received, 2);
+    });
+
+    it('adds to the total return its value and the move of all seven units', () => {
+      expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + received + 7 * STEP, 2);
+    });
+
+    it('adds to the capital gain only the move of all seven units', () => {
+      expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + 7 * STEP, 2);
+    });
+
+    it('lifts both layers of the chart by its value from its day', () => {
+      expectSeedSeries(v, '2026-07-26', (day) => (day >= gift.date ? received : 0));
+    });
+
+    it('keeps net return equal to capital gain plus income and gifts at every point', () => {
+      expectIdentity(ledger, v);
+    });
   });
 });

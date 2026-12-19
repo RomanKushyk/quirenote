@@ -436,7 +436,7 @@ describe('a window with no baseline (loading-and-compositions.md § Перене
     expect(hero().figure.textContent).toBe('—');
     expect(hero().change.textContent).toBe(uk.period.noComparison);
     const income = incomeTile();
-    expect(income.value.textContent).toBe(f.money(o.incomeNet.total));
+    expect(income.value.textContent).toBe(f.money(o.incomeNet.total!));
     expect(income.value.className).not.toMatch(/text-(muted|pos|neg)/);
     expect(income.sub.textContent).toBe(splitOf(o.incomeNet));
   });
@@ -507,7 +507,7 @@ describe('the four tiles under «Показники»', () => {
       expect(o.incomeNet.total).toBeLessThan(o.income.total);
       await open(seedRows());
       const { value } = incomeTile();
-      expect(value.textContent).toBe(f.money(o.incomeNet.total));
+      expect(value.textContent).toBe(f.money(o.incomeNet.total!));
       expect(value.textContent).not.toMatch(/^[+−]/);
       expect(value.className).not.toMatch(/text-(muted|pos|neg)/);
       expect(value.className).toMatch(/(?:^|\s)text-display-tile(?:\s|$)/);
@@ -613,7 +613,7 @@ describe('the four tiles under «Показники»', () => {
         920,
         { 'display-tile': 100, kpi: 80, h3: 60 },
         {
-          text: f.money(o.incomeNet.total),
+          text: f.money(o.incomeNet.total!),
           widths: { 'display-tile': 217.8, kpi: 159.71, h3: 123.42 },
         },
       );

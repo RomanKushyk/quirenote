@@ -81,6 +81,7 @@ The rounds, each frame its variants top to bottom:
 - **«Показники» (step 9).** Four tiles: «Приріст капіталу» · «Отриманий дохід» · «Поповнено / Реінвестовано» · «Вільні кошти».
   - The first two add up to the hero's figure in every window with a baseline. In a window without one, the hero and «Приріст капіталу» read «немає з чим порівняти в цьому періоді» (the no-comparison rule, [loading-and-compositions.md](loading-and-compositions.md#перенесено)), while «Отриманий дохід» still counts the window's payouts.
   - «Отриманий дохід» shows the income after tax, with «дивіденди {d} ₴ · купони {c} ₴» as its sub, in `muted`.
+    - *A period that holds a gift adds a third part: § Implementation amendment: the gift in the split.*
   - The net-return tile leaves, because the hero carries it.
   - The other three tiles hold as built, the cash-short chip included. Wave 31's fit rule holds for the four.
 - **«Виплати» (step 9).** «Найближчі виплати» and «Підказка ребалансу». The «Отриманий дохід» card leaves for the tiles.
@@ -162,6 +163,13 @@ A builder's read of this section asked four questions. Each is settled by a reco
   - *Language, numbers, fonts* loses the 24/32 income role, and its /overview capital 46/52 (32/40 below md) becomes the hero's net return;
   - *Measurement* names the hero's net return as the figures mark;
   - *Interaction rules* names the hero's two hues.
+
+## Implementation amendment: the gift in the split
+
+A gift is units in with no cash moved, its value on its day both income and the units' cost (`docs/DECISIONS.md`, Metric families and windows). The owner ruled, in #894's question round:
+
+- **«Отриманий дохід» counts the gift and names it.** Its sub reads «дивіденди {d} ₴ · купони {c} ₴ · подарунки {g} ₴» where the period holds a gift, and as signed where it holds none, so the parts still add up to the figure and the first two tiles to the hero's.
+- **An unknown value reads «—».** With no quote on or before the gift's day, «Приріст капіталу» reads «—» with «—» under it, never the no-comparison words, since the period has its left end; «Отриманий дохід» reads «—» over a sub whose third part is «—»; the income layer breaks from the gift's day. The hero's figure and its chart's net return stand.
 
 ## Implementation amendment: the row needs 600
 

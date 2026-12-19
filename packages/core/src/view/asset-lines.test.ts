@@ -60,7 +60,7 @@ function flowOf(t: Transaction): number {
     case 'redemption':
       return t.amount;
     default:
-      return 0; // a deposit or a withdrawal is the portfolio's cash
+      return 0; // a deposit or a withdrawal is the portfolio's cash, and a gift moves none
   }
 }
 
@@ -879,7 +879,7 @@ describe('the line’s last point is the amount the figure divides', () => {
       if (typeof r.totalReturn === 'number') {
         const bought = transactions
           .filter((t) => t.assetId === id && t.type === 'buy' && t.date >= from[id])
-          .reduce((sum, t) => sum + t.amount, 0);
+          .reduce((sum, t) => sum + t.amount!, 0);
         expect(r.totalReturn * (open[id] + bought), `${id} figure × its divisor`).toBeCloseTo(
           last.level - line.zero,
           1,

@@ -260,11 +260,16 @@ function transactionObjectFor(lang: Lang) {
       'interest_payout',
       'reinvest',
       'redemption',
+      'gift',
     ]),
     // NO `.min(1)` HERE, because whether an id is required depends on the type and
     // this object cannot see one — the rule is in the refinement below.
     assetId: z.string(),
-    amount: positiveNumberInput(groupsWithComma),
+    // Blank parses here because a gift states no price; `transactionSchema` refuses it elsewhere.
+    amount: z
+      .string()
+      .transform((s) => (s.trim() === '' ? undefined : s))
+      .pipe(positiveNumberInput(groupsWithComma).optional()),
     // Optional, and it has to stay optional: a payout moves no position, and a `buy`
     // recorded before this field existed has no count that could be recovered. ABSENT
     // and '' both mean "no units", so the minimal transaction stays valid.
@@ -302,7 +307,18 @@ function transactionObjectFor(lang: Lang) {
 
 export function transactionSchema(lang: Lang) {
   return transactionObjectFor(lang)
+    .refine((v) => v.type === 'gift' || v.amount !== undefined, {
+      path: ['amount'],
+      // Beside another field's refusal too, as when the field itself refused a blank; `abort` keeps
+      // the rules below waiting for a figure, as they did then.
+      when: () => true,
+      abort: true,
+    })
     .superRefine((v, ctx) => {
+      // The build prices a gift on its day, so a figure typed here would be lost in silence.
+      if (v.type === 'gift' && v.amount !== undefined) {
+        ctx.addIssue({ code: 'custom', path: ['amount'], params: { rule: 'gift' } });
+      }
       // BOTH WAYS: a row that moves no position must not carry units, and one that DOES
       // must. The converse was unenforced because old rows lack a count — but that is
       // about rows already STORED, and this schema only sees a row being typed now.
@@ -321,11 +337,10 @@ export function transactionSchema(lang: Lang) {
       }
       // STRICTLY below: a withholding that is the whole amount leaves nothing received. A
       // sell may be typed per unit, so the bound reads the total `priceParts` stores.
-      const total = priceParts({
-        amount: v.amount,
-        quantity: v.quantity,
-        priceMode: v.priceMode,
-      })?.amount;
+      const total =
+        v.amount === undefined
+          ? undefined
+          : priceParts({ amount: v.amount, quantity: v.quantity, priceMode: v.priceMode })?.amount;
       if (v.taxWithheld !== undefined && total !== undefined && v.taxWithheld >= total) {
         ctx.addIssue({ code: 'custom', path: ['taxWithheld'], params: { rule: 'bound' } });
       }

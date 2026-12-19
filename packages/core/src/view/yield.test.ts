@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { buildSeedSnapshots, SEED_ASSETS, SEED_TRANSACTIONS } from '../seed';
 import type { Asset, Snapshot, Transaction } from '../types';
 import {
+  assetFlowAmount,
   cumulativeYieldSeries,
   cumulativeYieldSeriesIn,
   shortBasisIn,
@@ -1056,5 +1057,125 @@ describe('windowedBasisByAsset and shortBasisIn', () => {
   it('marks nothing without a window or a start', () => {
     expect(shortBasisIn(undefined, windowAt('all'))).toBe(false);
     expect(shortBasisIn('2026-06-02', undefined)).toBe(false);
+  });
+});
+
+// The issue's ledger: 3 units bought for 35,17, 35 gifted on a later day quoted at 11,65 (407,75), then
+// all 38 at 11,80 (448,40). The build has valued the gift by the time a composer reads it.
+describe('a gift in the /yield rows and the curve', () => {
+  const asset: Asset = {
+    id: 'g1',
+    name: 'Gift fund',
+    code: 'GF',
+    colorKey: 'c1',
+    yieldType: 'capitalization',
+    expectedPct: 12,
+    targetPct: 100,
+    payoutSchedule: 'none',
+    firstPurchase: '2025-01-10',
+    createdAt: '2025-01-10T10:00:00',
+  };
+  const deposit: Transaction = {
+    id: 'd',
+    date: '2025-01-10',
+    type: 'deposit',
+    assetId: '',
+    amount: 35.17,
+  };
+  const buy: Transaction = {
+    id: 'b',
+    date: '2025-01-10',
+    type: 'buy',
+    assetId: 'g1',
+    amount: 35.17,
+    quantity: 3,
+  };
+  // As stored: no amount, the build adds it once it has the day's quote.
+  const unvaluedGift: Transaction = {
+    id: 'g',
+    date: '2025-06-10',
+    type: 'gift',
+    assetId: 'g1',
+    quantity: 35,
+  };
+  const gift: Transaction = { ...unvaluedGift, amount: 407.75 };
+  const quoted: Snapshot[] = [
+    { date: '2025-01-10', quotes: { g1: 35.17 } },
+    { date: '2025-06-10', quotes: { g1: 442.7 } },
+    { date: '2026-06-10', quotes: { g1: 448.4 } },
+  ];
+  const rowOf = (transactions: Transaction[], snapshots = quoted) =>
+    allRows([asset], snapshots, transactions)[0];
+
+  it('is no asset flow: the units enter through the terminal value', () => {
+    expect(assetFlowAmount(gift)).toBeNull();
+    expect(assetFlowAmount(unvaluedGift)).toBeNull();
+  });
+
+  it('reads capital gain +5,48 ₴ (+1,24 %) and total return +413,23 ₴ (+1175 %)', () => {
+    const row = rowOf([deposit, buy, gift]);
+    expect(row.value).toBeCloseTo(448.4, 2);
+    expect(row.invested).toBeCloseTo(442.92, 2);
+    expect(row.value! - row.invested!).toBeCloseTo(5.48, 2);
+    expect(row.deltaTotal).toBeCloseTo(5.48 / 442.92, 6);
+    expect(row.totalReturn).toBeCloseTo(413.23 / 35.17, 6);
+    expect(row.annualized).toBeDefined();
+    expect(row.vsExpectedPp).toBeDefined();
+  });
+
+  it('counts the gift in the money-weighted rate through the terminal value alone', () => {
+    const row = rowOf([deposit, buy, gift]);
+    const rate = xirr([
+      { date: '2025-01-10', amount: -35.17 },
+      { date: '2026-06-10', amount: 448.4 },
+    ])!;
+    expect(rate).toBeGreaterThan(1);
+    expect(row.xirr).toBeCloseTo(rate, 8);
+  });
+
+  it('reads +1,29 % on a position that is only the gift, with no total return and no rate', () => {
+    const row = rowOf([gift], [{ date: '2026-06-10', quotes: { g1: 413 } }]);
+    expect(row.invested).toBeCloseTo(407.75, 2);
+    expect(row.deltaTotal).toBeCloseTo(0.0129, 4);
+    expect(row.totalReturn).toBeNull();
+    expect(row.xirr).toBeNull();
+  });
+
+  describe('with no quote on or before its day', () => {
+    const row = rowOf([deposit, buy, unvaluedGift]);
+
+    it('leaves invested, Δ, annualized and vs expected absent, never 0', () => {
+      expect(row.invested).toBeUndefined();
+      expect(row.deltaTotal).toBeUndefined();
+      expect(row.annualized).toBeUndefined();
+      expect(row.vsExpectedPp).toBeUndefined();
+    });
+
+    it('keeps the value, the total return and the rate, which need no cost', () => {
+      const known = rowOf([deposit, buy, gift]);
+      expect(row.value).toBeCloseTo(448.4, 2);
+      expect(row.totalReturn).toBeCloseTo(413.23 / 35.17, 6);
+      expect(row.xirr).toBeCloseTo(known.xirr!, 8);
+    });
+
+    it('draws no point of the curve for the asset', () => {
+      const series = cumulativeYieldSeries(quoted, [deposit, buy, unvaluedGift], [asset]);
+      expect(series).toHaveLength(quoted.length);
+      for (const point of series) expect(Object.hasOwn(point, 'g1'), point.date).toBe(false);
+    });
+  });
+
+  describe('the curve', () => {
+    const series = cumulativeYieldSeries(quoted, [deposit, buy, gift], [asset]);
+    const at = (date: string) => series.find((p) => p.date === date)!.g1 as number;
+
+    it('takes the gift’s value into the basis from its day, as the table does', () => {
+      expect(at('2025-01-10')).toBeCloseTo(0, 6);
+      expect(at('2025-06-10')).toBeCloseTo((442.7 / 442.92 - 1) * 100, 6);
+    });
+
+    it('ends on the table’s Δ', () => {
+      expect(at('2026-06-10')).toBeCloseTo(rowOf([deposit, buy, gift]).deltaTotal! * 100, 6);
+    });
   });
 });

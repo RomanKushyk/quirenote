@@ -27,7 +27,7 @@ export const BACKUP_FORMAT = 'quirenote-backup';
  * imported into production between a merge and the next promotion — and without
  * the bump that refusal arrives as a wall of per-row errors for one fact.
  */
-export const BACKUP_FORMAT_VERSION = 19;
+export const BACKUP_FORMAT_VERSION = 20;
 
 // A CALENDAR date (RFC 3339 §5.7), not a shape: `Date` rolls `2026-02-30` into March.
 // Any string that is not one takes the sentence; a missing or non-string value keeps zod's.
@@ -103,12 +103,13 @@ export const transactionRowSchema = z.strictObject({
     'interest_payout',
     'reinvest',
     'redemption',
+    'gift',
   ]),
   assetId: z.string(), // '' = portfolio-level rows (deposit/withdrawal)
   // POSITIVE MAGNITUDE — the sign is carried by the TxType, and every ledger
   // derivation assumes it. A negative here would double-flip signs in
-  // `netDeposits` and `freeCashFromLedger`.
-  amount: z.number().positive(),
+  // `netDeposits` and `freeCashFromLedger`. Optional for a gift alone: `checkRowAmount`.
+  amount: z.number().positive().optional(),
   // Optional in the SCHEMA is not additive in the FORMAT: an older build declares
   // neither key and its `strictObject` refuses the file on `unrecognized_keys`.
   quantity: z.number().positive().optional(),
@@ -132,6 +133,29 @@ export const transactionRowSchema = z.strictObject({
 });
 
 export type TransactionRow = z.infer<typeof transactionRowSchema>;
+
+/** A gift states no price, the build valuing it on its day; every other row states its amount. */
+export function checkRowAmount(row: TransactionRow, ctx: z.RefinementCtx, at: PropertyKey[] = []) {
+  if (row.type !== 'gift') {
+    if (row.amount === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [...at, 'amount'],
+        message: 'expected a positive number',
+      });
+    }
+    return;
+  }
+  for (const field of ['amount', 'unitPrice'] as const) {
+    if (row[field] === undefined) continue;
+    ctx.addIssue({
+      code: 'custom',
+      path: [...at, field],
+      params: { rule: 'gift' },
+      message: 'a gift carries no amount and no unit price',
+    });
+  }
+}
 
 /** ONE PREDICATE, APPLIED AT EVERY DOOR: whether a row has a unit count, and must. `at` is the
  *  row's path in its container. */
@@ -177,7 +201,7 @@ export function checkRowWithholding(
     return;
   }
   // STRICTLY below: a withholding that is the whole amount leaves nothing received.
-  if (row.taxWithheld >= row.amount) {
+  if (row.amount !== undefined && row.taxWithheld >= row.amount) {
     ctx.addIssue({
       code: 'custom',
       path: [...at, 'taxWithheld'],
@@ -187,17 +211,20 @@ export function checkRowWithholding(
   }
 }
 
-// Every withholding before every count, the order a file's report has always listed them in.
+// Every amount, then every withholding, then every count: the order a file's report lists them in.
 const transactionRowsSchema = z.array(transactionRowSchema).superRefine((rows, ctx) => {
+  rows.forEach((row, i) => checkRowAmount(row, ctx, [i]));
   rows.forEach((row, i) => checkRowWithholding(row, ctx, [i]));
   rows.forEach((row, i) => checkRowCount(row, ctx, [i]));
-});
+  // The union the rules above hold, which the object alone does not infer.
+}) as unknown as z.ZodType<Transaction[], Transaction[]>;
 
 /** One transaction with every rule a row owes on its own: the mutation surface's door. */
 export const transactionRecordSchema = transactionRowSchema.superRefine((row, ctx) => {
+  checkRowAmount(row, ctx);
   checkRowWithholding(row, ctx);
   checkRowCount(row, ctx);
-});
+}) as unknown as z.ZodType<Transaction, Transaction>;
 
 /** One asset as the mutation surface stores it: the provider link without the legacy unit count,
  *  which no column holds. */
@@ -456,6 +483,7 @@ export type IssueCode =
   /** No `assetId` on a row that BELONGS to one — `transaction_asset_present_ck`. */
   | 'asset-missing-on-asset-row'
   | 'withholding-on-non-payout-row'
+  | 'price-on-gift'
   | 'withholding-above-amount'
   | 'note-length'
   | 'invalid';
@@ -530,7 +558,7 @@ function renderIssue(i: RowIssue): string {
     case 'unknown-asset-id':
       return `${at}: unknown assetId '${i.value ?? ''}'`;
     case 'asset-missing-on-asset-row':
-      // The honest inversion: naming the six types that must carry one reads worse
+      // The honest inversion: naming the types that must carry one reads worse
       // than naming the two that must not.
       return `${at}: only a deposit or a withdrawal may omit an asset`;
     case 'duplicate-key':

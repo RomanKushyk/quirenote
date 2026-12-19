@@ -9,6 +9,7 @@ import {
   carriedValuesOn,
   rebuildSnapshots,
   snapshotsOfPrices,
+  valuedGifts,
   type PriceRow,
   type PriceRows,
 } from '../valuation';
@@ -215,13 +216,16 @@ export function servedPrices(input: ServedRows): PriceRows {
   return { user: [...input.userPrices].sort(byAssetThenDay), archive };
 }
 
-/** The composers' input over the rebuilt series, its rows sorted as `servedPrices` sorts. */
+const sortedTransactions = (rows: readonly Transaction[]) =>
+  [...rows].sort((a, b) => compare(a.date, b.date) || compare(a.id, b.id));
+
+/** The composers' input over the rebuilt series, its rows sorted as `servedPrices` sorts and each
+ *  gift valued. */
 export function servedInput(input: ServedRows): ViewInput {
   const assets = sortedAssets(input.assets);
-  const transactions = [...input.transactions].sort(
-    (a, b) => compare(a.date, b.date) || compare(a.id, b.id),
-  );
-  const snapshots = rebuildSnapshots(assets, transactions, servedPrices(input), input.today);
+  const prices = servedPrices(input);
+  const transactions = valuedGifts(sortedTransactions(input.transactions), prices);
+  const snapshots = rebuildSnapshots(assets, transactions, prices, input.today);
   // A bond's terms, by the link's kind: a fund pays no coupon, whatever row names its ref.
   const served = new Map(input.paymentDates.map((r) => [normalizeRef(r.ref), r]));
   const paymentDates = new Map<string, readonly string[]>();
@@ -283,7 +287,8 @@ export function viewBody(input: ServedRows & { fx: Fx | undefined }): ViewBody {
     view: buildView(served),
     fx: input.fx ?? null,
     assets: served.assets,
-    transactions: served.transactions,
+    // As stored: a gift's value is the build's figure, and an editor would write it back.
+    transactions: sortedTransactions(input.transactions),
     today: dayQuotes(served.transactions, servedPrices(input), input.today),
     deleteCounts: deleteCounts(served.assets, served.transactions, input.userPrices),
   };

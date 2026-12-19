@@ -11,8 +11,10 @@ import {
   payoutsNetByAsset,
   portfolioStart,
   reinvestedByAsset,
+  soldNet,
   soldNetByAsset,
   totalReturnPct,
+  unvaluedGifts,
   valuedQuotes,
   yieldSinceStart,
 } from '../derive';
@@ -25,8 +27,9 @@ import { windowView } from './window';
 
 export interface YieldTableRow {
   asset: Asset;
-  // undefined = no snapshot values the units the window inherited, the day before it opens or inside
-  // it before its last, so nor is any figure below: read at 0, Δ turns 0 % or hundreds of percent.
+  // undefined = a gift's value is unknown, and Δ, the annualized figure and the gap with it; or no
+  // snapshot values the units the window inherited, the day before it opens or inside it before its
+  // last, and then no figure below is known: read at 0, Δ turns 0 % or hundreds of percent.
   invested: number | undefined;
   // undefined = no quote values its units (never quoted, or bought back since the last valuation
   // day), and so is every figure below: read at 0, those units are a total loss at a huge rate.
@@ -43,7 +46,7 @@ export interface YieldTableRow {
 }
 
 // A VALUE-RETURNING switch, because a statement switch has no return type to fail
-// against: a ninth `TxType` reaches `default: break` and leaves the series short by
+// against: a tenth `TxType` reaches `default: break` and leaves the series short by
 // whatever that row carried, with nothing to notice.
 export function assetFlowAmount(t: Transaction): number | null {
   switch (t.type) {
@@ -62,8 +65,10 @@ export function assetFlowAmount(t: Transaction): number | null {
     case 'deposit':
     case 'withdrawal':
       return null; // portfolio-level cash, not an asset flow
+    case 'gift':
+      return null; // no cash went in: the units are a gain through the terminal value
     default:
-      return unnamedType(t.type, null);
+      return unnamedType(t, null);
   }
 }
 
@@ -90,7 +95,8 @@ function assetCashFlows(
 }
 
 /** Each position's opening and its own window: one unvalued when the window opens starts late, as read
- *  at 0 its basis is fiction; one no snapshot inside quotes while held has no key, ABSENT.
+ *  at 0 its basis is fiction; one no snapshot inside quotes while held has no key, ABSENT. A gift
+ *  no price values leaves `basis` alone without one.
  *  *Metric families and windows* */
 export function windowedBasisByAsset(
   assets: Asset[],
@@ -109,10 +115,13 @@ export function windowedBasisByAsset(
     for (const { id } of assets) if (Object.hasOwn(open, id)) from[id] = w.from;
     startLate(assets, snapshots, transactions, w, open, from);
   }
-  const invested = investedByAsset(flowsFrom(transactions, w, from));
+  const flows = flowsFrom(transactions, w, from);
+  const invested = investedByAsset(flows);
+  const unknownCost = unvaluedGifts(flows);
   const basis: Record<string, number> = {};
   for (const asset of assets) {
     if (w !== undefined && !Object.hasOwn(from, asset.id)) continue;
+    if (unknownCost.has(asset.id)) continue;
     basis[asset.id] = (open[asset.id] ?? 0) + (invested[asset.id] ?? 0);
   }
   return { open, basis, from };
@@ -225,7 +234,7 @@ export function yieldTableRowsIn(
     const openValue = open[asset.id] ?? 0;
     const opened = Object.hasOwn(from, asset.id) ? from[asset.id] : undefined;
     const inv = Object.hasOwn(basis, asset.id) ? basis[asset.id] : undefined;
-    if (value === undefined || inv === undefined || now === undefined) {
+    if (value === undefined || opened === undefined || now === undefined) {
       return {
         asset,
         invested: inv,
@@ -240,8 +249,10 @@ export function yieldTableRowsIn(
     }
 
     const closed = value + (sold[asset.id] ?? 0);
-    const deltaTotal = yieldSinceStart(closed, inv);
-    const annualized = annualizable ? annualizedPct(closed, inv, daysHeld) : undefined;
+    // An unknown cost leaves only the figures measured against it absent.
+    const deltaTotal = inv === undefined ? undefined : yieldSinceStart(closed, inv);
+    const annualized =
+      annualizable && inv !== undefined ? annualizedPct(closed, inv, daysHeld) : undefined;
     return {
       asset,
       invested: inv,
@@ -354,14 +365,10 @@ export function cumulativeYieldSeriesIn(
         t.assetId === asset.id &&
         t.date <= s.date &&
         (openedOn === undefined || t.date >= openedOn);
-      const boughtToDate = transactions
-        .filter((t) => upTo(t) && (t.type === 'buy' || t.type === 'reinvest'))
-        .reduce((sum, t) => sum + t.amount, 0);
+      const boughtToDate = investedByAsset(transactions.filter(upTo))[asset.id] ?? 0;
       // THE SAME DISPOSAL TERM THE TABLE TAKES, or the curve draws a loss on a
       // position that merely returned cash, directly above a table that does not.
-      const soldToDate = transactions
-        .filter((t) => upTo(t) && (t.type === 'sell' || t.type === 'redemption'))
-        .reduce((sum, t) => sum + t.amount - (t.type === 'sell' ? (t.taxWithheld ?? 0) : 0), 0);
+      const soldToDate = soldNet(transactions.filter(upTo));
       const basis = (open[asset.id] ?? 0) + boughtToDate;
       if (basis === 0) continue;
       point[asset.id] = yieldSinceStart(quote + soldToDate, basis) * 100;

@@ -128,12 +128,13 @@ export const en = {
       expectedDatetime: 'expected a real timestamp (yyyy-MM-ddTHH:mm:ss, no time zone)',
       expectedDate: 'expected a real date (yyyy-MM-dd)',
       expectedPositiveAmount: 'expected a positive number',
-      unitsOnNonPositionRow: 'only a buy, sell, reinvest or redemption carries units',
-      unitsMissingOnPositionRow: 'a buy, sell, reinvest or redemption must state its units',
+      unitsOnNonPositionRow: 'only a buy, sell, reinvest, redemption or gift carries units',
+      unitsMissingOnPositionRow: 'a buy, sell, reinvest, redemption or gift must state its units',
       assetMissingOnAssetRow: 'only a deposit or a withdrawal may omit an asset',
       withholdingOnNonPayoutRow:
         'only a dividend accrual, an interest payout or a sale carries a withholding',
       withholdingAboveAmount: 'a withholding must be smaller than the amount it was taken from',
+      priceOnGift: 'a gift carries no amount and no unit price',
       noteLength: 'a note needs 1 to 100 characters of text',
       invalid: 'invalid value',
     },
@@ -670,8 +671,8 @@ export const en = {
       couponTag: 'coupon',
       dividendsAndCoupons: (dividends: string, coupons: string) =>
         `${dividends} dividends · ${coupons} coupons`,
-      dividendsCouponsSplit: (dividends: string, coupons: string) =>
-        `dividends ${dividends} · coupons ${coupons}`,
+      dividendsCouponsSplit: (dividends: string, coupons: string, gifts?: string) =>
+        `dividends ${dividends} · coupons ${coupons}${gifts === undefined ? '' : ` · gifts ${gifts}`}`,
       showingSnapshots: (shown: number, total: number, since: string) =>
         `Showing last ${shown} snapshots · ${total} total since ${since}`,
       seasonalityNote:
@@ -1607,6 +1608,7 @@ export const en = {
       interest_payout: 'Interest payout',
       reinvest: 'Reinvest',
       redemption: 'Redemption',
+      gift: 'Gift',
     },
     recentCoupon: 'Coupon',
     // A row with no asset — a deposit or a withdrawal belongs to the whole book.
@@ -1908,8 +1910,9 @@ export const uk: Dict = {
       expectedDatetime: 'очікується справжня мітка часу yyyy-MM-ddTHH:mm:ss без часового поясу',
       expectedDate: 'очікується справжня дата yyyy-MM-dd',
       expectedPositiveAmount: 'очікується додатне число',
-      unitsOnNonPositionRow: 'одиниці має лише купівля, продаж, реінвест або погашення',
-      unitsMissingOnPositionRow: 'купівля, продаж, реінвест і погашення мають вказувати одиниці',
+      unitsOnNonPositionRow: 'одиниці має лише купівля, продаж, реінвест, погашення або подарунок',
+      unitsMissingOnPositionRow:
+        'купівля, продаж, реінвест, погашення і подарунок мають вказувати одиниці',
       // SUBJECT FIRST HERE, unlike its siblings. They disambiguate by NUMBER —
       // plural «одиниці» against singular «має» forces the trailing noun to be
       // the subject — and this pair is singular on both sides, so Ukrainian's
@@ -1925,6 +1928,7 @@ export const uk: Dict = {
       withholdingOnNonPayoutRow:
         'лише нарахування дивідендів, виплата відсотків або продаж має утриманий податок',
       withholdingAboveAmount: 'утриманий податок має бути меншим за суму, з якої його стягнули',
+      priceOnGift: 'подарунок не має ні суми, ні ціни за одиницю',
       noteLength: 'нотатка — від 1 до 100 символів тексту',
       invalid: 'некоректне значення',
     },
@@ -2376,8 +2380,8 @@ export const uk: Dict = {
       couponTag: 'купон',
       dividendsAndCoupons: (dividends: string, coupons: string) =>
         `${dividends} дивідендів · ${coupons} купонів`,
-      dividendsCouponsSplit: (dividends: string, coupons: string) =>
-        `дивіденди ${dividends} · купони ${coupons}`,
+      dividendsCouponsSplit: (dividends: string, coupons: string, gifts?: string) =>
+        `дивіденди ${dividends} · купони ${coupons}${gifts === undefined ? '' : ` · подарунки ${gifts}`}`,
       showingSnapshots: (shown: number, total: number, since: string) =>
         `Показано останні ${shown} ${plural(shown, 'зріз', 'зрізи', 'зрізів')} · усього ${total} від ${since}`,
       seasonalityNote:
@@ -3222,6 +3226,7 @@ export const uk: Dict = {
       interest_payout: 'Виплата відсотків',
       reinvest: 'Реінвестиція',
       redemption: 'Погашення',
+      gift: 'Подарунок',
     },
     recentCoupon: 'Купон',
     portfolioRow: 'Портфель',

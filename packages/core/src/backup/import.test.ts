@@ -113,7 +113,7 @@ const tables = (over: Partial<PortfolioTables> = {}): PortfolioTables => ({
 // Which types name an asset, and which carry a count — written out rather than read
 // from `targetsAsset` / `movesPosition`, because the door under test asks those
 // predicates and a fixture that asked them too would agree with them however they
-// answered. A `Record<TxType, …>` and not a list: a ninth type has no row here, and
+// answered. A `Record<TxType, …>` and not a list: a new type has no row here, and
 // a portfolio-level one dropped into a list would be tested as though it named an asset.
 const CARRIES: Record<TxType, { asset: boolean; quantity: boolean }> = {
   buy: { asset: true, quantity: true },
@@ -124,6 +124,7 @@ const CARRIES: Record<TxType, { asset: boolean; quantity: boolean }> = {
   interest_payout: { asset: true, quantity: false },
   reinvest: { asset: true, quantity: true },
   redemption: { asset: true, quantity: true },
+  gift: { asset: true, quantity: true },
 };
 const everyType = Object.keys(CARRIES) as TxType[];
 
@@ -203,7 +204,7 @@ describe('validateImport — accepted', () => {
         mutated((env) => void ((env.assets as Record<string, unknown>[])[0].colorKey = key)),
       );
       if (!result.ok) throw new Error('expected the file to pass');
-      expect(result.envelope.formatVersion).toBe(19);
+      expect(result.envelope.formatVersion).toBe(20);
       expect(result.envelope.assets[0].colorKey).toBe(key);
     },
   );
@@ -245,14 +246,14 @@ describe('validateImport — format-level rejections (one reason)', () => {
     expect(result.rejection.code).toBe('not-a-backup');
   });
 
-  it('rejects formatVersion 20 as a NEWER format, with the version and the detail', () => {
-    const result = validateImport(mutated((env) => void (env.formatVersion = 20)));
+  it('rejects formatVersion 21 as a NEWER format, with the version and the detail', () => {
+    const result = validateImport(mutated((env) => void (env.formatVersion = 21)));
     expect(result.ok).toBe(false);
     if (result.ok || result.rejection.kind !== 'format') return;
     expect(result.rejection.code).toBe('newer-format');
-    expect(result.rejection.version).toBe(20);
+    expect(result.rejection.version).toBe(21);
     expect(result.rejection.detail).toBe(
-      'Unsupported formatVersion 20 — this app reads formatVersion 19 only.',
+      'Unsupported formatVersion 21 — this app reads formatVersion 20 only.',
     );
   });
 
@@ -271,7 +272,7 @@ describe('validateImport — format-level rejections (one reason)', () => {
   it('gates the version BEFORE the row schemas — one reason, not a wall', () => {
     const result = validateImport(
       mutated((env) => {
-        env.formatVersion = 20;
+        env.formatVersion = 21;
         (env.assets as Record<string, unknown>[])[0].createdAt = 'nonsense';
       }),
     );
@@ -315,7 +316,7 @@ describe('validateImport — format-level rejections (one reason)', () => {
       expect(rejection.code).toBe('unsupported-format');
       expect(rejection.version).toBeUndefined();
       expect(rejection.detail).toBe(
-        'Unsupported formatVersion (an array) — this app reads formatVersion 19 only.',
+        'Unsupported formatVersion (an array) — this app reads formatVersion 20 only.',
       );
     });
 
@@ -324,7 +325,7 @@ describe('validateImport — format-level rejections (one reason)', () => {
       expect(rejection.code).toBe('unsupported-format');
       expect(rejection.version).toBeUndefined();
       expect(rejection.detail).toBe(
-        'Unsupported formatVersion (an object) — this app reads formatVersion 19 only.',
+        'Unsupported formatVersion (an object) — this app reads formatVersion 20 only.',
       );
     });
 
@@ -335,7 +336,7 @@ describe('validateImport — format-level rejections (one reason)', () => {
       expect(rejection.code).toBe('unsupported-format');
       expect(rejection.version).toBeUndefined();
       expect(rejection.detail).toBe(
-        'Unsupported formatVersion (an array) — this app reads formatVersion 19 only.',
+        'Unsupported formatVersion (an array) — this app reads formatVersion 20 only.',
       );
     });
   });
@@ -479,7 +480,7 @@ describe('validateImport — row-addressed rejections (a list)', () => {
           ...(CARRIES[type].quantity ? { quantity: 1 } : {}),
         }),
       );
-    // "And only those" is asserted rather than sampled: all eight, against the table,
+    // "And only those" is asserted rather than sampled: every type, against the table,
     // so a wrong row fails instead of leaving its type untested.
     for (const type of everyType) {
       expect(validateImport(asRow(type)).ok, type).toBe(!CARRIES[type].asset);
@@ -488,11 +489,11 @@ describe('validateImport — row-addressed rejections (a list)', () => {
 
   it('BLANKS an asset a portfolio-level row names, rather than refusing the file', () => {
     // The population is a v5 file exported from a store whose deposits predate the rule:
-    // the form filled `assetId` for all nine types, so a deposit carried whichever asset
+    // the form filled `assetId` for every type, so a deposit carried whichever asset
     // the picker showed, and those rows are still in the store. (NOT a pre-rule FILE:
     // the version gate refuses those first.) Refusing them would leave such a store
     // unable to back itself up, for a value W7 discards anyway. The keeping half is
-    // asserted on all eight in the next test; this one is about the blanking, so it
+    // asserted on every type in the next test; this one is about the blanking, so it
     // takes the types the table says name no asset.
     for (const type of everyType) {
       if (CARRIES[type].asset) continue;
@@ -519,8 +520,8 @@ describe('validateImport — row-addressed rejections (a list)', () => {
     // The other side of the predicate, and the one an inverted `!` would break silently:
     // blanking a payout produced an orphaned portfolio row that no rule refused, because
     // the gate named only the four moving types. It is now caught at the door above,
-    // which is why the two halves are one predicate. BOTH HALVES over all eight rather
-    // than the six selected out — a `continue` turns a wrong row from a failing
+    // which is why the two halves are one predicate. BOTH HALVES over every type rather
+    // than the asset's own selected out — a `continue` turns a wrong row from a failing
     // assertion into a missing one.
     for (const type of everyType) {
       const result = validateImport(
@@ -530,7 +531,8 @@ describe('validateImport — row-addressed rejections (a list)', () => {
             date: '2026-07-01',
             type,
             assetId: 'reit',
-            amount: 100,
+            // A gift states no price.
+            ...(type === 'gift' ? {} : { amount: 100 }),
             ...(CARRIES[type].quantity ? { quantity: 1 } : {}),
           }),
         ),
@@ -1039,7 +1041,7 @@ describe('an OLDER backup is named as older, not as broken', () => {
     if (result.ok || result.rejection.kind !== 'format')
       throw new Error('expected a format reject');
     expect(result.rejection.detail).toContain('formatVersion 1');
-    expect(result.rejection.detail).toContain('formatVersion 19');
+    expect(result.rejection.detail).toContain('formatVersion 20');
   });
 });
 

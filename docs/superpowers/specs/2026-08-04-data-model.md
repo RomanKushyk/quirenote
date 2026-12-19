@@ -46,6 +46,8 @@ Kyiv calendar date. Four columns carry a constraint the type cannot:
 | `tax_withheld` | **nullable, payout rows only** — what the provider withheld from this payout, below its amount |
 | `note` | **nullable, any type** — 1–100 characters, NULL the only spelling of none. The cap is a DRAWN constraint, the ledger row rendering it as a sub-line (`docs/superpowers/specs/2026-11-05-layout-refresh/tables.md` § Signed, L3) and the form refusing past it (`forms-and-dialogs.md` § Перенесено) |
 
+*Widened by #894: a ninth type, `gift`, is `+` units and no account movement, and its `amount` is NULL, the build pricing it on its day (`docs/DECISIONS.md`, Metric families and windows).*
+
 *Overturned by the owner on #810: `tax_withheld` is also legal on a sell ([§6](2026-09-12-tax-on-the-payout-design.md#6--tax-on-a-disposal)).*
 
 **`settles_payout_id` was refused.** A separate tax row linking back would make double counting

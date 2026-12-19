@@ -1,6 +1,6 @@
 // Pure data-shaping for the Payouts screen: imports core/ only. Covered by payouts.test.ts.
 import { incomeReceived, reinvestedTotal } from '../derive';
-import type { Transaction, TxType } from '../types';
+import { isRowOf, type Transaction, type TxType } from '../types';
 import type { ClockInput, LedgerInput, PaymentDatesInput } from './input';
 import { nextPayoutRows, type PayoutRow } from './overview';
 
@@ -52,7 +52,7 @@ export function payoutLogRows(transactions: Transaction[]): PayoutLogRow[] {
     (t): t is Transaction & { type: 'dividend_accrual' | 'interest_payout' } =>
       t.type === 'dividend_accrual' || t.type === 'interest_payout',
   );
-  const reinvests = transactions.filter((t) => t.type === 'reinvest');
+  const reinvests = transactions.filter((t) => isRowOf(t, ['reinvest']));
 
   return payouts
     .map((t) => {

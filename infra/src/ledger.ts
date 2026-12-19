@@ -39,7 +39,7 @@ type TransactionRow = {
   id: string;
   date: string;
   type: string;
-  amount: string;
+  amount: string | null;
   asset_id: string | null;
   quantity: string | null;
   unit_price: string | null;
@@ -88,6 +88,7 @@ const CORE_TYPE: Record<string, TxType> = {
   interest_payout: 'interest_payout',
   reinvest: 'reinvest',
   redemption: 'redemption',
+  gift: 'gift',
 };
 
 /** The same names the other way, for a write. */
@@ -123,7 +124,7 @@ export const assetColumns = (a: Asset) => [
 export const transactionColumns = (t: Transaction) => [
   t.date,
   SCHEMA_TYPE[t.type],
-  String(t.amount),
+  text(t.amount),
   t.assetId === '' ? null : t.assetId,
   text(t.quantity),
   text(t.unitPrice),
@@ -164,17 +165,19 @@ const asset = (r: AssetRow): Asset => ({
     : { inzhur: { kind: r.provider_kind as 'fund' | 'bond', ref: r.provider_ref } }),
 });
 
-const transaction = (r: TransactionRow): Transaction => ({
-  id: r.id,
-  date: r.date,
-  type: CORE_TYPE[r.type],
-  assetId: r.asset_id ?? '',
-  amount: Number(r.amount),
-  ...present('quantity', num(r.quantity)),
-  ...present('unitPrice', num(r.unit_price)),
-  ...present('taxWithheld', num(r.tax_withheld)),
-  ...present('note', r.note),
-});
+// `transaction_amount_ck` holds an amount on every row but a gift, which the spread cannot say.
+const transaction = (r: TransactionRow) =>
+  ({
+    id: r.id,
+    date: r.date,
+    type: CORE_TYPE[r.type],
+    assetId: r.asset_id ?? '',
+    ...present('amount', num(r.amount)),
+    ...present('quantity', num(r.quantity)),
+    ...present('unitPrice', num(r.unit_price)),
+    ...present('taxWithheld', num(r.tax_withheld)),
+    ...present('note', r.note),
+  }) as Transaction;
 
 /** The caller's live assets and transactions, read inside whatever transaction the caller holds:
  *  what a write checks its ops against. */

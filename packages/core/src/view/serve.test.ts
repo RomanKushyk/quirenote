@@ -1179,3 +1179,143 @@ describe('instrumentsBody — what GET /view/instruments answers', () => {
     );
   });
 });
+
+// The issue's ledger as the server reads it: 3 units bought for 35,17, 35 gifted on a later day quoted at
+// 11,65, then all 38 at 11,80. The gift is stored with no price; the build values it at its day's quote.
+describe('a gift through the served view', () => {
+  const GIFT_DAY = '2025-06-10';
+  const asset: Asset = {
+    ...fund('g1', 'gift-fund'),
+    firstPurchase: '2025-01-10',
+    createdAt: '2025-01-10T10:00:00',
+  };
+  const stored: Transaction[] = [
+    deposit('d1', '2025-01-10', 35.17),
+    buy('b1', 'g1', '2025-01-10', 35.17, 3),
+    { id: 'g', date: GIFT_DAY, type: 'gift', assetId: 'g1', quantity: 35 },
+  ];
+  const price = (asOf: string, value: number): PriceRow => ({ assetId: 'g1', asOf, price: value });
+  const rowsOf = (userPrices: PriceRow[]) => ({
+    assets: [asset],
+    transactions: stored,
+    userPrices,
+    archiveRows: [],
+    paymentDates: [],
+    today: TODAY,
+    fx: FX,
+  });
+  // Quoted from the first day on.
+  const quoted = rowsOf([
+    price('2025-01-10', 35.17 / 3),
+    price(GIFT_DAY, 11.65),
+    price('2026-06-10', 11.8),
+  ]);
+  // First quoted ten days after the gift, so no price stands on or before its day.
+  const unquoted = rowsOf([price('2025-06-20', 11.7), price('2026-06-10', 11.8)]);
+  const rowOf = (body: ReturnType<typeof viewBody>) =>
+    body.view.periods.all.yield.rows.find((r) => r.asset.id === 'g1')!;
+
+  describe('the composers’ input', () => {
+    it('carries the gift valued at its day’s quote times its units', () => {
+      const gift = servedInput(quoted).transactions.find((t) => t.id === 'g')!;
+      expect(gift.amount).toBeCloseTo(407.75, 2);
+    });
+
+    it('carries it with no amount where no price stands on or before its day', () => {
+      const gift = servedInput(unquoted).transactions.find((t) => t.id === 'g')!;
+      expect(Object.hasOwn(gift, 'amount')).toBe(false);
+    });
+
+    it('leaves every other row as stored', () => {
+      const rows = servedInput(quoted).transactions.filter((t) => t.id !== 'g');
+      expect(rows).toEqual(stored.filter((t) => t.id !== 'g').sort(byDateThenId));
+    });
+  });
+
+  describe('the rows the editors read', () => {
+    it.each([
+      ['valued', quoted],
+      ['unvalued', unquoted],
+    ])('carry the gift as stored, with no amount, %s', (_, rows) => {
+      const gift = viewBody(rows).transactions.find((t) => t.id === 'g')!;
+      expect(gift).toEqual(stored[2]);
+      expect(Object.hasOwn(gift, 'amount')).toBe(false);
+    });
+  });
+
+  describe('with its day’s quote', () => {
+    const body = viewBody(quoted);
+    const { overview } = body.view.periods.all;
+
+    it('reads capital gain +5,48 ₴ on the position and the portfolio', () => {
+      const row = rowOf(body);
+      expect(row.invested).toBeCloseTo(442.92, 2);
+      expect(row.value! - row.invested!).toBeCloseTo(5.48, 2);
+      expect(row.deltaTotal).toBeCloseTo(5.48 / 442.92, 6);
+      expect(body.view.portfolio.totals.invested).toBeCloseTo(442.92, 2);
+      expect(body.view.portfolio.totals.net.uah).toBeCloseTo(5.48, 2);
+      expect(overview.net.uah).toBeCloseTo(5.48, 2);
+    });
+
+    it('reads total return +413,23 ₴ over the 35,17 ₴ put in', () => {
+      expect(overview.totalReturn.uah).toBeCloseTo(413.23, 2);
+      expect(overview.totalReturn.roi).toBeCloseTo(413.23 / 35.17, 6);
+      expect(rowOf(body).totalReturn).toBeCloseTo(413.23 / 35.17, 6);
+    });
+
+    it('names the gift in the income tile, the payouts being none', () => {
+      expect(overview.incomeNet.gifts).toBeCloseTo(407.75, 2);
+      expect(overview.incomeNet.total).toBeCloseTo(407.75, 2);
+      expect(overview.income.total).toBe(0);
+    });
+
+    it('closes the hero’s chart on the total return, its income on the gift', () => {
+      const last = overview.returnSeries!.at(-1)!;
+      expect(last.netReturn).toBeCloseTo(413.23, 2);
+      expect(last.income).toBeCloseTo(407.75, 2);
+    });
+
+    it('draws the asset’s curve through the gift', () => {
+      const curve = seriesBody(quoted, 'all').series;
+      expect(curve.find((p) => p.date === GIFT_DAY)?.g1).toBeDefined();
+    });
+  });
+
+  describe('with no quote on or before its day', () => {
+    const body = viewBody(unquoted);
+    const { overview } = body.view.periods.all;
+
+    it('leaves the position’s cost and gain absent, and keeps its value and total return', () => {
+      const row = rowOf(body);
+      expect(row.invested).toBeUndefined();
+      expect(row.deltaTotal).toBeUndefined();
+      expect(row.value).toBeCloseTo(448.4, 2);
+      expect(row.totalReturn).toBeCloseTo(413.23 / 35.17, 6);
+    });
+
+    it('leaves the Portfolio row and totals absent where they need the cost', () => {
+      const { rows, totals } = body.view.portfolio;
+      expect(rows[0].invested).toBeUndefined();
+      expect(rows[0].pnl).toBeUndefined();
+      expect(totals.invested).toBeUndefined();
+      expect(totals.net.uah).toBeUndefined();
+      expect(totals.net.pct).toBeUndefined();
+      expect(totals.value).toBeCloseTo(448.4, 2);
+    });
+
+    it('leaves the Overview’s capital gain and income total absent, and its total return', () => {
+      expect(overview.net).toEqual({ uah: null, pct: null });
+      expect(overview.incomeNet.total).toBeNull();
+      expect(overview.totalReturn.uah).toBeCloseTo(413.23, 2);
+      const last = overview.returnSeries!.at(-1)!;
+      expect(last.income).toBeNull();
+      expect(last.netReturn).toBeCloseTo(413.23, 2);
+    });
+
+    it('draws no point of the asset’s curve', () => {
+      const curve = seriesBody(unquoted, 'all').series;
+      expect(curve.length).toBeGreaterThan(0);
+      for (const point of curve) expect(Object.hasOwn(point, 'g1'), point.date).toBe(false);
+    });
+  });
+});

@@ -165,10 +165,10 @@ function expected(language: Language, tx: Transaction) {
   return {
     label: `${type} · ${targetsAsset(tx.type) && asset ? shortLabel(asset) : d.transaction.portfolioRow}`,
     units,
-    num: f.num(tx.amount),
-    money: f.money(tx.amount),
+    num: f.num(tx.amount!),
+    money: f.money(tx.amount!),
     date: f.dateShort(tx.date),
-    line2: [units, f.money(tx.amount), f.dateShort(tx.date)]
+    line2: [units, f.money(tx.amount!), f.dateShort(tx.date)]
       .filter((s) => s !== undefined)
       .join(' · '),
     withheld:
@@ -176,7 +176,7 @@ function expected(language: Language, tx: Transaction) {
         ? undefined
         : d.transaction.withheldAndNet(
             f.signedMoney(-tx.taxWithheld),
-            f.money(tx.amount - tx.taxWithheld),
+            f.money(tx.amount! - tx.taxWithheld),
           ),
   };
 }

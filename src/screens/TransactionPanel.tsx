@@ -272,7 +272,8 @@ export function TransactionPanel() {
     // `undefined` MEANS THERE IS NO ROW TO RECORD, and it is the only refusal. A
     // price that merely underflowed is NOT this case — that is a recordable row
     // with no stored price, the shape every row written before this had.
-    const parts = priceParts(values);
+    const parts =
+      values.amount === undefined ? undefined : priceParts({ ...values, amount: values.amount });
     if (parts === undefined) {
       // BOTH FIELDS, because what failed is their PRODUCT — highlighting only the
       // amount tells a user who typed a sane price to look at the number that is fine.
@@ -450,8 +451,8 @@ export function TransactionPanel() {
         ? '—'
         : f.units(tx.quantity)
       : undefined;
-    // Bold once the row counts, as a scheduled row turns bold on its date in
-    // YNAB's register; the chip is the second cue.
+    // Bold once the row counts, as a scheduled row turns bold on its date in YNAB's register; the
+    // chip is the second cue. A gift is stored with no amount, so its figure reads «—».
     const amount = (text: string) => (
       <strong
         className={`font-mono whitespace-nowrap text-ink ${ahead.narrow === 'in' ? 'max-xl:font-normal' : ''} ${ahead.wide === 'in' ? 'xl:font-normal' : ''}`}
@@ -488,7 +489,7 @@ export function TransactionPanel() {
       <>
         <TriangleAlert aria-hidden size={13} strokeWidth={2.25} className="flex-none text-warn" />
         <span role="alert" className="min-w-0 flex-1 truncate text-ink">
-          {t.transaction.delete.ask(f.money(tx.amount), f.dateShort(tx.date))}
+          {t.transaction.delete.ask(f.money(tx.amount ?? NaN), f.dateShort(tx.date))}
         </span>
         {/* The variants' dense size, whose base carries `TAP_44`, not the squared
             `TAP_44_BOX`: «Видалити» has no wrap opportunity and would spill out of a
@@ -544,7 +545,7 @@ export function TransactionPanel() {
           <div className="mt-0.5 font-mono text-small text-muted">
             {t.transaction.withheldAndNet(
               f.signedMoney(-tx.taxWithheld),
-              f.money(tx.amount - tx.taxWithheld),
+              f.money((tx.amount ?? NaN) - tx.taxWithheld),
             )}
           </div>
         )}
@@ -588,7 +589,7 @@ export function TransactionPanel() {
               <td className={`${TD_LINE} w-px text-right font-mono whitespace-nowrap text-muted`}>
                 {units ?? ''}
               </td>
-              <td className={`${TD_LINE} w-px text-right`}>{amount(f.num(tx.amount))}</td>
+              <td className={`${TD_LINE} w-px text-right`}>{amount(f.num(tx.amount ?? NaN))}</td>
               <td className={`${TD_LINE} w-px text-right font-mono whitespace-nowrap text-muted`}>
                 {f.dateShort(tx.date)}
               </td>
@@ -630,7 +631,7 @@ export function TransactionPanel() {
                   <span aria-hidden="true"> · </span>
                 </>
               )}
-              {amount(f.money(tx.amount))}
+              {amount(f.money(tx.amount ?? NaN))}
               <span aria-hidden="true"> · </span>
               <span className="whitespace-nowrap">{f.dateShort(tx.date)}</span>
             </div>
@@ -1046,7 +1047,7 @@ export function TransactionPanel() {
             </Reveal>
           </div>
 
-          {/* THE NOTE IS ASKED ON ALL EIGHT TYPES, full width and last, because it is the
+          {/* THE NOTE IS ASKED ON EVERY TYPE, full width and last, because it is the
               only free text on the panel and the only field nobody has to fill.
 
               NO `maxLength`. A hard stop would make the refusal unreachable: a cap the

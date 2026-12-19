@@ -10,11 +10,15 @@ export type TxType =
   | 'dividend_accrual'
   | 'interest_payout'
   | 'reinvest'
-  | 'redemption';
+  | 'redemption'
+  | 'gift';
+
+/** Every type whose row states the money it moved: all but a gift, whose units arrive with no price. */
+export type PaidType = Exclude<TxType, 'gift'>;
 
 /**
  * The arm a `TxType` cannot reach. `never` accepts no member of the union, so a
- * ninth type fails to COMPILE at every call — which is what a type-keyed switch
+ * tenth type fails to COMPILE at every call — which is what a type-keyed switch
  * is written without a silent `default:` to buy.
  *
  * It ANSWERS rather than throwing because the arm IS reachable at runtime, by a
@@ -71,7 +75,7 @@ export interface Snapshot {
  * invent a quantity, while a position-moving row is allowed to lack one, because
  * every row recorded before units existed does and none can be reconstructed.
  */
-export const POSITION_MOVING = ['buy', 'sell', 'reinvest', 'redemption'] as const;
+export const POSITION_MOVING = ['buy', 'sell', 'reinvest', 'redemption', 'gift'] as const;
 
 export function movesPosition(type: TxType): boolean {
   return (POSITION_MOVING as readonly TxType[]).includes(type);
@@ -99,15 +103,15 @@ export function carriesWithholding(type: TxType): boolean {
 /**
  * Does this row belong to an asset?
  *
- * A SWITCH OVER ALL EIGHT TYPES, because the question cannot be asked as a
+ * A SWITCH OVER EVERY TYPE, because the question cannot be asked as a
  * NEGATION: the complement of a two-element list answers `true` for a type no one
  * classified, and the form would then demand an asset for a row that names none.
  *
  * The two that answer `false` cross the PORTFOLIO’s edge rather than an asset’s,
  * and carry `''`. It is the STORE’s rule as well as the form’s:
  * `transaction_asset_absent_ck` forbids an asset on exactly those two and
- * `transaction_asset_present_ck` REQUIRES one on the other six, so across the
- * eight the two CHECKs are this predicate and its negation.
+ * `transaction_asset_present_ck` REQUIRES one on all the others, so between them
+ * the two CHECKs are this predicate and its negation.
  */
 export function targetsAsset(type: TxType): boolean {
   switch (type) {
@@ -120,6 +124,7 @@ export function targetsAsset(type: TxType): boolean {
     case 'interest_payout':
     case 'reinvest':
     case 'redemption':
+    case 'gift':
       return true;
     default:
       return unnamedType(type, true);
@@ -131,12 +136,10 @@ export function unitDelta(tx: Transaction): number {
   return tx.type === 'sell' || tx.type === 'redemption' ? -tx.quantity : tx.quantity;
 }
 
-export interface Transaction {
+interface TransactionBase {
   id: string;
   date: string;
-  type: TxType;
   assetId: string; // '' for portfolio-level rows (deposit/withdrawal) — `targetsAsset`
-  amount: number;
   /** Units this row moved. Position-moving types only, and OPTIONAL for good —
    *  every row recorded before units existed carries none, and those counts are
    *  unrecoverable, so absence is the normal state of historical data. */
@@ -167,6 +170,29 @@ export interface Transaction {
    * SQL cannot check a line count. Absent, never `''`.
    */
   note?: string;
+}
+
+export interface PaidTransaction extends TransactionBase {
+  type: PaidType;
+  amount: number;
+}
+
+/** Units that came in with no price. The STORED row carries no `amount`; the build fills it with the
+ *  day's value (`valuedGifts`), and leaves it absent where no price stands on or before the day. */
+export interface GiftTransaction extends TransactionBase {
+  type: 'gift';
+  amount?: number;
+}
+
+// A union, so that reading an amount off an unnarrowed row does not compile.
+export type Transaction = PaidTransaction | GiftTransaction;
+
+/** Narrows a row to the types named, and with them to its amount. */
+export function isRowOf<T extends PaidType>(
+  t: Transaction,
+  types: readonly T[],
+): t is PaidTransaction & { type: T } {
+  return (types as readonly TxType[]).includes(t.type);
 }
 
 // Where a quote DRAFT value came from. It lives with the draft, not in any stored

@@ -166,7 +166,7 @@ describe('the $ view with a rate served', () => {
     expect(capital.figure).toBe(f.money(o.total));
     expect(card(t.capitalGain).value).toBe(f.signedMoney(o.net.uah! / 40, 'USD'));
     expect(card(t.incomeReceived)).toMatchObject({
-      value: f.money(o.incomeNet.total / 40, 'USD'),
+      value: f.money(o.incomeNet.total! / 40, 'USD'),
       sub: uk.analytics.prose.dividendsCouponsSplit(
         f.money(o.incomeNet.dividends / 40, 'USD'),
         f.money(o.incomeNet.coupons / 40, 'USD'),

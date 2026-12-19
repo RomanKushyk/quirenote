@@ -89,7 +89,9 @@ describe('deleting a ledger row', () => {
     // The asking state REPLACES the row, so its label, amount and date are gone at the moment
     // of confirming something unrecoverable.
     expect(CODE).toMatch(/role="alert"/);
-    expect(CODE).toMatch(/delete\.ask\(f\.money\(tx\.amount\), f\.dateShort\(tx\.date\)\)/);
+    expect(CODE).toMatch(
+      /delete\.ask\(f\.money\(tx\.amount \?\? NaN\), f\.dateShort\(tx\.date\)\)/,
+    );
   });
 
   it('gives the labelled buttons the overlay, never the squared box', () => {

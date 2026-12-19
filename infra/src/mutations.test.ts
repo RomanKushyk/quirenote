@@ -6,7 +6,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { validateImport } from '@quirenote/core/backup/import';
 import { buildBackup, parseBackup } from '@quirenote/core/backup/json';
 import { MAX_BODY_BYTES, MAX_OPS } from '@quirenote/core/ops';
-import type { Asset, Snapshot, Transaction } from '@quirenote/core/types';
+import type { Asset, Snapshot, PaidTransaction, Transaction } from '@quirenote/core/types';
 import { snapshotsOfPrices, type PriceRow } from '@quirenote/core/valuation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -74,7 +74,7 @@ const buy = (
   date: string,
   amount: number,
   quantity: number,
-): Transaction => ({
+): PaidTransaction => ({
   id: u(n),
   date,
   type: 'buy',
@@ -1195,7 +1195,7 @@ describe('expired keys', () => {
 });
 
 describe('GET /state', () => {
-  // Every field a row can carry and each of the eight types.
+  // Every field a row can carry and each of the types.
   const BOND = asset(2, {
     name: 'OVDP',
     code: 'GB',
@@ -1235,6 +1235,8 @@ describe('GET /state', () => {
     },
     { ...sell(17, 1, '2026-03-23', 110, 1), taxWithheld: 25.3 },
     { id: u(18), date: '2026-03-24', type: 'withdrawal', assetId: '', amount: 500 },
+    // After the last quote day, so the prices below are over the units they were.
+    { id: u(19), date: '2026-03-26', type: 'gift', assetId: u(1), quantity: 0.5 },
   ];
   const SNAPSHOTS: Snapshot[] = [
     {

@@ -93,7 +93,8 @@ on the same reasoning: every row already there is NULL in both columns, which ea
 `020`'s wider `asset_color_slot_ck` is the first on a table that holds rows, and rests on it too:
 every slot already written is 0 to 3, inside the wider bound.
 `021`'s wider `transaction_tax_absent_ck` rests on it too: it adds `sell` to the types a withholding
-may sit on, so every row already there satisfies it.
+may sit on, so every row already there satisfies it. `022`'s five rest on it too: each admits `gift` and
+holds every other type to what it already met.
 
 A late foreign key still carries its referential action — one added `ON DELETE CASCADE … NOT VALID`
 deletes its children when the parent goes. `ALTER COLUMN … SET DEFAULT` behaves the same way without

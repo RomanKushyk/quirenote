@@ -77,6 +77,8 @@ function issueReason(issue: RowIssue, t: Dict): string {
       return m.withholdingOnNonPayoutRow;
     case 'withholding-above-amount':
       return m.withholdingAboveAmount;
+    case 'price-on-gift':
+      return m.priceOnGift;
     case 'note-length':
       return m.noteLength;
     // Last resort: state the validator's own words rather than swallow a reason the

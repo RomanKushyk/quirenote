@@ -1,13 +1,13 @@
 // The Overview hero's series: each period's net return and income from the eve, the day's change
 // and the last 14 days' changes (*Metric families and windows*).
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { dayBefore } from '../dates';
 import { headlineTotalAsOf, incomeReceivedNet } from '../derive';
 import { PERIOD_OPTIONS, type PeriodOption } from '../period';
 import { buildSeedSnapshots, SEED_ASSETS, SEED_TRANSACTIONS } from '../seed';
 import type { Asset, Snapshot, Transaction } from '../types';
-import { rebuildSnapshots } from '../valuation';
+import { rebuildSnapshots, valuedGifts } from '../valuation';
 import type { ClockInput, LedgerInput } from './input';
 import {
   netResultIn,
@@ -86,10 +86,10 @@ describe('at every point the net return is the capital gain plus the income afte
     // The close is the uncut figure: holdings at their last quotes, the ledger to its last row.
     const last = series.at(-1)!;
     expect(last.netReturn, 'close net return').toBeCloseTo(
-      netResultIn(snapshots, transactions, w).uah! + v.incomeNet.total,
+      netResultIn(snapshots, transactions, w).uah! + v.incomeNet.total!,
       2,
     );
-    expect(last.income, 'close income').toBeCloseTo(v.incomeNet.total, 2);
+    expect(last.income, 'close income').toBeCloseTo(v.incomeNet.total!, 2);
   });
 });
 
@@ -123,7 +123,7 @@ describe('the series opens on the eve at 0 and closes on the period’s total re
     if (v.returnSeries === null) return;
     for (const p of seriesOf(v)) {
       expect(isKopeck(p.netReturn), `${p.date} net return ${p.netReturn}`).toBe(true);
-      expect(isKopeck(p.income), `${p.date} income ${p.income}`).toBe(true);
+      expect(isKopeck(p.income!), `${p.date} income ${p.income}`).toBe(true);
     }
     for (const ch of v.dailyChanges) {
       expect(isKopeck(ch.change), `${ch.date} change ${ch.change}`).toBe(true);
@@ -188,7 +188,7 @@ describe('on the seed plus a 3 942 ₴ deposit and a same-day buy on 15.07', () 
     expect(b.map((p) => p.date)).toEqual(a.map((p) => p.date));
     b.forEach((p, i) => {
       expect(p.netReturn, `${p.date} net return`).toBeCloseTo(a[i].netReturn, 2);
-      expect(p.income, `${p.date} income`).toBeCloseTo(a[i].income, 2);
+      expect(p.income, `${p.date} income`).toBeCloseTo(a[i].income!, 2);
     });
   });
 
@@ -202,7 +202,7 @@ describe('on the seed plus a 3 942 ₴ deposit and a same-day buy on 15.07', () 
       expect(Math.abs(gain)).toBeGreaterThan(1);
 
       // The income layer is the ledger's payouts, and the buy is none.
-      b.forEach((p, i) => expect(p.income, `${p.date} income`).toBeCloseTo(a[i].income, 2));
+      b.forEach((p, i) => expect(p.income, `${p.date} income`).toBeCloseTo(a[i].income!, 2));
       // Before 15.07 the ledgers are the same ledger.
       b.filter((p) => p.date < '2026-07-15').forEach((p) => {
         expect(p.netReturn, `${p.date} net return`).toBeCloseTo(
@@ -250,8 +250,8 @@ describe('a deposit and a payout dated after the last quote day', () => {
       expect(last.date).toBe(after.window!.to);
       expect(last.netReturn).toBeCloseTo(after.totalReturn.uah!, 2);
       expect(last.netReturn).toBeCloseTo(seriesOf(before).at(-1)!.netReturn + 500, 2);
-      expect(last.income).toBeCloseTo(seriesOf(before).at(-1)!.income + 500, 2);
-      expect(after.incomeNet.total).toBeCloseTo(before.incomeNet.total + 500, 2);
+      expect(last.income).toBeCloseTo(seriesOf(before).at(-1)!.income! + 500, 2);
+      expect(after.incomeNet.total!).toBeCloseTo(before.incomeNet.total! + 500, 2);
       expect(seriesOf(serve(depositOnly, period)).at(-1)!.netReturn).toBeCloseTo(
         seriesOf(before).at(-1)!.netReturn,
         2,
@@ -347,5 +347,83 @@ describe('the day change and the 14 changes are the differences of the series’
     const v = serve({ assets: [asset], snapshots, transactions, today: TODAY }, 'all');
     expect(v.dayChange).toMatchObject({ pct: null, from: '2026-07-03' });
     expect(dayOf(v).uah).toBeCloseTo(0, 2);
+  });
+});
+
+describe('a gift of a held asset', () => {
+  // 100 units of the seed's first asset on a quoted day, valued by the build at that day's price.
+  const held = SEED_ASSETS[0].id;
+  const gift: Transaction = {
+    id: 'g-held',
+    date: '2026-07-10',
+    type: 'gift',
+    assetId: held,
+    quantity: 100,
+  };
+  const stored = [...SEED_TRANSACTIONS, gift];
+  const prices = { user: asPriceRows(buildSeedSnapshots(), SEED_TRANSACTIONS)!, archive: [] };
+  const price = prices.user.find((r) => r.assetId === held && r.asOf === gift.date)!.price;
+  const received = round2(100 * price);
+  // Built when the suite runs, so a missing `valuedGifts` fails these cases and not the whole file.
+  let ledger: Ledger;
+  beforeAll(() => {
+    ledger = {
+      assets: SEED_ASSETS,
+      snapshots: rebuildSnapshots(SEED_ASSETS, stored, prices, TODAY),
+      transactions: valuedGifts(stored, prices),
+      today: TODAY,
+    };
+  });
+  const giftsIn = (rows: Transaction[]) =>
+    rows.filter((t) => t.type === 'gift').reduce((sum, t) => sum + (t.amount ?? 0), 0);
+
+  it('is valued at its day’s price', () => {
+    expect(ledger.transactions.find((t) => t.id === gift.id)!.amount).toBeCloseTo(received, 2);
+  });
+
+  it.each(PERIOD_OPTIONS)(
+    'keeps net return equal to capital gain plus income and gifts at every point (%s)',
+    (period) => {
+      const v = serve(ledger, period);
+      const series = seriesOf(v);
+      const w = v.window!;
+      const inside = (txs: Transaction[]) => txs.filter((t) => t.date >= w.from);
+
+      for (const p of series.slice(1, -1)) {
+        const txs = ledger.transactions.filter((t) => t.date <= p.date);
+        const gain = netResultIn(
+          ledger.snapshots.filter((snap) => snap.date <= p.date),
+          txs,
+          { from: w.from, to: p.date, clamped: false },
+        ).uah!;
+        const income = incomeReceivedNet(inside(txs)).total + giftsIn(inside(txs));
+        expect(p.netReturn, `${p.date} net return`).toBeCloseTo(gain + income, 2);
+        expect(p.income, `${p.date} income`).toBeCloseTo(income, 2);
+      }
+
+      const last = series.at(-1)!;
+      expect(last.income, 'close income').toBeCloseTo(v.incomeNet.total!, 2);
+      expect(last.netReturn, 'close net return').toBeCloseTo(
+        netResultIn(ledger.snapshots, ledger.transactions, w).uah! + v.incomeNet.total!,
+        2,
+      );
+    },
+  );
+
+  it.each(PERIOD_OPTIONS)(
+    'names the gift in the tile exactly where the period holds it (%s)',
+    (period) => {
+      const v = serve(ledger, period);
+      const holds = gift.date >= v.window!.from;
+      expect(Object.hasOwn(v.incomeNet, 'gifts'), period).toBe(holds);
+      if (holds) expect(v.incomeNet.gifts, period).toBeCloseTo(received, 2);
+    },
+  );
+
+  it('adds the value received to the income tile of a period that holds it, and to nothing else', () => {
+    const all = serve(ledger, 'all');
+    const seedAll = serve(SEED, 'all');
+    expect(all.incomeNet.total!).toBeCloseTo(seedAll.incomeNet.total! + received, 2);
+    expect(all.income).toEqual(seedAll.income);
   });
 });

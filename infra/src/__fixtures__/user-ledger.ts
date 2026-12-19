@@ -69,6 +69,7 @@ const SCHEMA_TYPE = {
   interest_payout: 'interest_payout',
   reinvest: 'reinvest',
   redemption: 'redemption',
+  gift: 'gift',
 } satisfies Record<TxType, string>;
 
 const text = (n: number | undefined) => (n === undefined ? null : String(n));
@@ -150,7 +151,7 @@ export async function writeLedger(
         account,
         t.date,
         SCHEMA_TYPE[t.type],
-        String(t.amount),
+        text(t.amount),
         t.assetId === '' ? null : t.assetId,
         text(t.quantity),
         text(t.unitPrice),

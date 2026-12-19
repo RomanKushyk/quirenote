@@ -79,6 +79,17 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** The rows with each gift's `amount` set to its units at the latest price on or before its day, in
+ *  kopecks: the income it was received as and what its units cost. No such price leaves it absent. */
+export function valuedGifts(txs: Transaction[], prices: PriceRows): Transaction[] {
+  const series = priceSeries(prices);
+  return txs.map((t) => {
+    if (t.type !== 'gift' || t.quantity === undefined) return t;
+    const price = priceAtOrBefore(series.get(t.assetId) ?? [], t.date);
+    return price === undefined ? t : { ...t, amount: round2(t.quantity * price.price) };
+  });
+}
+
 interface Grid {
   /** The assets observed on each day: such a day counts only while one of them is held. */
   observed: Map<string, string[]>;

@@ -61,7 +61,7 @@ export function AppHeader({
 function HeaderCapital({ desktop }: { desktop: boolean }) {
   const t = useT();
   const capital = useCapitalCard();
-  const empty = capital.net === undefined;
+  const empty = capital.pct === undefined;
   if (!desktop) {
     // The figure alone; its caption is spoken in the same element, as the sidebar's capital line
     // does, so a screen reader reads the two as one item.
@@ -93,7 +93,9 @@ function HeaderCapital({ desktop }: { desktop: boolean }) {
           <span className="text-faint">—</span>
         ) : (
           <>
-            <div className={`font-semibold ${(capital.net ?? 0) < 0 ? 'text-neg' : 'text-pos'}`}>
+            <div
+              className={`font-semibold ${capital.net === undefined ? 'text-muted' : capital.net < 0 ? 'text-neg' : 'text-pos'}`}
+            >
               {capital.pct}
             </div>
             <div className="whitespace-nowrap text-muted">

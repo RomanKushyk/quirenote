@@ -321,6 +321,19 @@ describe('the withholding and the note ride the export, APPENDED', () => {
     expect(plainRow.slice(-2)).toEqual(['', '']);
   });
 
+  it('writes a gift’s amount cell empty, never 0 and never the word undefined', () => {
+    // A gift is stored with no price: the build values it, the file does not carry that figure.
+    const gift: Transaction = {
+      id: 'tx-0104',
+      date: '2026-09-12',
+      type: 'gift',
+      assetId: 'reit',
+      quantity: 35,
+    };
+    const [, row] = readCsv(serializeTransactionsCsv([gift]));
+    expect(row).toEqual(['tx-0104', '2026-09-12', 'gift', 'reit', '', '35', '', '', '']);
+  });
+
   it('writes a sell’s withholding in the same column', () => {
     const sell: Transaction = {
       id: 'tx-0103',

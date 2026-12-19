@@ -198,7 +198,8 @@ export function DailyQuotes() {
 
   // The latest save of any day, which every day's read answers alike: the stamp is the dataset's.
   const lastSavedAt = opening.savedAt ?? undefined;
-  const invested = investedByAsset(transactions);
+  // The rows as stored, where no gift has a value yet: the estimate runs on what was paid.
+  const invested = investedByAsset(transactions.filter((t) => t.type !== 'gift'));
 
   // A suggestion, never a draft. Accepting it is the only path into the draft
   // store, and it lands as a MACHINE fill, so a later fetch may still replace it.

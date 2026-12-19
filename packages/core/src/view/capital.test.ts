@@ -33,6 +33,6 @@ describe('capitalView counts a taxed sell net', () => {
       snapshots,
       transactions: [...SEED_TRANSACTIONS, { ...sale, taxWithheld: 20 }],
     });
-    expect(gross.net.uah - net.net.uah).toBeCloseTo(20, 6);
+    expect(gross.net.uah! - net.net.uah!).toBeCloseTo(20, 6);
   });
 });

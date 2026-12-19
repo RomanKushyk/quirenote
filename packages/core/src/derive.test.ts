@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import {
   annualizedPct,
@@ -17,6 +17,7 @@ import {
   heldValues,
   incomeReceived,
   incomeReceivedNet,
+  investedByAsset,
   investedOwnByAsset,
   latestCompleteSnapshot,
   ledgerUnits,
@@ -30,6 +31,7 @@ import {
   portfolioStart,
   portfolioXirr,
   quotesAsOf,
+  reinvestedByAsset,
   sharePct,
   shareTotal,
   soldAmount,
@@ -44,12 +46,16 @@ import {
   totalReturnPct,
   transactionsIn,
   trimAmount,
+  unitsByAsset,
+  unvaluedGifts,
   valuedQuotes,
   yieldSinceStart,
 } from './derive';
 import { buildSeedSnapshots, SEED_ASSETS, SEED_TRANSACTIONS } from './seed';
 import { unitDelta } from './types';
 import type { Asset, Snapshot, Transaction } from './types';
+import { valuedGifts, type PriceRows } from './valuation';
+import { xirr } from './xirr';
 
 const complete2507: Snapshot = {
   date: '2026-07-25',
@@ -607,6 +613,7 @@ describe('portfolioXirr', () => {
       tx('2026-05-01', 'reinvest', 5, 'a'),
       tx('2026-07-01', 'dividend_accrual', 3, 'a'),
       tx('2026-08-01', 'redemption', 10, 'a'),
+      tx('2026-09-01', 'gift', 40, 'a'),
     ];
     expect(portfolioXirr(alsoInternal, 110, '2027-01-01')).toBe(
       portfolioXirr(external, 110, '2027-01-01'),
@@ -840,6 +847,11 @@ describe('unitDelta — the sign rule units depend on', () => {
     expect(unitDelta(tx({ type: 'buy' }))).toBe(0);
     expect(unitDelta(tx({ type: 'interest_payout', quantity: 10 }))).toBe(0);
   });
+
+  it('ADDS on a gift, whose units arrive with no sale to balance them', () => {
+    expect(unitDelta(tx({ type: 'gift', quantity: 35 }))).toBe(35);
+    expect(unitDelta(tx({ type: 'gift' }))).toBe(0);
+  });
 });
 
 describe('ledgerUnits counts whole 1e-8 units, so a full sale reads exactly 0', () => {
@@ -1030,5 +1042,292 @@ describe('the withholding totals do not trust a CHECK core cannot reach', () => 
     const real = { ...tx('p', 'interest_payout', 100, 'a1'), taxWithheld: 18 };
     expect(taxesPaid([rogue, real])).toBeCloseTo(18, 2);
     expect(taxesPaidByAsset([rogue, real])).toEqual({ a1: 18 });
+  });
+});
+
+// The issue's ledger: 3 units bought for 35,17, then 35 gifted on a later day the asset is quoted at
+// 11,65 (407,75), then all 38 at 11,80 (448,40). A gift is stored with no amount; the build fills it.
+describe('a gift', () => {
+  const A = 'a1';
+  const GIFT_DAY = '2025-06-10';
+  const LAST_DAY = '2026-06-10';
+  const deposit: Transaction = {
+    id: 'd',
+    date: '2025-01-10',
+    type: 'deposit',
+    assetId: '',
+    amount: 35.17,
+  };
+  const buy: Transaction = {
+    id: 'b',
+    date: '2025-01-10',
+    type: 'buy',
+    assetId: A,
+    amount: 35.17,
+    quantity: 3,
+  };
+  const gift: Transaction = { id: 'g', date: GIFT_DAY, type: 'gift', assetId: A, quantity: 35 };
+  const stored = [deposit, buy, gift];
+  const priced: PriceRows = {
+    user: [
+      { assetId: A, asOf: GIFT_DAY, price: 11.65 },
+      { assetId: A, asOf: LAST_DAY, price: 11.8 },
+    ],
+    archive: [],
+  };
+  // Built once the suite runs, so a missing `valuedGifts` fails these cases and not the whole file.
+  let valued: Transaction[];
+  beforeAll(() => {
+    valued = valuedGifts(stored, priced);
+  });
+  const snapshots: Snapshot[] = [
+    { date: GIFT_DAY, quotes: { [A]: 442.7 } },
+    { date: LAST_DAY, quotes: { [A]: 448.4 } },
+  ];
+  const sum = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
+  const amountOf = (rows: Transaction[]) => rows.find((t) => t.type === 'gift')!.amount;
+
+  describe('valuedGifts', () => {
+    it('values a gift at its day’s quote times its units, and leaves every other row alone', () => {
+      expect(amountOf(valued)).toBeCloseTo(407.75, 2);
+      expect(valued.filter((t) => t.type !== 'gift')).toEqual([deposit, buy]);
+      expect(valued.map((t) => t.id)).toEqual(['d', 'b', 'g']);
+    });
+
+    it('takes the latest price on or before the day, never one after it', () => {
+      const rows = valuedGifts([gift], {
+        user: [
+          { assetId: A, asOf: '2025-06-05', price: 11 },
+          { assetId: A, asOf: '2025-06-20', price: 12 },
+        ],
+        archive: [],
+      });
+      expect(amountOf(rows)).toBeCloseTo(385, 2);
+    });
+
+    it('reads the archive too, and the user’s price on a tie', () => {
+      const archive = [{ assetId: A, asOf: GIFT_DAY, price: 11.5 }];
+      expect(amountOf(valuedGifts([gift], { user: [], archive }))).toBeCloseTo(402.5, 2);
+      expect(
+        amountOf(
+          valuedGifts([gift], { user: [{ assetId: A, asOf: GIFT_DAY, price: 11.65 }], archive }),
+        ),
+      ).toBeCloseTo(407.75, 2);
+    });
+
+    it('prices an asset by its own quotes, not another’s', () => {
+      const rows = valuedGifts([gift], {
+        user: [{ assetId: 'other', asOf: GIFT_DAY, price: 99 }],
+        archive: [],
+      });
+      expect(Object.hasOwn(rows[0], 'amount')).toBe(false);
+    });
+
+    it('rounds the value to kopecks', () => {
+      const rows = valuedGifts([{ ...gift, quantity: 2.5 }], {
+        user: [{ assetId: A, asOf: GIFT_DAY, price: 10.3333 }],
+        archive: [],
+      });
+      expect(amountOf(rows)).toBe(25.83);
+    });
+
+    it('keeps no amount on a gift with no price on or before its day, never a 0', () => {
+      const rows = valuedGifts(stored, {
+        user: [{ assetId: A, asOf: '2025-06-20', price: 11.7 }],
+        archive: [],
+      });
+      expect(
+        Object.hasOwn(
+          rows.find((t) => t.type === 'gift')!,
+          'amount',
+        ),
+      ).toBe(false);
+    });
+
+    it('does not touch the rows it is given', () => {
+      const before = structuredClone(stored);
+      valuedGifts(stored, priced);
+      expect(stored).toEqual(before);
+      expect(Object.hasOwn(gift, 'amount')).toBe(false);
+    });
+  });
+
+  describe('free cash and units', () => {
+    it('leaves free cash where it was on every date, valued or not', () => {
+      const unpriced = valuedGifts(stored, { user: [], archive: [] });
+      for (const asOf of [
+        undefined,
+        '2025-01-09',
+        '2025-01-10',
+        '2025-06-09',
+        GIFT_DAY,
+        LAST_DAY,
+      ]) {
+        const without = freeCashFromLedger([deposit, buy], asOf);
+        expect(freeCashFromLedger(valued, asOf), String(asOf)).toBeCloseTo(without, 10);
+        expect(freeCashFromLedger(unpriced, asOf), String(asOf)).toBeCloseTo(without, 10);
+      }
+      expect(freeCashFromLedger(valued)).toBeCloseTo(0, 10);
+    });
+
+    it('adds its units to the position from its date', () => {
+      expect(unitsByAsset(valued, '2025-06-09')).toEqual({ [A]: 3 });
+      expect(unitsByAsset(valued, GIFT_DAY)).toEqual({ [A]: 38 });
+      expect(ledgerUnits(valued).incomplete).toEqual([]);
+    });
+
+    it('opens a position by itself', () => {
+      expect(unitsByAsset([gift])).toEqual({ [A]: 35 });
+    });
+  });
+
+  describe('its value in the returns', () => {
+    it('is not a deposit: net deposits stay the money the owner put in', () => {
+      expect(netDeposits(valued)).toBeCloseTo(35.17, 2);
+      expect(netDeposits(valued)).toBe(netDeposits([deposit, buy]));
+    });
+
+    it('is in the total return, as received: the units’ worth over the money paid in', () => {
+      const total = headlineTotal(snapshots, valued);
+      expect(total).toBeCloseTo(448.4, 2);
+      expect(total - netDeposits(valued)).toBeCloseTo(413.23, 2);
+      expect(globalRoi(total, netDeposits(valued))!).toBeCloseTo(413.23 / 35.17, 6);
+    });
+
+    it('is no flow of the portfolio’s money-weighted return: the units are in the terminal value', () => {
+      const flows = [
+        { date: deposit.date, amount: -35.17 },
+        { date: LAST_DAY, amount: 448.4 },
+      ];
+      const rate = xirr(flows)!;
+      expect(rate).toBeGreaterThan(1);
+      expect(portfolioXirr(valued, 448.4, LAST_DAY)).toBeCloseTo(rate, 8);
+      expect(portfolioXirr(stored, 448.4, LAST_DAY)).toBeCloseTo(rate, 8);
+    });
+  });
+
+  describe('its value as the units’ cost', () => {
+    it('is invested, and is not the owner’s own money nor a reinvestment', () => {
+      expect(investedByAsset(valued)[A]).toBeCloseTo(442.92, 2);
+      expect(investedOwnByAsset(valued)).toEqual({ [A]: 35.17 });
+      expect(reinvestedByAsset(valued)).toEqual({});
+    });
+
+    it('makes the capital gain the price move since the day: +5,48 ₴, +1,24 %', () => {
+      const net = headlineKpis(snapshots, valued).net;
+      expect(net.uah).toBeCloseTo(5.48, 2);
+      expect(net.pct).toBeCloseTo(5.48 / 442.92, 6);
+      expect(netResult(heldQuotesAsOf(snapshots, valued), investedByAsset(valued)).uah).toBeCloseTo(
+        5.48,
+        2,
+      );
+    });
+
+    it('leaves the total return +413,23 ₴ over the owner’s own 35,17 ₴', () => {
+      const profit = totalNetProfit(
+        448.4,
+        payoutsNet(valued),
+        soldNet(valued),
+        sum(investedOwnByAsset(valued)),
+        sum(reinvestedByAsset(valued)),
+      );
+      expect(profit).toBeCloseTo(413.23, 2);
+      expect(
+        totalReturnPct(
+          448.4,
+          0,
+          0,
+          sum(investedOwnByAsset(valued)),
+          sum(reinvestedByAsset(valued)),
+        )!,
+      ).toBeCloseTo(413.23 / 35.17, 6);
+    });
+
+    it('is the cost a later sale gains against, not zero', () => {
+      const sale: Transaction = {
+        id: 's',
+        date: LAST_DAY,
+        type: 'sell',
+        assetId: A,
+        amount: 448.4,
+        quantity: 38,
+      };
+      const rows = [...valued, sale];
+      const net = netResult(heldQuotesAsOf(snapshots, rows), investedByAsset(rows), soldNet(rows));
+      expect(net.uah).toBeCloseTo(5.48, 2);
+      expect(net.pct).toBeCloseTo(5.48 / 442.92, 6);
+    });
+
+    it('reads +1,29 % on a position that is only the gift, and has no total return to state', () => {
+      const only = valuedGifts([gift], priced);
+      const quotes: Snapshot[] = [{ date: LAST_DAY, quotes: { [A]: 413 } }];
+      const net = netResult(heldQuotesAsOf(quotes, only), investedByAsset(only));
+      expect(net.pct).toBeCloseTo(0.0129, 4);
+      expect(sum(investedOwnByAsset(only))).toBe(0);
+      expect(totalReturnPct(413, 0, 0, sum(investedOwnByAsset(only)), 0)).toBeNull();
+    });
+  });
+
+  describe('with no quote on or before its day', () => {
+    // The first price is ten days after the gift.
+    let noQuote: Transaction[];
+    beforeAll(() => {
+      noQuote = valuedGifts(stored, {
+        user: [
+          { assetId: A, asOf: '2025-06-20', price: 11.7 },
+          { assetId: A, asOf: LAST_DAY, price: 11.8 },
+        ],
+        archive: [],
+      });
+    });
+
+    it('names the asset whose gift has no value, and no other', () => {
+      expect(unvaluedGifts(noQuote)).toEqual(new Set([A]));
+      expect(unvaluedGifts(valued)).toEqual(new Set());
+      expect(unvaluedGifts(stored)).toEqual(new Set([A]));
+    });
+
+    it('leaves the asset’s invested absent, whatever else was bought, never 0', () => {
+      const other: Transaction = { ...buy, id: 'b2', assetId: 'a2' };
+      const invested = investedByAsset([...noQuote, other]);
+      expect(Object.hasOwn(invested, A)).toBe(false);
+      expect(invested.a2).toBeCloseTo(35.17, 2);
+    });
+
+    it('leaves the portfolio’s capital gain absent while the total and the total return stay', () => {
+      const { total, net } = headlineKpis(snapshots, noQuote);
+      expect(net.uah).toBeUndefined();
+      expect(net.pct).toBeUndefined();
+      expect(total).toBeCloseTo(448.4, 2);
+      expect(total - netDeposits(noQuote)).toBeCloseTo(413.23, 2);
+    });
+  });
+
+  describe('is no payout', () => {
+    const payout: Transaction = {
+      id: 'p',
+      date: '2025-08-01',
+      type: 'dividend_accrual',
+      assetId: A,
+      amount: 20,
+      taxWithheld: 4,
+    };
+    const without = [deposit, buy, payout];
+
+    it('moves none of the payout, tax, sold and cash-yield figures', () => {
+      const withGift = [...without, ...valued.filter((t) => t.type === 'gift')];
+      expect(payoutsGross(withGift)).toBe(payoutsGross(without));
+      expect(payoutsGrossByAsset(withGift)).toEqual(payoutsGrossByAsset(without));
+      expect(payoutsNet(withGift)).toBe(payoutsNet(without));
+      expect(payoutsNetByAsset(withGift)).toEqual(payoutsNetByAsset(without));
+      expect(taxesPaid(withGift)).toBe(taxesPaid(without));
+      expect(taxesPaidByAsset(withGift)).toEqual(taxesPaidByAsset(without));
+      expect(incomeReceived(withGift)).toEqual(incomeReceived(without));
+      expect(soldAmount(withGift)).toBe(soldAmount(without));
+      expect(soldNet(withGift)).toBe(soldNet(without));
+      const cashYield = (rows: Transaction[]) =>
+        cashYieldPct(payoutsNet(rows), sum(investedOwnByAsset(rows)), sum(reinvestedByAsset(rows)));
+      expect(cashYield(withGift)).toBe(cashYield(without));
+    });
   });
 });

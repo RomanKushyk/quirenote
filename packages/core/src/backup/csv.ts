@@ -151,7 +151,8 @@ export function serializeTransactionsCsv(transactions: Transaction[]): string {
       t.date,
       t.type,
       t.assetId,
-      money(t.amount),
+      // A gift states no price, and an empty cell is how this file spells none.
+      t.amount === undefined ? '' : money(t.amount),
       // `plain` on the COUNT: a count is not money and must not be padded — a
       // reinvestment buys a fractional number of units, and `money()` would round
       // the one column whose whole purpose is to be exact.

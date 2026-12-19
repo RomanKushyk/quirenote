@@ -48,6 +48,14 @@ const DEPOSIT = {
   amount: 2000,
 } as const satisfies Transaction;
 
+const GIFT = {
+  id: 'g',
+  date: '2026-04-02',
+  type: 'gift',
+  assetId: 'a',
+  quantity: 3,
+} as const satisfies Transaction;
+
 const codes = (
   table: 'assets' | 'prices' | 'transactions',
   schema: z.ZodType,
@@ -68,6 +76,25 @@ describe('a transaction at the row door', () => {
     expect(tx({ ...BUY, type: 'sell', taxWithheld: 1000 })).toEqual([
       { field: 'taxWithheld', code: 'withholding-above-amount' },
     ]);
+  });
+
+  it('accepts a gift with a count and no price, and refuses one at the field that states it', () => {
+    expect(tx(GIFT)).toEqual([]);
+    expect(tx({ ...GIFT, amount: 300 })).toEqual([{ field: 'amount', code: 'price-on-gift' }]);
+    expect(tx({ ...GIFT, unitPrice: 100 })).toEqual([
+      { field: 'unitPrice', code: 'price-on-gift' },
+    ]);
+    expect(tx({ ...GIFT, taxWithheld: 1 })).toEqual([
+      { field: 'taxWithheld', code: 'withholding-on-non-payout-row' },
+    ]);
+  });
+
+  it('refuses any other row without its amount, at amount', () => {
+    for (const row of [BUY, PAYOUT, DEPOSIT]) {
+      const bare: Record<string, unknown> = { ...row };
+      delete bare.amount;
+      expect(tx(bare)).toEqual([{ field: 'amount', code: 'expected-positive-amount' }]);
+    }
   });
 
   it('refuses a moving row without its count, at quantity', () => {
