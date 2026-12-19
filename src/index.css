@@ -724,13 +724,19 @@
     var(--shadow-glass-knob);
 }
 
-/* The selected segment's knob, tinted with the accent. */
+/* The selected item's knob, tinted with the accent: a segment's, a switch's, the dock's tab's. */
 @utility glass-knob-tint {
   background-color: var(--color-glass-knob-tint);
   background-image: linear-gradient(180deg, var(--color-glass-knob-sheen) 0%, transparent 40%);
   box-shadow:
     inset 0 1px 0 var(--color-glass-bevel-top),
     var(--shadow-glass-knob);
+
+  /* Opaque, as the glass it stands on is; `/ 1`, or the tint keeps its own alpha. */
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: rgb(from var(--color-glass-knob-tint) r g b / 1);
+    background-image: none;
+  }
 }
 
 /* The knob at button scale, at one thicker fill in both themes. A button takes focus, so the

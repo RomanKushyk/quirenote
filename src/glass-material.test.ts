@@ -183,7 +183,6 @@ describe('the glass knob and its well', () => {
 
   it.each([
     ['glass-knob', knob('var(--color-glass-knob-fill)')],
-    ['glass-knob-tint', knob('var(--color-glass-knob-tint)')],
     // A button takes focus, so its own shadows end with the ring's halo.
     ['glass-button', knob(mix('card', 92), 'var(--focus-halo)')],
     [
@@ -197,6 +196,20 @@ describe('the glass knob and its well', () => {
     const rule = utility(name);
     expect(ownDeclarations(rule)).toEqual(signed);
     expect(rule.slice(rule.indexOf('{') + 1), `${name} nests a block`).not.toMatch(/[@{]/);
+  });
+
+  // current-item.md § Signed: the selected knob is opaque where transparency is reduced. `/ 1`, or
+  // the relative colour keeps the tint's own alpha; last in the rule, or the fill above wins.
+  it('glass-knob-tint declares its signed layers, then its opaque fill', () => {
+    const rule = utility('glass-knob-tint');
+    const query = '@media (prefers-reduced-transparency: reduce)';
+    expect(ownDeclarations(rule)).toEqual(knob('var(--color-glass-knob-tint)'));
+    expect(ownDeclarations(ruleBody(rule, query))).toEqual({
+      'background-color': 'rgb(from var(--color-glass-knob-tint) r g b / 1)',
+      'background-image': 'none',
+    });
+    const tail = rule.slice(rule.indexOf('@', rule.indexOf('{')), rule.lastIndexOf('}'));
+    expect(ownDeclarations(`{${tail}}`)).toEqual({});
   });
 });
 

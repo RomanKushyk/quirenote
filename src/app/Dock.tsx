@@ -53,14 +53,16 @@ function useDockRole(): 'user' | 'admin' | 'none' | 'pending' {
   return 'pending';
 }
 
-// A tab: 48 tall at r12, so the dock's r18 is r12 + its 6 padding (*Shape system*). Every tab is at
-// least a user tab's 63, and the grid's equal tracks give a short dock the widest label's width.
+// A tab: 48 tall at r12, so the dock's r18 is r12 + its 6 padding (*Shape system*). The grid's
+// equal tracks size it, and the knob with it: in a short dock the widest label, at least a user
+// tab's 63.
 const TAB =
-  'relative flex h-12 min-w-[63px] flex-col items-center justify-center gap-[3px] rounded-[12px] text-label whitespace-nowrap transition-control select-none active:scale-[.97]';
-// The sidebar's active row turned on its side: the tint and a 2 px top edge, never colour alone
-// (WCAG 1.4.1). Hover lives in the idle arm only, for the reason `pillClass` gives.
+  'relative flex h-12 flex-col items-center justify-center gap-[3px] rounded-[12px] text-label whitespace-nowrap transition-control duration-150 select-none active:scale-[.97]';
+// On the knob: the label's weight is the cue that is not colour (*Interaction rules*). Forced colors
+// take `SegmentedControl`'s selected pair, for the reasons it gives. Hover lives in the idle arm
+// only, for the reason `pillClass` gives.
 const ACTIVE =
-  'bg-accent-tint font-bold text-ink shadow-[inset_0_2px_0_var(--color-sb-indicator),var(--focus-halo)]';
+  'font-bold text-ink forced-colors:text-[HighlightText] forced-colors:outline-[Highlight] forced-colors:forced-color-adjust-none forced-colors:[--focus-halo:0_0_#0000]';
 const IDLE = 'font-semibold text-sb-item hover:bg-sb-item-hover-bg hover:text-sb-item-hover';
 
 function TabFace({
@@ -78,10 +80,42 @@ function TabFace({
         size={20}
         strokeWidth={2}
         aria-hidden
-        className={`flex-none transition-control-colors ${isActive ? 'text-accent' : 'text-sb-icon'}`}
+        className={`flex-none transition-control-colors duration-150 ${isActive ? 'text-accent forced-colors:text-[HighlightText]' : 'text-sb-icon'}`}
       />
       <span>{label}</span>
     </>
+  );
+}
+
+/**
+ * The one glass knob under the current tab (current-item.md § Signed); `at` is the tab's index, -1
+ * where nothing holds the route. It stands in the first tab's grid area, so the tracks size it
+ * while the dock's width eases, and moves by `translate`, since the press's `scale` would shrink an
+ * offset in `transform`. `data-owns-motion` keeps a theme flip from cutting its slide.
+ */
+function Knob({ at, count }: { at: number; count: number }) {
+  // It slides only between two tabs of one dock; out of hiding, or as the role's tabs arrive, it is
+  // placed. Hiding keeps its place, and a slide it interrupts.
+  const [last, setLast] = useState({ at, count, place: Math.max(at, 0), slides: false });
+  if (last.at !== at || last.count !== count) {
+    setLast({
+      at,
+      count,
+      place: at < 0 ? last.place : at,
+      slides: at < 0 ? last.slides : last.at >= 0 && last.count === count,
+    });
+  }
+  return (
+    <div
+      aria-hidden
+      data-owns-motion
+      className={`pointer-events-none absolute inset-0 col-start-1 col-end-2 row-start-1 row-end-2 rounded-[12px] glass-knob-tint ease-soft group-has-[:is([aria-current],[data-current]):active]/dock:scale-[.97] forced-colors:bg-[Highlight] ${
+        last.slides
+          ? 'transition-[translate,scale,opacity] duration-[300ms,150ms,150ms]'
+          : 'transition-[scale,opacity] duration-150'
+      } ${at < 0 ? 'opacity-0' : ''}`}
+      style={{ translate: `calc(${last.place} * (100% + 2px))` }}
+    />
   );
 }
 
@@ -148,6 +182,9 @@ function publishBand(el: HTMLDivElement | null) {
   };
 }
 
+/** A user's four tabs while the role is unknown. */
+const PLACEHOLDERS = [0, 1, 2, 3];
+
 /** A tab's place while the role is unknown: a 20 block and a 36 × 8 bar in `ink` 7 %. */
 function Placeholder() {
   return (
@@ -173,9 +210,12 @@ export function Dock() {
   const tabs = role === 'user' ? USER_TABS : role === 'admin' ? ADMIN_TABS : [];
   const wide = role === 'user' || role === 'pending';
   // «Ще» is current on a route its sheet holds; on one nothing holds, not found, nothing is.
-  const holds = sheetRoutes(role === 'pending' ? 'none' : role).some(
-    (to) => matchPath({ path: to, end: to === '/' }, pathname) !== null,
-  );
+  const onRoute = (to: string) => matchPath({ path: to, end: to === '/' }, pathname) !== null;
+  const holds = sheetRoutes(role === 'pending' ? 'none' : role).some(onRoute);
+  // «Ще» follows the tabs, or the placeholders that stand for them.
+  const moreAt = role === 'pending' ? PLACEHOLDERS.length : tabs.length;
+  // 6 a side on the super-admin's, where «Користувачі» would touch both edges of its knob.
+  const pad = role === 'admin' ? 'px-1.5' : '';
   const nav = useRef<HTMLElement>(null);
   const away = useScrolledAway(nav, pathname);
 
@@ -191,10 +231,11 @@ export function Dock() {
         ref={nav}
         data-dock
         aria-label={t.nav.navigation}
-        className={`pointer-events-auto grid auto-cols-fr grid-flow-col gap-0.5 rounded-[18px] glass p-1.5 text-ink transition-[width] duration-[260ms] ease-soft [interpolate-size:allow-keywords] ${wide ? 'w-full' : 'w-fit'}`}
+        className={`group/dock pointer-events-auto relative grid grid-flow-col gap-0.5 rounded-[18px] glass p-1.5 text-ink transition-[width] duration-[260ms] ease-soft [interpolate-size:allow-keywords] ${wide ? 'w-full auto-cols-fr' : 'w-fit auto-cols-[minmax(63px,1fr)]'}`}
       >
+        <Knob at={holds ? moreAt : tabs.findIndex(({ to }) => onRoute(to))} count={moreAt + 1} />
         {role === 'pending'
-          ? [0, 1, 2, 3].map((i) => <Placeholder key={i} />)
+          ? PLACEHOLDERS.map((i) => <Placeholder key={i} />)
           : tabs.map(({ to, key, Icon }) => {
               const users = to === '/admin/users';
               return (
@@ -203,7 +244,7 @@ export function Dock() {
                   to={to}
                   aria-label={users ? usersName(t, badge) : undefined}
                   className={({ isActive }) =>
-                    `${TAB} animate-in duration-300 ease-soft fade-in ${isActive ? ACTIVE : IDLE}`
+                    `${TAB} animate-in ease-soft animation-duration-300 fade-in ${pad} ${isActive ? ACTIVE : IDLE}`
                   }
                 >
                   {({ isActive }) => (
@@ -226,7 +267,7 @@ export function Dock() {
             id={NAV_TRIGGER_ID}
             data-current={holds || undefined}
             aria-label={holds ? t.nav.moreCurrent : undefined}
-            className={`${TAB} ${holds ? ACTIVE : IDLE}`}
+            className={`${TAB} ${pad} ${holds ? ACTIVE : IDLE}`}
           >
             <TabFace Icon={Ellipsis} label={t.nav.more} isActive={holds} />
           </button>

@@ -131,8 +131,8 @@ describe('a control with a shadow of its own', () => {
     ],
     'glass-well': ['the segmented root, which hands its focus to the checked radio at once', 1],
     'glass-knob-tint': [
-      'the segmented knob, an aria-hidden div; the Switch thumb, a span inside the focusable root',
-      2,
+      "the segmented knob and the dock's, aria-hidden divs; the Switch thumb, a span inside the focusable root",
+      3,
     ],
     'scroll-thumb': ['the Scroller thumb, a div; its viewport takes the focus', 1],
     'before:scroll-rail': ['the Scroller rail, a pseudo-element of the bar, a div', 1],

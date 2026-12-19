@@ -216,6 +216,25 @@ describe('the panel reads on its glass over the glow', () => {
   });
 });
 
+// The dock's current tab stands on the knob (current-item.md § Signed): over the dock's glass, over
+// its opaque fallback, and with the knob opaque too where transparency is reduced.
+describe("the dock's current tab reads on its knob", () => {
+  const least = (theme: (typeof THEMES)[number], ink: string) => {
+    const tint = knobTintOf(BLOCKS, theme);
+    return Math.min(
+      ...[...glassPlanes(CSS, theme), resolve(BLOCKS, theme, 'card')].flatMap((plane) => [
+        ratio(ink, composite(tint, plane)),
+        ratio(ink, composite({ ...tint, alpha: 1 }, plane)),
+      ]),
+    );
+  };
+
+  it.each(THEMES)('%s: the label clears 4.5 : 1 and the glyph 3 : 1', (theme) => {
+    expect(least(theme, resolve(BLOCKS, theme, 'ink')), 'the label').toBeGreaterThanOrEqual(4.5);
+    expect(least(theme, resolve(BLOCKS, theme, 'accent')), 'the glyph').toBeGreaterThanOrEqual(3);
+  });
+});
+
 // A GLYPH THAT STANDS ALONE IS BOUND BY 1.4.11, which is what separates the rail from the
 // expanded pills: beside its own visible label a glyph is decorative, and the rail has no
 // labels — the name is an `aria-label` and the tooltip is for the pointer — so the glyph is

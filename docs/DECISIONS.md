@@ -943,7 +943,7 @@ folded to the shield in the rail with the word as its text and tooltip, and inli
 its one group is «Адміністрування» with «Користувачі» and «Архів цін», which below md are the dock's
 two screens beside «Ще», so its sheet holds no group; its footer keeps the theme
 alone, Settings and the account. A dock shorter than a user's fits its tabs and is centred, every tab
-as wide as the widest label or a user's tab. WHILE APPLICATIONS WAIT, «КОРИСТУВАЧІ» CARRIES THEIR COUNT:
+as wide as the widest label, with 6 at each side in the super-admin's, or a user's tab. WHILE APPLICATIONS WAIT, «КОРИСТУВАЧІ» CARRIES THEIR COUNT:
 one page of the pending list, «99+» when full, solid `accent`, on the pill, at the
 corner of the rail's box and of the dock's tab, the visible figure hidden and the link's name
 saying it; none while that read is out or failed or none wait. NEITHER ROLE'S ITEMS ARE DRAWN UNTIL `/me` ANSWERS: the panel's head stands at
@@ -3188,8 +3188,14 @@ Skip on its card or a recorded payout, and with coupon suggestions on, a closed 
 arrives on its date. The
 theme is ONE list of values redefined per theme, and BOTH
 controls that write it write that one field, so neither has a value of its own to fall out of step.
-The sidebar's ACTIVE ROUTE is a tint plus a 2px inset left indicator, and the dock's the same tint
-with the indicator on top, never a fill, so a state is never colour alone. COLOUR IS RATIONED 60 / 30 / 10: the canvas and its surfaces are the sixty, text
+The sidebar's ACTIVE ROUTE is a tint plus a 2px inset left indicator, never a fill, so a state is
+never colour alone. THE DOCK'S IS ONE GLASS KNOB, the segmented control's, under a label in `ink` 700
+and a glyph in `accent`, with no edge, ring or bar: it slides to the tab chosen in 300 ms, whatever
+changed the route, and goes to 97 % with a press on its tab. It is placed with no slide on a load, as
+the role's tabs arrive and under reduced motion. A route no tab or sheet holds shows none: it fades
+out in place, and fades in under the next tab. The label's weight is its cue beside colour; no cue
+reaches the 3 : 1 that WCAG 1.4.11 asks of a state, a shortfall the owner accepted. The knob is opaque
+where transparency is reduced, on every control that wears it. COLOUR IS RATIONED 60 / 30 / 10: the canvas and its surfaces are the sixty, text
 and borders and the chart series the thirty, the accent the ten, so a second action beside a filled
 one takes the glass knob or a ghost. The fill is opt-in, as React Spectrum's required `variant` makes
 it: a Button and `buttonVariants()` have no default variant, so every fill is named at its site, and
@@ -3273,8 +3279,11 @@ clip left on a shown group cuts a focus ring and a `TAP_44` overlay. A leaving b
 the form has already reset, and input landing there during the exit undoes the reset with nothing on
 screen to explain it; an inert node hit-tests as `pointer-events: none` and leaves the tab order
 (HTML Standard, *inert subtrees*), as Svelte's outro sets it.
-WCAG 1.4.1 does not accept a state said in colour alone, so the indicator is the half that survives
-a colour-blind reading. A green highlight on a reminder or a run of selected text says "up" about
+WCAG 1.4.1 does not accept a state said in colour alone, so the sidebar's indicator is the half that
+survives a colour-blind reading, as the 700 label is in the dock. Apple has tab bars and segmented
+controls "signal selection, navigation, and state in consistent ways"
+([WWDC25 356](https://developer.apple.com/videos/play/wwdc2025/356/)), so the dock takes the knob the
+segmented control slides. A green highlight on a reminder or a run of selected text says "up" about
 something that has no direction.
 The hand means a link: CSS UI 4 defines `pointer` as "a pointer that indicates a link"
 ([css-ui-4](https://www.w3.org/TR/css-ui-4/)); Microsoft's guidelines say "The hand pointer must
