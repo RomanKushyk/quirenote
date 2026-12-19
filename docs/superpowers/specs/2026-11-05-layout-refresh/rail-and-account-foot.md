@@ -43,11 +43,13 @@ The count at «3» and «99+» on the super-admin's rail with its role strip, in
   - The foot: the currency box (40 × 32, r9, `field-border`), Settings, profile, «Вийти».
   - 669 px tall: it fits from 670; below that it scrolls inside `Scroller` with the overlay thumb (4 px, `ink` 28 %, never a gutter).
     - *Overturned by wave 29: the card fits from 725, and below that the band still scrolls inside it ([Wave 29](#wave-29-the-floating-rail)).*
+    - *Overturned by wave 46: it fits from 693 ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
     - *Overturned by wave 28: the overlay bar is the 8 px `accent` glass thumb on its 4 px `glass-well` rail, still never a gutter ([controls.md](controls.md#wave-28-the-scroll-surface)).*
     - *Overturned by the owner on #527: the thumb is 6 px on a 3 px rail ([controls.md](controls.md#the-thumb-at-6-the-owners-ruling-on-527)).*
   - Signed out, «Увійти» alone replaces profile and «Вийти».
   - The super-admin: a 64 × 40 full-bleed role strip under the menu (`accent-tint`, the shield 18 in `accent`), then «Користувачі» (with the count) and «Архів цін».
     - *Overturned by wave 29: the strip spans the card's inner width and no longer bleeds under the safe area ([Wave 29](#wave-29-the-floating-rail)).*
+    - *Overturned by wave 46: the menu is gone, and the strip stands 12 under the plate ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
 - **The expanded panel's foot (A2, as shipped).**
   - Settings, a hairline, then the address as the profile link: a 36 px row at r9, the profile glyph 18 in `sb-icon`, the address 12 px in `sb-item`.
   - Then «Вийти» as a full 44 px r12 row in Settings' recipe, last (the owner's ruling).
@@ -74,7 +76,7 @@ The count at «3» and «99+» on the super-admin's rail with its role strip, in
   - `admin-users` T2's count gains «99+» at wave 5 / 10 geometry.
   - `super-admin-shell`, `sign-in-entry` and `account-way-in-and-out` are answered by the states above.
 - **Wave 24 moves the fit point.** The rail head takes the 40 plate over the burger and grows by 18 px, so the 670 px fit point moves to about 688, measured at implementation ([brand.md](brand.md#signed)).
-  - *Overturned by wave 29: the card fits from 725 ([Wave 29](#wave-29-the-floating-rail)).*
+  - *Overturned by wave 29: the card fits from 725 ([Wave 29](#wave-29-the-floating-rail)); by wave 46: the burger is gone, and it fits from 693 ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
 
 ## Rejected
 
@@ -135,7 +137,9 @@ The rounds: [step 1, the inset](renders/w29s1.jpeg); [step 2, the radius](render
 - **The card (step 1, B).**
   - 64 wide, 8 from the top, the left and the bottom, each `max(8px, env(safe-area-inset-…))` on its side, so `100dvh − 16` tall with no inset. The aside is the left inset plus the card, 72 wide with no inset.
   - Inside, as O3 signed it: padded 8 / 0 with no gaps, the 40 plate, the 44 menu, the items, the 28 × 1 rule and the foot. The super-admin's 40-tall `accent-tint` strip spans the card's inner width.
+    - *Overturned by wave 46: the 44 menu is gone, with 12 in its place under the plate; one button on the card's edge opens and closes the sidebar ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
   - **The fit point is 725**: the rail's 709 plus 8 above and 8 below. Below it the middle band scrolls inside the card with the overlay bar, as O3 had it.
+    - *Overturned by wave 46: the fit point is 693 ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
 - **The radius (step 2): 22**, concentric with the items, 12 + the 10 around them.
 - **The surface.** The panel's full `glass`: `glass-fill`, `glass-sheen`, `glass-bevel-top` and `-bottom`, the `ink` 6 % ring, and `shadow-glass` in light, with its opaque `card` and `hairline` fallback under `@supports not (backdrop-filter)` and `prefers-reduced-transparency`. `glass-band` and the right hairline leave the rail. No new token.
 - **The header (step 3, round 2, J2), at md and up while collapsed.**
@@ -146,6 +150,7 @@ The rounds: [step 1, the inset](renders/w29s1.jpeg); [step 2, the radius](render
 - **The motion (step 4, M2), both ways.**
   - One glass card morphs on the 260 ms `ease-soft` tween. Collapsing: inset 16 → 8, width 260 → 64, radius 26 → 22, height `100dvh − 32` → `100dvh − 16`. The aside's width, inset plus card, rides the same tween.
   - The contents cross-fade inside the card: the panel's fade out over the first 45 % of the progress, and the rail's fade in over the rest. Expanding runs the same in reverse (the owner's ruling).
+    - *Amended by wave 46: the button on the card's edge rides the tween and does not fade ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
   - Reduced motion makes it instant.
 
 ### Rejected
@@ -174,6 +179,7 @@ The rounds: [step 1, the inset](renders/w29s1.jpeg); [step 2, the radius](render
 - #799:
   - One surface for both states, so the morph has one element to tween. Today `Sidebar.tsx` swaps two branches and tweens only the aside.
   - The fit point pinned at 725 (`sidebar-rail.test.ts` pins 709 for the rail inside the card), and the 8 px inset paid outside the card with the safe area.
+    - *Overturned by wave 46: pinned at 693, the rail's 677 plus 16 ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
   - The flush rail's pins (`glass-band`, the right hairline, the strip's bleed) rewritten. R1's band at md and up (`sticky`, `md:glass-band`, the `border-b` hairline and the `bg-page` it shares with the 360 bar) dropped there and pinned, the 360 bar's kept; today only `md:glass-band` is pinned. `glass-band` retires if nothing else wears it.
   - The header's centre line and the plate's are equal, pinned.
   - At 768 the content column narrows by 7 (72 against 65).
@@ -260,6 +266,7 @@ The rounds: [step 1, the rail](renders/w39s1.jpeg); [step 2, the line's anatomy]
 
 - **Where (step 1, R5).** The rail takes no legal item and no version. While it is collapsed at md and up, the legal line stands 16 under the end of each screen's content, centred on the content column. With the panel open, wave 21's A2 foot carries both, and the line is not drawn.
   - **The fit point holds at 725**, the sum `sidebar-rail.test.ts` pins, which the renders' rail heights reproduce. The rail is unchanged: every item shows from a 725 window (§ Wave 29); below it the routes' band scrolls and the pinned foot stays whole.
+    - *Overturned by wave 46: the fit point is 693; the rail still takes no legal item and no version ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
   - From md up /balances scrolls its rows in their own box, so its end is reachable and the line keeps its place there.
 - **The line (step 2, A3)**, one recipe at every site of this wave:
   - one centred line at 12 / 16 (the small role): «Конфіденційність» · «Умови» · `v` + the `package.json` version, printed as written;
@@ -298,6 +305,7 @@ The rounds: [step 1, the rail](renders/w39s1.jpeg); [step 2, the line's anatomy]
 - #627:
   - One component draws the line for every site of this wave: the signed-out shell, the collapsed shell and the 360 shell. It reads `LEGAL_LINKS` and `__APP_VERSION__`, as `PanelFoot` does.
   - Re-point `sidebar-rail.test.ts`'s "neither the capital nor the version": the rail still takes no version, and its 709 / 725 sums hold. Re-point `privacy-ways-in.test.tsx` and `terms-ways-in.test.tsx`'s "is not in the collapsed rail": the rail still has no link, and the screen at md+ collapsed does.
+    - *Overturned by wave 46: the sums are 677 and 693 ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
   - A render test: at md and up the line is drawn only while the rail is collapsed, after the screen's content; while `/me` is unanswered it is not drawn; signed out it stands at the top of a screen behind the view and at the end of /settings and the not-found screen.
   - The brief's other checks fall away with R5: no glyph joins `nav-glyphs.test.ts`'s import set, and no new fit point is pinned.
   - `muted` on every bare-page plane is already pinned (`glow.test.ts`); a test pins the line to `muted` and to the small role.
@@ -386,6 +394,110 @@ The rounds: [step 4, the overturned switch](renders/w40s4.jpeg); [step 4 again, 
   - The re-authentication step hosts the creation with its own `ReauthLines` (`lead`, `confirmedLead`, `action`, `busy`, `failed`), which #908 writes in both languages: the `action` is «Створити ключ доступу», and the `failed` lines are the offer's sentences. For this host a proof stops on the confirmed state, and its press is the one that opens the OS sheet. *Auth model* records it, and `navigation-map.md` interaction 5 names the exception.
   - In the chrome-devtools MCP at 1280 and 360, both themes: the button does not move between held, empty and one passkey.
   - `navigation-map.md` § `/profile`, the Sign-in row and interactions 1 and 5 (the confirmed state this host stops on).
+
+## Wave 46: the sidebar's open and close buttons
+
+Brief #862 (on the issue). The owner's words on #860: the two buttons "should have proper shape, aligned position and must be clearly visible". Until now they were two loose glyphs in two places, the rail's 14 × 12 burger under the plate and the panel's unboxed 16 chevron at the end of the lockup row, with no shape of their own and no line in common. Four steps settled it, drawn on the live app over the shipped fake API and the seed. During step 4 the owner asked to see the button lower, between the plate and the first item, so step 1 took a second round on its height, and the owner kept the plate's line. #863 builds it.
+
+It overturns the burger and its row, the panel's 28 box, and the fit point of 725 (each line points here). It holds the labels, the focus handoff, the morph, the rail's items and the foot. Below md nothing changes.
+
+### Renders
+
+Both states at 1440 × 900, dark over light.
+
+![The shell with the panel open and collapsed at 1440, dark over light](renders/w46f1.jpeg)
+
+The same at 768 × 900.
+
+![The shell with the panel open and collapsed at 768, dark over light](renders/w46f2.jpeg)
+
+The rail for the super-admin, with its first link active, at the fit point and in a window below it.
+
+![The rail for the super-admin, with its first link active, at 693 and at 600, dark over light](renders/w46f3.jpeg)
+
+Every state at 3×, in each theme.
+
+![Rest, hover, pressed and focus at 3×, dark](renders/w46f4.jpeg)
+
+![Rest, hover, pressed and focus at 3×, light](renders/w46f5.jpeg)
+
+The morph, collapsing, then expanding: stills at 0, 33, 67, 100, 133, 167, 200 and 260 ms.
+
+![Collapsing: the button rides the card's edge and its chevron turns](renders/w46f6.jpeg)
+
+![Expanding: the button rides the card's edge and its chevron turns](renders/w46f7.jpeg)
+
+The tooltip in both states.
+
+![The tooltip beside the button, open and collapsed](renders/w46f8.jpeg)
+
+The rounds, each dark and light: step 1, the position ([dark](renders/w46s1-dark.jpeg), [light](renders/w46s1-light.jpeg)), and its second round, the height ([dark](renders/w46s1b-dark.jpeg), [light](renders/w46s1b-light.jpeg)); step 2, the surface and the size ([dark](renders/w46s2-dark.jpeg), [light](renders/w46s2-light.jpeg)); step 3, the glyph ([dark](renders/w46s3-dark.jpeg), [light](renders/w46s3-light.jpeg)); step 4, the states ([dark](renders/w46s4-dark.jpeg), [light](renders/w46s4-light.jpeg)) and [the two turns not picked](renders/w46s4-motion.jpeg). The first round of step 1 and the rounds of steps 2 and 3 were drawn before the 12 px under the plate.
+
+### Signed
+
+- **One button, at md and up, in both states (step 1, A).**
+  - Its centre stands on the card's right edge, level with the plate's: 20 below the plate's top, so 36 below the card's top with the panel open and 28 collapsed. With no safe-area inset that is 276, 52 and 72, 36.
+  - It is drawn over the card and the page, and under the scrim, the dialogs and the toasts.
+  - The lockup row loses its chevron, and the rail its 44 menu row.
+- **The gap under the rail's plate: 12.** Without the menu row the active tint of the first link would touch the plate. The super-admin's strip takes the same 12.
+  - **The fit point is 693**: the rail's 677 plus 8 above and 8 below. Below it the middle band scrolls inside the card, as before.
+- **The surface (step 2, F).** 24 × 24 at r6, the standalone radius; `ink` fill, no edge, and no shadow (step 4).
+- **The glyph (step 3, H).** lucide's chevron at 16, stroke 2, in `card`: ‹ with the panel open, › collapsed.
+- **The states (step 4).**
+  - Hover (L): the fill is `ink` with 16 % `card` mixed in, opaque. The glyph does not change.
+  - Pressed: the hover fill at the app's 97 % scale.
+  - Focus: the app's two-tone ring, unchanged.
+  - The hit area is 44 × 44, centred on the button. It covers no neighbour's.
+  - The tooltip is the rail's own, 8 to the right of the button, in both states; it repeats the label, «Згорнути навігацію» or «Розгорнути навігацію».
+- **The motion (step 4, P).** The button rides the card's edge on the morph's 260 ms `ease-soft` tween and does not fade with the contents. Its chevron turns 180° on the same tween, clockwise both ways: over the top on collapsing and under the bottom on expanding, as the strips show. Reduced motion makes both instant.
+
+### Rejected
+
+- **Step 1, the position.**
+  - B, inside the card, the panel's chevron on the group chevrons' column and the rail's under the plate: still two places, and one more chevron over a column of them.
+  - C, beside the card at the content's left edge: every title and the collapsed capital move 40 to the right, and the button scrolls away with the page.
+  - D, in the icon column in both states: the panel gains a 44 row, and its nav scrolls at 900.
+  - The foot was not drawn: it is outside #862.
+- **Step 1, the height (second round).**
+  - A1, on the plate's bottom edge, and A2, midway between the plate and what stands under it: both drawn at the owner's request, and the plate's line kept.
+  - A3, midway between the plate and the first link: with the panel open it comes level with the first group's label, and two chevrons of different meaning stand side by side.
+- **Step 2.**
+  - E, the `glass-button` knob: its fill barely steps off the page, and in dark it melts into the card.
+  - G, a `field-border` outline: the edge is faint against the plate it touches.
+  - 28: it covers 2 px of the plate in the rail. 32 would cover 4 and was not drawn.
+- **Step 3.**
+  - I, the double chevron: it reads as a pager's first and last page.
+  - J, lucide's panel with an arrow: at 24 the inner arrow barely reads.
+  - K, ‹ to close and the burger to open: one button in one place looks like two controls.
+- **Step 4.**
+  - M, an `accent` hover: the plate's own colour, so in the rail the button runs into the plate.
+  - N, the chevron nudging 2 px: the button itself does not answer.
+  - `shadow-glass-knob`: in dark it soils the plate's right edge.
+  - Q, the chevron swapped at the press: the one hard cut in a soft morph. R, a cross-fade: for a moment both chevrons show, as a small cross.
+
+### Settled by research
+
+- **One control for both states.** Material 3's sample rail opens and closes from one button at its top (`NavigationRailSamples.kt`, `MenuOpen` / `Menu`), and WinUI's `NavigationView` keeps its pane toggle at the pane's top left in both states. MUI's mini drawer has two, as the app had. Those toggles hold still; this one holds its place on the card's edge instead, and moves with it.
+- **On the edge.** shadcn/ui's `SidebarRail` straddles the sidebar's outer edge (`-translate-x-1/2`), and Ant Design's zero-width `Sider` hangs its trigger outside the edge (`style/sider.ts`).
+- **A chevron that shows where the edge goes.** Ant Design's `Sider` draws `LeftOutlined` expanded and `RightOutlined` collapsed. Nothing was found that tests a chevron against a burger or a panel glyph, so the glyph is the owner's pick.
+- **A filled box.** WCAG 1.4.11's Understanding "does not require that controls have a visual boundary indicating the hit area", so the box answers visibility, not conformance. NN/g: "Signal clickability by making the menu icon stand out as a button".
+- **The hover.** Material 3 lays an 8 % state layer over the fill, and shadcn/ui's filled button goes to `bg-primary/90`. 16 % is stronger than both because the button is 24.
+- **The turn.** The panel's group chevrons turn when they fold, and so does shadcn/ui's accordion (`rotate-180`).
+
+### Implementation checks
+
+- #863:
+  - **One element in both states**, a child of the aside beside the card, so the morph carries it and its chevron can turn. It stands outside the contents the morph fades and makes `inert`. It comes before the card in the DOM, so it stays the first stop before the nav, and takes a z-index inside the aside to paint over the card.
+  - Its id follows the state, `SIDEBAR_COLLAPSE_ID` open and `NAV_TRIGGER_ID` collapsed, each on the screen once, and the focus stays on it through a press. `rail-morph.test.tsx` expects both ids during the tween, and is rewritten.
+  - The aside is `overflow-hidden` and would clip the button's outer half, its ring and its hit area. The aside's clip goes; the card keeps its own.
+  - That clip also cuts the card's light `shadow-glass` at its right edge today. Without it the shadow shows on that side in both states, as the light renders draw it; it is not a regression to clip again.
+  - The hover fill is one opaque theme colour, never `ink/84`: the button stands on two surfaces, and a translucent fill would show the card's edge through it.
+  - `sidebar-rail.test.ts`: the fit point 693 in place of 725; the burger's, the 44 menu's and the trigger id's pins go, the strip stands under the plate, and the "a gap entered the rail" pin admits the 12 under the plate. `sidebar-structure.test.ts`: the 28 box goes. `nav-glyphs.test.ts`: `ChevronLeft` stays a control.
+  - The tooltip needs its provider around the aside, since today's stands inside the rail.
+  - `TAP_44` applies below md only, so the button's 44 hit area needs its own overlay.
+  - Pinned: the centre on the card's edge and the plate's line in both states, r6, the 44 hit area, reduced motion.
+  - `docs/DECISIONS.md` (*Two shells, one breakpoint*: "The menu is an item like its neighbours"; *Legal documents*: "the rail's 725 fit point") and `navigation-map.md` (the rail's menu, its 709 and 725, "no gaps"; the lockup row; the plate "over the burger"; the collapse control in the panel's head while `/me` is out; the super-admin's strip "under the menu") rewritten.
+- In the chrome-devtools MCP at 1440 and 768, both themes: hover, focus and the tooltip in both states; a dialog's scrim over the button; the morph both ways with no gap between the button and the edge.
 
 ## Перенесено
 
