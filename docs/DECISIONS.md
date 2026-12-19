@@ -881,10 +881,12 @@ ledger's ✕ keeps its 20 px drawn box and its hit area fills its own cell, whic
 of the record beside its lines: the record's full height and 44 wide, never past its record,
 because a 44 overlay at the rows' pitch would hand the next record's top to this ✕ (WCAG 2.2
 SC 2.5.8 leaves overlapping targets out of the measure; Carbon's data table sizes a row action to
-its row). The sidebar's rows and the rail's items, its menu
-included, are drawn 44 because the signed design draws them so, at their own r12: a geometry, not a
-hit area grown into one. The menu is an item like its neighbours, as Material's rail header and
-WinUI's pane toggle are, so no control in the rail lacks their hover. Exactly one
+its row). The sidebar's rows and the rail's items are drawn 44 because the signed design draws
+them so, at their own r12: a geometry, not a hit area grown into one. One button opens and closes
+the sidebar in both states, as Material 3's rail and WinUI's `NavigationView` have it: 24 at r6 in
+solid `ink`, centred on the card's right edge and level with the plate, its 44 × 44 an overlay of
+its own. It stands outside the contents the morph fades and before them in the tab order, rides the
+edge on the same tween, and its chevron turns with it, clockwise both ways. Exactly one
 branch mounts per shell; within the desktop card, the contents a toggle leaves stay for the tween,
 inert, then go, so the keyboard and a screen reader meet one state. A page with no
 account's work behind it — `/sign-in` and `/apply`, a refused caller, the first sign-in, the app that
@@ -2680,7 +2682,7 @@ are: a PUT would replace a version already held (RFC 9110 §9.3.4), and "POST mu
 method has side effects" (AIP-136). The sources are in brief #554.
 **Rejected.** An Art. 27 representative: the app targets no EU market (recital 23; EDPB 3/2018,
 Example 10). · The first layer collapsed behind «Детальніше»: collapsed text reads as unseen under
-¶36. · A rail item, glyphs or a popover: glyphs lift the rail's 725 fit point and show no term, and
+¶36. · A rail item, glyphs or a popover: glyphs lift the rail's 693 fit point and show no term, and
 a popover leaves the link two presses away (wave 39's R1–R4). · The line at the end of /balances below
 md: "Infinite scrolling (without a Load More button) can make it impossible to access the footer"
 (NN/g). · The line at the top of every screen: every screen starts lower, and no product puts its
@@ -3152,10 +3154,10 @@ which answer to hover alone, takes a small active scale, and `prefers-reduced-mo
 global kill-switch. One exception: keyboard focus
 landing in the hidden dock places it at once, so the ring never paints on a moving bar
 (WCAG 2.4.11). A click target never moves
-under a hovering pointer, but for one exception: once the password step holds no session, its bot
+under a hovering pointer, but for two exceptions: once the password step holds no session, its bot
 check's slot opens above «Увійти» on sign-in and above «Підтвердити» in re-authentication, sliding the
 button down over 300 ms (*Auth model*). The widget then stands between the field and the action, where
-it gates. Reminders derive their ids and write nothing, so a dismissal expires when
+it gates. The other is the sidebar's button, which rides the card's edge that its own press moves. Reminders derive their ids and write nothing, so a dismissal expires when
 its occurrence stops being produced. A reminder's close hides that reminder; a coupon is settled by a
 Skip on its card or a recorded payout, and with coupon suggestions on, a closed reminder's card still
 arrives on its date. The
@@ -3173,7 +3175,8 @@ hero's chart has two: the net return in the accent over the income in `income`, 
 name of its own so a payout's repaint leaves it alone, and a legend names both.
 Every neutral control (the ghost, the knob, a list row, a text control, the toast's close) hovers with an `ink` 5 % veil and never fades; the primary steps to
 `accent-hover`. On a control with a fill of its own, the knob or the toast's `card` close, the veil
-is folded into that fill, so it steps on any ground. A text control takes the veil on its own padded
+is folded into that fill, so it steps on any ground. The sidebar's `ink` button takes 16 % `card`
+into its `ink`, opaque, since it stands on the card and the page at once. A text control takes the veil on its own padded
 box, pulled back so its text keeps its edge, rather than the ghost variant, which would set its
 colour, weight and height. An opacity under a hover stands at four sites only: the two ✕ glyphs
 brighten from their signed .85 rest, the reverse of a fade; a ledger row reveals its delete; and

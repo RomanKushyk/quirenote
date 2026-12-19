@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
+import { declared, stripCss, themeBlocks, type Theme } from './__fixtures__/palette';
+
 // THE PANEL IS FOUR BANDS.
 //
 // WHICH RECIPE THE ROW PAINTS, where `sidebar-plane.test.ts` reads what the grounds MEASURE
@@ -256,7 +258,8 @@ describe('the group caption is a section label', () => {
 });
 
 // THE HEAD (shell.md § Signed, G1; brand.md § Signed): the 40 plate, «quirenote» at 17 / 600, an
-// 11 px `muted` line with the capital and its change, and the collapse chevron 16 in a 28 box.
+// 11 px `muted` line with the capital and its change; the button that closes it is the aside's
+// (rail-and-account-foot.md § Wave 46).
 describe('the head is the lockup with the capital line, and the blob is gone', () => {
   /** One function's text, to its closing brace at column 0. Fails rather than widens: a bound
    *  that is not found would read to the end of the file. */
@@ -291,12 +294,12 @@ describe('the head is the lockup with the capital line, and the blob is gone', (
     expect(head()).toMatch(/font-display text-h3 text-ink[^>]*>\s*quirenote/);
   });
 
-  it('keeps the collapse control, a 16 chevron in a 28 box', () => {
-    const at = head().indexOf('id={SIDEBAR_COLLAPSE_ID}');
-    expect(at, 'the collapse control lost its id').toBeGreaterThan(-1);
-    const button = head().slice(head().lastIndexOf('<button', at), head().indexOf('</button>', at));
-    expect(button, 'the box is not 28').toMatch(/\bsize-7\b/);
-    expect(button, 'the chevron is not 16').toMatch(/<ChevronLeft size=\{16\}/);
+  // The one button on the card's edge opens and closes the sidebar in both states (§ Wave 46), so
+  // the lockup row carries no control.
+  it('draws no control in the lockup row', () => {
+    for (const control of [/<button\b/, /ChevronLeft/, /SIDEBAR_COLLAPSE_ID/]) {
+      expect(head(), `the lockup row draws a control again: ${control}`).not.toMatch(control);
+    }
   });
 
   // The capital keeps a name a screen reader announces with no caption on screen
@@ -453,4 +456,21 @@ describe("the row's count is solid accent", () => {
     expect(count, 'the count is not padded 5').toMatch(/\bpx-\[5px\]/);
     expect(count, 'the count still paints the wall badge').not.toMatch(/sb-badge/);
   });
+});
+
+// THE EDGE BUTTON'S HOVER (rail-and-account-foot.md § Wave 46): 16 % `card` taken into the `ink`,
+// one opaque colour and never `ink/84`, since the button stands on the card and the page at once
+// and a translucent fill would show the card's edge through it. Two opaque colours mixed in srgb
+// are the first composited over the second at that share (CSS Color 5 § color-mix).
+describe("the sidebar's edge button hovers on one opaque fill", () => {
+  const BLOCKS = themeBlocks(stripCss(readFileSync(join(here, 'index.css'), 'utf8'), 'index.css'));
+
+  it.each<Theme>(['light', 'dark'])(
+    'in %s, the hover is card at sixteen percent in ink',
+    (theme) => {
+      expect(declared(BLOCKS[theme], 'ink-hover').replace(/\s+/g, ' ')).toBe(
+        'color-mix(in srgb, var(--color-card) 16%, var(--color-ink))',
+      );
+    },
+  );
 });

@@ -117,6 +117,9 @@ describe('the collapsed shell is a rail, not a masked panel', () => {
     expect(panel, 'the expanded shell is not the inset plus 260').toBe(
       'w-[calc(max(16px,env(safe-area-inset-left))+260px)]',
     );
+    // The one button stands half outside the card, so the aside must not clip it (§ Wave 46); the
+    // card keeps its own clip, below.
+    expect(shell, 'the shell clips the button on the card’s edge').not.toMatch(/overflow-hidden/);
   });
 
   // ONE CARD IN BOTH STATES (§ Wave 29, B at r22, and M2): the rail floats as the panel does, on the
@@ -266,15 +269,15 @@ describe('the rail, as drawn', () => {
   // O3 (rail-and-account-foot.md § Signed): 44 × 44 at r12, the hit areas touching.
   it('sizes its items 44 x 44 at r12', () => {
     const radius = railLines(/rounded-\[12px\]/);
-    // FIVE SITES: the box that paints an item, and the route link, the sign-out button and the
-    // sign-in link that ring it — one box shared, so the focusables cannot draw it three ways —
-    // and the menu, an item of its own.
+    // FOUR SITES: the box that paints an item, and the route link, the sign-out button and the
+    // sign-in link that ring it — one box shared, so the focusables cannot draw it three ways.
+    // The rail has no menu: the sidebar's one button is the aside's (§ Wave 46).
     expect(
       radius.length,
-      'the item radius is not on exactly the box, the two links, the button and the menu',
-    ).toBe(5);
+      'the item radius is not on exactly the box, the two links and the button',
+    ).toBe(4);
     const boxes = radius.filter((l) => /\bsize-11\b/.test(l));
-    expect(boxes.length, 'the item box and the menu are not both 44 × 44').toBe(2);
+    expect(boxes.length, 'the item box is not the one 44 × 44').toBe(1);
     expect(RAIL, 'an item still draws at the old 40 × 36').not.toMatch(/h-\[36px\]/);
   });
 
@@ -344,47 +347,36 @@ describe('the rail, as drawn', () => {
     }
   });
 
-  // THREE SPANS, and NOT an inline svg and NOT a lucide import: an svg would fail
-  // `mark.test.ts`, which reads `Sidebar.tsx` RAW, and a lucide `Menu` would fail
-  // `nav-glyphs.test.ts`'s exact import set. It is narrower than the header's because three
-  // solid bars read as the heaviest thing beside eleven outlines.
-  it('draws the burger as bars at the redrawn 14 x 12', () => {
-    expect(RAIL, 'the burger became an inline SVG').not.toMatch(/<svg\b/);
-    // No trailing `\b`: a `]` followed by a space is not a word boundary, so `w-\[14px\]\b`
-    // can never match. The same shape has bitten twice.
-    const bars = railLines(/\bw-\[14px\]/);
-    expect(bars.length, 'the rail has no 14-wide burger').toBe(1);
-    expect(bars[0], 'the burger is not 12 tall').toMatch(/\bh-3\b/);
+  // The burger left with the menu row (§ Wave 46): the sidebar's one button, on the aside, opens
+  // and closes it in both states. No inline svg either: `mark.test.ts` reads `Sidebar.tsx` RAW.
+  it('draws no burger', () => {
+    for (const burger of [/<svg\b/, /\bw-\[14px\]/, /expandNav/]) {
+      expect(RAIL, `the burger is back in the rail: ${burger}`).not.toMatch(burger);
+    }
   });
 
   // ONE TRIGGER ON SCREEN, ENFORCED RATHER THAN ASSERTED IN PROSE: `Layout` hands focus to
   // `NAV_TRIGGER_ID` by `getElementById`, which returns the FIRST match, so the header bar holds
-  // none: below md the dock's «Ще» carries it, and the dock is mounted only there.
-  it('owns the trigger id, and the header renders none beside it', () => {
-    expect(railLines(/\bNAV_TRIGGER_ID\b/).length, 'the rail names the trigger id twice').toBe(2);
+  // none: below md the dock's «Ще» carries it, and the dock is mounted only there. At md and up
+  // the aside's one button carries it while collapsed, and the rail names none.
+  it('names no trigger id, and neither does the header', () => {
+    expect(railLines(/\bNAV_TRIGGER_ID\b/), 'the rail names the trigger id again').toEqual([]);
     expect(HEADER, 'the header bar carries a trigger again').not.toMatch(/\bNAV_TRIGGER_ID\b/);
   });
 
-  // Wave 24 (brand.md § Signed): the 40 plate over the menu. The menu is an item like its
-  // neighbours, 44 × 44 at r12 with their hover, by the owner's ruling on #720.
-  it('stands the 40 plate over a 44 menu that keeps the trigger id', () => {
-    const plate = RAIL.indexOf('<Mark size={40} />');
-    const menu = RAIL.indexOf('id={NAV_TRIGGER_ID}');
-    expect(plate, 'the plate left the rail head').toBeGreaterThan(-1);
-    expect(menu, 'the menu lost the trigger id').toBeGreaterThan(plate);
-    const at = RAIL.lastIndexOf('<button', menu);
-    const tag = RAIL.slice(at, RAIL.indexOf('>', menu));
-    expect(tag, 'the menu is not a 44 item').toMatch(/\bsize-11\b/);
-    expect(tag, 'the menu is not at r12').toMatch(/rounded-\[12px\]/);
-    expect(tag, "the menu has not the items' hover").toMatch(/hover:bg-sb-item-hover-bg/);
-    expect(tag, 'the menu still grows an invisible overlay').not.toMatch(/TAP_RAIL/);
+  // Wave 24 (brand.md § Signed): the 40 plate at the rail's head. With no menu row under it, 12
+  // stand between the plate and what follows (§ Wave 46), or the first link's tint would touch it.
+  it('stands the 40 plate 12 over what follows', () => {
+    expect(RAIL, 'the plate is not 12 over what follows').toMatch(
+      /<div className="mb-3">\s*<Mark size=\{40\} \/>\s*<\/div>/,
+    );
   });
 
-  // O3: a 64 × 40 strip under the menu, `accent-tint`, the shield 18 in `accent`. Across the card's
-  // inner width, with no bleed: the card pays the safe area outside itself (§ Wave 29).
-  it('gives the super-admin a 64 x 40 `accent-tint` strip under the menu', () => {
-    expect(RAIL.indexOf('<RailRoleBand />'), 'the strip is not under the menu').toBeGreaterThan(
-      RAIL.indexOf('id={NAV_TRIGGER_ID}'),
+  // O3: a 64 × 40 strip 12 under the plate, `accent-tint`, the shield 18 in `accent`. Across the
+  // card's inner width, with no bleed: the card pays the safe area outside itself (§ Wave 29).
+  it('gives the super-admin a 64 x 40 `accent-tint` strip 12 under the plate', () => {
+    expect(RAIL.indexOf('<RailRoleBand />'), 'the strip is not under the plate').toBeGreaterThan(
+      RAIL.indexOf('<Mark size={40} />'),
     );
     const at = RAIL.indexOf('function RailRoleBand');
     const strip = RAIL.slice(at, RAIL.indexOf('</Tooltip>', at));
@@ -398,9 +390,9 @@ describe('the rail, as drawn', () => {
   });
 
   // THE FIT POINT, from what the rail draws (rail-and-account-foot.md § Signed, O3, brand.md's plate,
-  // and § Wave 29): a user's rail is 709 tall and its card stands 8 from the top and the bottom, so
-  // every item shows from a 725 px window; below that the band scrolls inside the card.
-  it('fits a 725 px window whole', () => {
+  // § Wave 29 and § Wave 46): a user's rail is 677 tall and its card stands 8 from the top and the
+  // bottom, so every item shows from a 693 px window; below that the band scrolls inside the card.
+  it('fits a 693 px window whole', () => {
     expect(RAIL, 'the rail is not padded 8 / 0').toMatch(
       /grid-rows-\[auto_minmax\(0,1fr\)_auto\] py-2"/,
     );
@@ -411,10 +403,10 @@ describe('the rail, as drawn', () => {
     expect(items, 'the rail no longer draws ten routes').toBe(10);
     expect(RAIL, 'the currency box is not 32 tall').toMatch(/\bh-8 w-10\b/);
     const pad = 8 + 8;
-    const head = 40 + 44;
+    const head = 40 + 12;
     const rule = 2 + 1 + 2;
     const foot = 32 + 3 * 44;
-    expect(pad + head + items * 44 + rule + foot).toBe(709);
+    expect(pad + head + items * 44 + rule + foot).toBe(677);
     const card = constant(SIDEBAR, 'CARD_RAIL');
     expect(card, 'the card is not 8 from the top').toMatch(
       /mt-\[max\(8px,env\(safe-area-inset-top\)\)\]/,
@@ -422,9 +414,12 @@ describe('the rail, as drawn', () => {
     expect(card, 'the card does not leave 8 below it').toMatch(
       /-max\(8px,env\(safe-area-inset-bottom\)\)\)\]/,
     );
-    expect(pad + head + items * 44 + rule + foot + 8 + 8).toBe(725);
-    // NO GAPS: any margin or gap between the items is a term this sum leaves out.
-    expect(RAIL, 'a gap entered the rail').not.toMatch(/\b(?:gap|mt|mb|space-y)-(?!0\b)/);
+    expect(pad + head + items * 44 + rule + foot + 8 + 8).toBe(693);
+    // ONE GAP, the 12 under the plate: any other margin or gap is a term this sum leaves out.
+    expect(
+      RAIL.match(/\b(?:gap|mt|mb|space-y)-(?!0\b)[\w.[\]]+/g) ?? [],
+      'a gap the sum leaves out entered the rail',
+    ).toEqual(['mb-3']);
   });
 
   // C1 (rail-and-account-foot.md § Signed): a 16 px box at r4, 2 px inside the item's corner,

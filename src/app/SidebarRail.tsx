@@ -16,11 +16,10 @@ import { useSessionAddress } from '../auth/app';
 import { useRole } from '../hooks/queries';
 import { useSignOut } from '../hooks/useSignOut';
 import { AccountFold, ANALYTICS, Mark } from './Sidebar';
-import { NAV_TRIGGER_ID } from './nav-ids';
 import { CornerBadge } from './CornerBadge';
 import { usePendingBadge, usersName } from './pending-count';
 import { Scroller } from '../components/ui/Scroller';
-import { Tooltip, TooltipProvider } from '../components/ui/Tooltip';
+import { Tooltip } from '../components/ui/Tooltip';
 import { useSettings } from '../state/settings';
 import { useT } from '../i18n/useT';
 
@@ -202,9 +201,9 @@ function RailProfile({ rows }: Pick<SignOut, 'rows'>) {
 type SignOut = ReturnType<typeof useSignOut>;
 
 /**
- * The super-admin's band, folded: a 40 tall strip under the menu across the card's inner width, on
- * `accent-tint`, the shield 18 in `accent` (O3 and § Wave 29, rail-and-account-foot.md). The card
- * pays the safe area outside itself, so the strip has none to bleed under. The rail has no room for the word,
+ * The super-admin's band, folded: a 40 tall strip 12 under the plate across the card's inner
+ * width, on `accent-tint`, the shield 18 in `accent` (O3 and § Wave 29, rail-and-account-foot.md).
+ * The card pays the safe area outside itself, so the strip has none to bleed under. The rail has no room for the word,
  * so a screen reader reads it as the strip's text and a resting pointer shows it as the items'
  * tooltips show theirs; the strip is no control, so it takes no focus.
  */
@@ -220,7 +219,7 @@ function RailRoleBand() {
   );
 }
 
-export function SidebarRail({ onExpand }: { onExpand: () => void }) {
+export function SidebarRail() {
   const t = useT();
   const currency = useSettings((s) => s.currency);
   // Neither role's items until `GET /me` names one, and none for any other role; meanwhile the foot
@@ -231,94 +230,71 @@ export function SidebarRail({ onExpand }: { onExpand: () => void }) {
   // «Вийти» does and stays the signed-in link while the page leaves.
   const signOut = useSignOut();
 
+  // Padded 8 / 0, 12 under the plate (§ Wave 46), and no other gap (O3, rail-and-account-foot.md
+  // § Signed): the plate, the items and the foot stack edge to edge, so their hit areas touch
+  // without overlapping. The button that opens the sidebar is the aside's, on the card's edge,
+  // and so is the tooltips' provider.
   return (
-    <TooltipProvider>
-      {/* Padded 8 / 0 and no gaps (O3, rail-and-account-foot.md § Signed): the plate, the menu,
-          the items and the foot stack edge to edge, so their hit areas touch without overlapping. */}
-      <div className="grid h-full grid-rows-[auto_minmax(0,1fr)_auto] py-2">
-        {/* THE MENU IS THE RAIL'S, and the header at this width has none: a
-            control that expands the rail belongs to the rail. `NAV_TRIGGER_ID`
-            moves here so the focus handoff still finds it by id; the two never
-            share a screen, so the id stays unique.
-            NO `aria-expanded` / `aria-controls`, unlike the header's copy: this
-            control is INSIDE `#app-sidebar` and the region is on screen around
-            it, so announcing it collapsed would be false and pointing
-            `aria-controls` at an ancestor is not a relationship to act on. The
-            rail is a state of the shell, not a disclosure.
-            A 44 item like its neighbours, with their hover, under the 40 plate (the owner's
-            ruling on #720). The bars are 14 × 12, not the header's 18 × 12: three solid bars at
-            18 read as the heaviest thing in a rail of outline glyphs. */}
-        <div className="flex flex-col items-center">
+    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)_auto] py-2">
+      <div className="flex flex-col items-center">
+        <div className="mb-3">
           <Mark size={40} />
-          <button
-            type="button"
-            id={NAV_TRIGGER_ID}
-            onClick={onExpand}
-            aria-label={t.nav.expandNav}
-            className="grid size-11 place-items-center rounded-[12px] text-sb-item transition-control hover:bg-sb-item-hover-bg hover:text-sb-item-hover"
-          >
-            <span aria-hidden className="flex h-3 w-[14px] flex-col justify-between">
-              <span className="h-[2px] rounded-[1px] bg-current" />
-              <span className="h-[2px] rounded-[1px] bg-current" />
-              <span className="h-[2px] rounded-[1px] bg-current" />
-            </span>
-          </button>
-          {admin && <RailRoleBand />}
         </div>
+        {admin && <RailRoleBand />}
+      </div>
 
-        {/* `overlay` BECAUSE THE RAIL'S COLUMN CANNOT SPARE THE RESERVE. Every other
-            Scroller reserves the bar's strip so no row is read through it; a rail
-            item's ink is one centred glyph, the floating bar clears it, and reserving
-            here would take the gutter out of the item itself. The prop carries the whole of
-            it, the ring allowance included — this band adds nothing back.
-            `min-w-0` beside `min-h-0` per *Scrolling*: a grid item's automatic
-            minimum is its content, so without it the column cannot shrink. `px-1` pays the
-            overlay's `-mx-1` back inside the unpadded rail, so the bar floats within its 64. */}
-        <div className="min-h-0 min-w-0 px-1">
-          <Scroller overlay>
-            {role !== 'user' && !admin ? null : (
-              <div key={role} className="flex animate-in flex-col duration-300 ease-soft fade-in">
-                {admin ? (
-                  <AdminRail />
-                ) : (
-                  <>
-                    {ENTRY.map(({ to, key, Icon }) => (
-                      <RailItem key={to} to={to} label={t.nav[key]} Icon={Icon} />
-                    ))}
-                    <div className="mx-auto my-[2px] w-7 border-t border-hairline" />
-                    {ANALYTICS.map(({ to, key, Icon }) => (
-                      <RailItem key={to} to={to} label={t.nav[key]} Icon={Icon} />
-                    ))}
-                  </>
-                )}
-              </div>
-            )}
-          </Scroller>
-        </div>
-
-        {/* THE PANEL'S ORDER: the currency above Settings, as its track sits above
-            Settings in the panel, then the profile and the account last
-            (`docs/superpowers/specs/2026-11-05-layout-refresh/rail-and-account-foot.md`
-            § Signed). On the rail's own surface, with no band of its own. */}
-        <div>
-          {/* `sr-only` and not `aria-label`: a bare div is `role=generic`, which
-              ARIA-in-HTML forbids naming, so the label was dropped and the box
-              announced as a bare glyph. The same idiom the expanded track uses,
-              and for the same reason.
-              The super-admin has no currency. */}
-          {!admin && (
-            <div
-              className={`mx-auto grid h-8 w-10 place-items-center rounded-[9px] border border-field-border text-body font-semibold text-ink ${role !== 'user' ? 'invisible' : ''}`}
-            >
-              {currency === 'UAH' ? '₴' : '$'}
-              <span className="sr-only">{t.nav.currencyShown(currency)}</span>
+      {/* `overlay` BECAUSE THE RAIL'S COLUMN CANNOT SPARE THE RESERVE. Every other
+          Scroller reserves the bar's strip so no row is read through it; a rail
+          item's ink is one centred glyph, the floating bar clears it, and reserving
+          here would take the gutter out of the item itself. The prop carries the whole of
+          it, the ring allowance included — this band adds nothing back.
+          `min-w-0` beside `min-h-0` per *Scrolling*: a grid item's automatic
+          minimum is its content, so without it the column cannot shrink. `px-1` pays the
+          overlay's `-mx-1` back inside the unpadded rail, so the bar floats within its 64. */}
+      <div className="min-h-0 min-w-0 px-1">
+        <Scroller overlay>
+          {role !== 'user' && !admin ? null : (
+            <div key={role} className="flex animate-in flex-col duration-300 ease-soft fade-in">
+              {admin ? (
+                <AdminRail />
+              ) : (
+                <>
+                  {ENTRY.map(({ to, key, Icon }) => (
+                    <RailItem key={to} to={to} label={t.nav[key]} Icon={Icon} />
+                  ))}
+                  <div className="mx-auto my-[2px] w-7 border-t border-hairline" />
+                  {ANALYTICS.map(({ to, key, Icon }) => (
+                    <RailItem key={to} to={to} label={t.nav[key]} Icon={Icon} />
+                  ))}
+                </>
+              )}
             </div>
           )}
-          <RailItem to="/settings" label={t.nav.settings} Icon={Settings} />
-          <RailProfile rows={signOut.rows} />
-          <RailAccount {...signOut} />
-        </div>
+        </Scroller>
       </div>
-    </TooltipProvider>
+
+      {/* THE PANEL'S ORDER: the currency above Settings, as its track sits above
+          Settings in the panel, then the profile and the account last
+          (`docs/superpowers/specs/2026-11-05-layout-refresh/rail-and-account-foot.md`
+          § Signed). On the rail's own surface, with no band of its own. */}
+      <div>
+        {/* `sr-only` and not `aria-label`: a bare div is `role=generic`, which
+            ARIA-in-HTML forbids naming, so the label was dropped and the box
+            announced as a bare glyph. The same idiom the expanded track uses,
+            and for the same reason.
+            The super-admin has no currency. */}
+        {!admin && (
+          <div
+            className={`mx-auto grid h-8 w-10 place-items-center rounded-[9px] border border-field-border text-body font-semibold text-ink ${role !== 'user' ? 'invisible' : ''}`}
+          >
+            {currency === 'UAH' ? '₴' : '$'}
+            <span className="sr-only">{t.nav.currencyShown(currency)}</span>
+          </div>
+        )}
+        <RailItem to="/settings" label={t.nav.settings} Icon={Settings} />
+        <RailProfile rows={signOut.rows} />
+        <RailAccount {...signOut} />
+      </div>
+    </div>
   );
 }

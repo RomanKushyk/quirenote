@@ -37,13 +37,14 @@ import { LEGAL_LINKS } from './legal-links';
 import { InSheet } from './in-sheet';
 import { PanelLink } from './panel-link';
 import { usePendingBadge, usersName } from './pending-count';
-import { SIDEBAR_COLLAPSE_ID, SIDEBAR_ID } from './nav-ids';
+import { NAV_TRIGGER_ID, SIDEBAR_COLLAPSE_ID, SIDEBAR_ID } from './nav-ids';
 import { THEME_ORDER, useSettings, type Theme } from '../state/settings';
 import { useCapitalCard } from '../hooks/useCapitalCard';
 import { Scroller } from '../components/ui/Scroller';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { holdSheet } from '../components/ui/sheet-open';
 import { TAP_44 } from '../components/ui/tap-target';
+import { Tooltip, TooltipProvider } from '../components/ui/Tooltip';
 import { keepOpenForToasts } from '../components/ui/toaster-press';
 import type { SheetDrag } from './sheet-drag';
 
@@ -317,13 +318,7 @@ const THEME_GLYPH: Record<Theme, LucideIcon> = {
  * carries — the lockup and the capital are the header bar's, the dock's screens and the
  * super-admin's two are the dock's — and all of it scrolls (mobile-bar-and-sheet.md § Signed).
  */
-function SidebarPanel({
-  variant,
-  onCollapse,
-}: {
-  variant: 'panel' | 'sheet';
-  onCollapse?: () => void;
-}) {
+function SidebarPanel({ variant }: { variant: 'panel' | 'sheet' }) {
   // NEITHER ROLE'S ITEMS UNTIL `GET /me` NAMES ONE, and none for any other role, so no role sees the
   // other's arrive or leave. The super-admin holds no portfolio: no capital, no currency.
   const role = useRole();
@@ -364,10 +359,7 @@ function SidebarPanel({
       {/* THE CAPITAL IS THE PANEL'S ALONE — below the breakpoint the header bar carries it, and
           both read the same hook so they cannot disagree. */}
       <div className="mb-[14px] flex flex-col gap-3">
-        <PanelHead
-          line={admin ? 'none' : role === 'user' ? 'capital' : 'held'}
-          onCollapse={onCollapse}
-        />
+        <PanelHead line={admin ? 'none' : role === 'user' ? 'capital' : 'held'} />
         {admin && <RoleBand />}
       </div>
 
@@ -590,14 +582,7 @@ function AccountRows() {
  * While the role is unknown the line's slot is HELD at its height, so the wordmark does not move
  * when a user's figure lands.
  */
-function PanelHead({
-  line,
-  onCollapse,
-}: {
-  line: 'capital' | 'held' | 'none';
-  onCollapse?: () => void;
-}) {
-  const t = useT();
+function PanelHead({ line }: { line: 'capital' | 'held' | 'none' }) {
   return (
     <div className="flex items-center gap-3">
       <Mark size={40} />
@@ -606,18 +591,6 @@ function PanelHead({
         {line === 'capital' && <CapitalLine />}
         {line === 'held' && <div aria-hidden className="h-[14px]" />}
       </div>
-      {onCollapse !== undefined && (
-        // UNBOXED, AND THE INK IS THE OBJECT: a stroke here reads as a badge.
-        <button
-          type="button"
-          id={SIDEBAR_COLLAPSE_ID}
-          onClick={onCollapse}
-          aria-label={t.nav.collapseNav}
-          className="grid size-7 flex-none place-items-center rounded-[7px] text-sb-item transition-control hover:text-sb-item-hover active:scale-[.97]"
-        >
-          <ChevronLeft size={16} strokeWidth={2} aria-hidden />
-        </button>
-      )}
     </div>
   );
 }
@@ -685,29 +658,43 @@ const ARRIVE =
   'animate-in fade-in duration-230 delay-30 ease-[cubic-bezier(.1944,1,.4076,1)] fill-mode-backwards motion-reduce:delay-0';
 /** The tween's length, for which the leaving contents are held. */
 const MORPH_MS = 260;
+/** The one button that opens and closes the sidebar (rail-and-account-foot.md § Wave 46): centred
+ *  on the card's right edge, which is the aside's, and level with the plate. Its 44 hit area is an
+ *  overlay of its own, since `TAP_44` is below md only. */
+const TOGGLE =
+  'absolute -right-3 z-10 grid size-6 place-items-center rounded-[6px] bg-ink text-card transition-[top,background-color,box-shadow,scale] duration-[260ms] ease-soft after:absolute after:-inset-2.5 after:content-[""] hover:bg-ink-hover active:scale-[.97] active:bg-ink-hover';
+/** The card's top and the plate's centre under it, 28 in the rail and 36 in the panel, less the
+ *  button's half, 12. */
+const TOGGLE_RAIL = 'top-[calc(max(8px,env(safe-area-inset-top))+16px)]';
+const TOGGLE_PANEL = 'top-10';
 
 /**
  * The DESKTOP shell, in flow and at two widths. The rail arrives as `children` so this
  * file never imports it and it can import the route table from here without the two
  * forming a cycle. One glass card holds either state and morphs between them (§ Wave 29, M2):
- * its inset, width, height and radius ride the aside's width tween. *Shape system*
+ * its inset, width, height and radius ride the aside's width tween. *Shape system* The one button
+ * that opens and closes it stands on the card's edge and rides the same tween (§ Wave 46).
  */
 export function Sidebar({
   collapsed,
-  onCollapse,
+  onToggle,
   children,
 }: {
   collapsed: boolean;
-  onCollapse: () => void;
+  onToggle: () => void;
   children: ReactNode;
 }) {
+  const t = useT();
   // THE CONTENTS A TOGGLE LEAVES are held for their fade, inert, so the keyboard and a screen
   // reader meet one state only; `undefined` at rest, so a first paint fades nothing.
   const [shown, setShown] = useState(collapsed);
   const [leaving, setLeaving] = useState<boolean>();
+  // The chevron's angle only grows, so it turns clockwise on every press, both ways.
+  const [turn, setTurn] = useState(collapsed ? 180 : 0);
   if (shown !== collapsed) {
     setShown(collapsed);
     setLeaving(shown);
+    setTurn(turn + 180);
   }
   useEffect(() => {
     if (leaving === undefined) return;
@@ -727,29 +714,55 @@ export function Sidebar({
           inert={rail !== collapsed || undefined}
           className={`absolute top-0 left-0 h-full ${rail ? CONTENTS_RAIL : CONTENTS_PANEL} ${motion}`}
         >
-          {rail ? children : <SidebarPanel variant="panel" onCollapse={onCollapse} />}
+          {rail ? children : <SidebarPanel variant="panel" />}
         </div>
       )
     );
   };
 
   return (
-    <aside
-      id={SIDEBAR_ID}
-      className={`sticky top-0 h-dvh flex-none overflow-hidden transition-[width] duration-[260ms] ease-soft ${
-        collapsed
-          ? 'w-[calc(max(8px,env(safe-area-inset-left))+64px)]'
-          : 'w-[calc(max(16px,env(safe-area-inset-left))+260px)]'
-      }`}
-    >
-      {/* `glass` carries the opaque fallback, and the clip hides the contents the card leaves. */}
-      <div
-        className={`relative overflow-hidden glass text-ink transition-[margin,width,height,border-radius] duration-[260ms] ease-soft ${collapsed ? CARD_RAIL : CARD_PANEL}`}
+    <TooltipProvider>
+      {/* NOT `overflow-hidden`: the button stands half outside the card, and a clip would cut it, its
+          ring and its hit area. `z-20` paints it over the page's own layers and under the mobile
+          bars (30), the scrims (40, 50), the tooltip and the toasts. */}
+      <aside
+        id={SIDEBAR_ID}
+        className={`sticky top-0 z-20 h-dvh flex-none transition-[width] duration-[260ms] ease-soft ${
+          collapsed
+            ? 'w-[calc(max(8px,env(safe-area-inset-left))+64px)]'
+            : 'w-[calc(max(16px,env(safe-area-inset-left))+260px)]'
+        }`}
       >
-        {contents(true)}
-        {contents(false)}
-      </div>
-    </aside>
+        {/* BEFORE THE CARD, so it is the first stop, and outside the contents the morph fades and
+            makes `inert`. NO `aria-expanded` / `aria-controls`: the region is on screen in both
+            states, so announcing it collapsed would be false; the shell has a state, not a
+            disclosure. The id follows the state, one on screen at a time (`Layout`'s handoff). */}
+        <Tooltip label={collapsed ? t.nav.expandNav : t.nav.collapseNav} sideOffset={8}>
+          <button
+            type="button"
+            id={collapsed ? NAV_TRIGGER_ID : SIDEBAR_COLLAPSE_ID}
+            onClick={onToggle}
+            aria-label={collapsed ? t.nav.expandNav : t.nav.collapseNav}
+            className={`${TOGGLE} ${collapsed ? TOGGLE_RAIL : TOGGLE_PANEL}`}
+          >
+            <ChevronLeft
+              size={16}
+              strokeWidth={2}
+              aria-hidden
+              style={{ transform: `rotate(${turn}deg)` }}
+              className="transition-transform duration-[260ms] ease-soft"
+            />
+          </button>
+        </Tooltip>
+        {/* `glass` carries the opaque fallback, and the clip hides the contents the card leaves. */}
+        <div
+          className={`relative overflow-hidden glass text-ink transition-[margin,width,height,border-radius] duration-[260ms] ease-soft ${collapsed ? CARD_RAIL : CARD_PANEL}`}
+        >
+          {contents(true)}
+          {contents(false)}
+        </div>
+      </aside>
+    </TooltipProvider>
   );
 }
 

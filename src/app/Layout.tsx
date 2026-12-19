@@ -125,14 +125,15 @@ export function Layout() {
     if (!leaving && replacedMarker !== null && current === replacedMarker) window.history.back();
   }, [replacedMarker, leaving]);
 
-  // THE SIDEBAR'S CONTROLS DISAPPEAR WHEN THE RAIL FLIPS, so focus held in it falls to
-  // `<body>` and a keyboard user Tabs from the top of the document to get the navigation
-  // back; it moves to whichever trigger replaced them. A press names that trigger, and so
-  // does a flip with focus inside the sidebar, whoever moved the rail: the account's answer
-  // does too, and removes the panel with the link that held focus. An answer with focus
-  // elsewhere leaves it there. The name is set in a store listener, which runs before the
-  // commit while the focused control is still in the document. The effect spends the name
-  // it finds, so it is inert on the first render and under StrictMode's second invocation.
+  // A FLIP REMOVES THE LINKS OF THE STATE IT LEAVES, so focus held in one falls to `<body>` and a
+  // keyboard user Tabs from the top of the document to get the navigation back; it moves to the
+  // sidebar's one button, under the id the new state gives it. A press names the button too,
+  // since a pointer press does not focus a button in every browser, and so does a flip with
+  // focus inside the sidebar, whoever moved the rail: the account's answer does too, and removes
+  // the panel with the link that held focus. An answer with focus elsewhere leaves it there. The
+  // name is set in a store listener, which runs before the commit while the focused control is
+  // still in the document. The effect spends the name it finds, so it is inert on the first
+  // render and under StrictMode's second invocation.
   const focusAfter = useRef<string | undefined>(undefined);
   useEffect(
     () =>
@@ -209,8 +210,8 @@ export function Layout() {
           `min-h-screen` shell sits under the chrome. */}
       <div className="flex min-h-dvh">
         {desktop && (
-          <Sidebar collapsed={collapsed} onCollapse={() => pressRail(true)}>
-            <SidebarRail onExpand={() => pressRail(false)} />
+          <Sidebar collapsed={collapsed} onToggle={() => pressRail(!collapsed)}>
+            <SidebarRail />
           </Sidebar>
         )}
         {/* The safe-area insets live on this column ONCE rather than on the header and

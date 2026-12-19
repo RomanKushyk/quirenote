@@ -8,8 +8,8 @@ import type { ReactElement, ReactNode } from 'react';
  * fill barely steps off the wall, so in dark the stroke is the whole of its
  * boundary. Its radius is 8, as the derived table gives it.
  *
- * PORTALLED, which is not a default worth losing: the rail's `<aside>` is
- * `overflow-hidden` so it can animate its width, and a tooltip clipped by the
+ * PORTALLED, which is not a default worth losing: the sidebar's card is
+ * `overflow-hidden`, for the contents its morph leaves, and a tooltip clipped by the
  * wall it labels would be worse than none.
  *
  * IT DOES NOT NAME ANYTHING. Radix puts `aria-describedby` on the trigger and
@@ -59,7 +59,7 @@ export function Tooltip({
 }
 
 /**
- * Mounted once around the rail rather than in `main.tsx`: `skipDelayDuration`
+ * Mounted once around the sidebar rather than in `main.tsx`: `skipDelayDuration`
  * stops a pointer moving down the items from re-paying the open delay at every
  * one, and it groups only within a single provider. A second consumer elsewhere
  * brings its own.

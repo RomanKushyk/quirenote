@@ -373,6 +373,9 @@
   );
   /* A solid `card` control's hover (H2): the `ink` 5 % veil over it, folded into one colour. */
   --color-card-hover: color-mix(in srgb, var(--color-ink) 5%, var(--color-card));
+  /* The sidebar button's hover (rail-and-account-foot.md § Wave 46): opaque, since the button
+     stands on the card and the page at once. */
+  --color-ink-hover: color-mix(in srgb, var(--color-card) 16%, var(--color-ink));
   /* A table's header band (tables.md § Signed): `ink` 7 % over an opaque `card`, mixed into one
      colour, so rows passing under the sticky header do not show through it. */
   --color-table-band: color-mix(in srgb, var(--color-ink) 7%, var(--color-card));
@@ -581,6 +584,7 @@
     transparent
   );
   --color-card-hover: color-mix(in srgb, var(--color-ink) 5%, var(--color-card));
+  --color-ink-hover: color-mix(in srgb, var(--color-card) 16%, var(--color-ink));
   --color-table-band: color-mix(in srgb, var(--color-ink) 7%, var(--color-card));
   --color-glow-1: var(--color-parchment-bronze);
   --color-glow-2: var(--color-parchment-copper);
