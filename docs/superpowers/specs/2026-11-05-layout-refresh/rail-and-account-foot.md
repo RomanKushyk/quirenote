@@ -41,6 +41,7 @@ The count at «3» and «99+» on the super-admin's rail with its role strip, in
   - 64 wide, flush left, glass, a 1 px hairline on the right, padding 8 / 0, no gaps; items 44 × 44 at r12, icons 20; group hairlines 28 × 1 with 2 px margins. The hit areas touch without overlapping.
     - *Overturned by wave 29: the rail floats as a 64 glass card 8 from the top, the left and the bottom at r22, on the panel's full glass with no hairline; inside it the rest of this line holds ([Wave 29](#wave-29-the-floating-rail)).*
   - The foot: the currency box (40 × 32, r9, `field-border`), Settings, profile, «Вийти».
+    - *Overturned by wave 48: 4 px stand between the currency box and Settings ([current-item.md](current-item.md#signed)).*
   - 669 px tall: it fits from 670; below that it scrolls inside `Scroller` with the overlay thumb (4 px, `ink` 28 %, never a gutter).
     - *Overturned by wave 29: the card fits from 725, and below that the band still scrolls inside it ([Wave 29](#wave-29-the-floating-rail)).*
     - *Overturned by wave 46: it fits from 693 ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
@@ -58,6 +59,7 @@ The count at «3» and «99+» on the super-admin's rail with its role strip, in
   - Legal: «Конфіденційність · Умови» (11 / 14.25, links underlined in `sb-item`), the version on a second line 4 px under it in `sb-label`.
     - *Overturned by the owner's ruling on #689: both lines take the label role, 11 / 14 ([type.md](type.md#signed)).*
   - On /profile the address row takes the nav row's active state, in the panel, the «Ще» sheet and the dock.
+    - *Overturned by wave 48: that state is the glass knob, in the row's own 36 at r9; the dock marks «Ще» ([current-item.md](current-item.md#signed)).*
 - **The rail's hover label (T1, as shipped).**
   - `card` fill, a 1 px `field-border` edge, r8, padding 6 / 10, 12 / 16 at 500 in `ink`, and a `0 4px 12px` `ink` 10 % shadow in light only. It is today's `Tooltip.tsx`.
   - Wave 15's glass scope names it as the one solid floating label.
@@ -68,6 +70,7 @@ The count at «3» and «99+» on the super-admin's rail with its role strip, in
   - *Overturned by wave 29: one glass card morphs between the panel and the rail, both ways, on the same 260 ms tween; the header's fade holds ([Wave 29](#wave-29-the-floating-rail)).*
 - **The `sb-*` tokens.**
   - Kept: `sb-item`, `sb-item-hover`, `sb-icon`, `sb-indicator`, `sb-label`.
+    - *Overturned by wave 48: `sb-indicator` goes when nothing reads it ([current-item.md](current-item.md#signed)).*
   - Retired once the implementation confirms them unused: `sb-bg`, `sb-field`, `sb-footer-bg`, `sb-divider` (the hairline replaces it), `sb-border`, `sb-item-active-bg` (wave 1's `accent-tint` replaces it).
 - **Records.**
   - Wave 1's foot drawing (the tile and the glyph-only sign-out) and its rail foot are replaced by A2 and the rail above.
@@ -440,7 +443,9 @@ The rounds, each dark and light: step 1, the position ([dark](renders/w46s1-dark
   - It is drawn over the card and the page, and under the scrim, the dialogs and the toasts.
   - The lockup row loses its chevron, and the rail its 44 menu row.
 - **The gap under the rail's plate: 12.** Without the menu row the active tint of the first link would touch the plate. The super-admin's strip takes the same 12.
+  - *Overturned by wave 48: the active item is a glass knob, and the super-admin's strip takes 12 under it too ([current-item.md](current-item.md#signed)).*
   - **The fit point is 693**: the rail's 677 plus 8 above and 8 below. Below it the middle band scrolls inside the card, as before.
+    - *Overturned by wave 48: the fit point is 697, the rail's 681 plus 16 ([current-item.md](current-item.md#signed)).*
 - **The surface (step 2, F).** 24 × 24 at r6, the standalone radius; `ink` fill, no edge, and no shadow (step 4).
 - **The glyph (step 3, H).** lucide's chevron at 16, stroke 2, in `card`: ‹ with the panel open, › collapsed.
 - **The states (step 4).**

@@ -42,6 +42,7 @@ Wave 2 later puts glass on the content cards, the sidebar and the dock ([glass.m
 
 - **Direction (Step 0).** Round 1 asked which reference leads; the answer was a mix of B and D. Round 2 picked E3: D's page (26 px title + subtitle, today's period select, a hero capital card with an axis-less area chart, icon + label `<h2>` sections over solid bordered cards) on B's ambient glow + grain. Round 3 gave the sidebar the anatomy of the owner's canvas (logo tile, uppercase groups, 44 px rows at r12, tint + 2 px indicator, account row at the foot) and settled F3, the 64 px icon rail, as the collapsed state. Its expanded form went to Step 1.
   - *Amended by wave 32: the hero is no longer a capital card; it leads with the net return ([overview-hero.md](overview-hero.md#signed)).*
+  - *Overturned by wave 48: the tint and the 2 px indicator give way to one glass knob ([current-item.md](current-item.md#signed)).*
 - **Picks.** Step 1: G1, a floating card. Step 4: H3, the canvas tile anatomy plus word-sized value lines in the assets table. Step 5: M3, the floating dock with «Огляд · Розподіл · Дохідність · Атрибути · Ще».
 - **Steps 2 and 3** (the surface; the header and sections) were settled by those picks: solid cards over the glow, since translucent and frosted cards rendered identical to solid at a safe glow strength.
 - **Tokens.** Every colour is an existing token in `src/index.css`. Nothing new is minted except the glow alphas, and those are alphas on existing hues.
@@ -55,10 +56,12 @@ Wave 2 later puts glass on the content cards, the sidebar and the dock ([glass.m
 - **Group label.** 11 px, uppercase, .14em, `muted`; padding 6 (first) / 14 (next) 10 4; a collapse chevron 14 at `sb-icon`.
   - *Overturned by wave 18: section titles and sidebar groups are uppercase +.12em, 500 (L3) ([type.md](type.md#signed)).*
 - **Row.** 44 tall, r12, padding 0 12, gap 12; 13 px `sb-item`; lucide icon 18 in `sb-icon`. Active: `accent-tint` fill + `inset 2px 0 0` `sb-indicator`, label `ink` 700, icon `accent`.
+  - *Overturned by wave 48: the active row is one glass knob that slides between the rows, under the label in `ink` 700 and the icon in `accent`, with no 2 px edge ([current-item.md](current-item.md#signed)).*
 - **Foot.** Today's theme + currency control; «Налаштування» as a row; a hairline rule; the account row (a profile glyph in a 34 `panel` tile at r9, «Профіль» + the address in 11 px `muted`, sign-out 36); legal + version in 10 px `sb-label`.
   - *Overturned by wave 17: the theme and currency sets are the D2 segmented control ([controls.md](controls.md#signed)). By wave 21: the A2 foot, with the legal links and the version on two 11 px lines ([rail-and-account-foot.md](rail-and-account-foot.md#signed)).*
 - **Collapsed (F3).** A 64 wide rail flush to the edge, 1 px hairline right, no fill. Menu 44; icons 20 in 44 × 44 at r12; a 28 × 1 hairline between groups; active as the row. The foot holds the currency box (40 × 32, r9, `field-border`), Settings, profile and sign-out. The menu button expands the rail.
   - *Overturned by wave 21: tighter gaps (O3), the foot's rows, and a glass header bar beside the rail for the capital (R1) ([rail-and-account-foot.md](rail-and-account-foot.md#signed)); by wave 24: the 40 plate stands over the menu, so the rail head grows by 18 px ([brand.md](brand.md#signed)); by wave 29: the rail floats as a 64 glass card 8 from the top, the left and the bottom at r22, and the header beside it is dissolved into the page ([rail-and-account-foot.md](rail-and-account-foot.md#wave-29-the-floating-rail)); by wave 46: the menu is gone, and one button on the card's right edge opens and closes the sidebar ([rail-and-account-foot.md](rail-and-account-foot.md#wave-46-the-sidebars-open-and-close-buttons)).*
+  - *Overturned by wave 48: the active box is the same knob, and 4 px stand between the currency box and Settings ([current-item.md](current-item.md#signed)).*
 - **Content.** Padding 32 36 48. Inside a card, today's components; cards gain a 1 px hairline edge.
 
 ### Backdrop
@@ -93,12 +96,14 @@ Wave 2 later puts glass on the content cards, the sidebar and the dock ([glass.m
 - **Top bar.** 56 sticky, `page` fill, hairline bottom; the mark at 20 + «quirenote» in Manrope 15/600; the capital in whole ₴ at the right. No burger.
   - *Overturned by wave 24: a 28 plate at r7 with the «q» at 15 ([brand.md](brand.md#signed)).*
 - **Dock (M3).** Fixed, 12 from the left, right and bottom (+ safe area); `panel` fill, 1 px `panel-border`; padding 6, gap 2; r18 (item r12 + 6). Five items of 48 × flex: lucide 20 + a label in Manrope 11/600. Active: `accent-tint` + `inset 0 2px 0` `sb-indicator`, label `ink` 700, icon `accent`: the horizontal twin of the sidebar's. A route not in the dock marks «Ще».
+  - *Overturned by wave 48: the active tab is the same knob, with no edge on top; a route not in the dock slides it to «Ще» ([current-item.md](current-item.md#signed)).*
 - **Tabs.** «Огляд · Розподіл · Дохідність · Атрибути · Ще». «Ще» holds Котирування, Транзакції, Баланси, Виплати, Сезонність, Портфель, Налаштування, the account and legal. All five labels fit at 360; with the inset, «Котирування» would truncate there.
 - **Scroll.** Content bottom padding 96, plus `scroll-padding-bottom` ≥ the dock's height + 12 + the safe area, so a focused control never sits under the dock (WCAG 2.4.11).
 
 ### Contrast
 
 - **Active.** The active label is `ink` on `accent-tint`, in the sidebar and the dock. This repairs today's recorded shortfall, where the active label was `sb-item-active` in light. The active icon in `accent` is non-text and needs 3 : 1.
+  - *Overturned by wave 48: the active label is `ink` and the icon `accent` on the glass knob, measured there ([current-item.md](current-item.md#signed)).*
 
 ## Rejected
 
@@ -119,6 +124,7 @@ Wave 2 later puts glass on the content cards, the sidebar and the dock ([glass.m
 - **Gauges:** Few's bullet-graph spec; NN/g prefers length over angle.
 - **A desktop dock, or a rail-only desktop:** WCAG 2.4.11; NN/g on hidden navigation. The rail survives as the collapsed state.
 - **From the owner's canvas:** the round avatar (Two shells rejects one; a profile glyph tile instead), pill badges and the pill dock (Shape system: no capsules), the fill-only active row (WCAG 1.4.1, Interaction rules), ⌘K (no search exists), Geist (Language, numbers, fonts), and its r24 card (r26 by the nested rule, 12 + 14).
+  - *Overturned by wave 48: the active item is a glass fill with no indicator, and the owner accepts the contrast shortfall that leaves ([current-item.md](current-item.md#signed)).*
 - **Sparklines on gain, return and deposits:** no served series, and a rebuild from the ledger didn't reproduce the served figures. That needs a core series first.
 
 ## Settled by research
@@ -134,6 +140,7 @@ Wave 2 later puts glass on the content cards, the sidebar and the dock ([glass.m
 - **Word-sized lines in the table** follow Tufte, sparklines as "datawords… word-sized"; Few, "no context is more useful than history"; NN/g, tables for comparing records.
 - **The floating dock** follows the canvas's Огляд dock and iOS 26's floating tab bar.
 - **The 2 px active indicator** stays against the canvas (WCAG 1.4.1; ruled in Interaction rules).
+  - *Overturned by wave 48: it goes, by the owner's pick ([current-item.md](current-item.md#signed)).*
 
 ## Implementation checks
 
@@ -142,6 +149,7 @@ Wave 2 later puts glass on the content cards, the sidebar and the dock ([glass.m
   - *Overturned by wave 26: #731 adds the series to `GET /view` ([open-values-shell-controls.md](open-values-shell-controls.md#signed)).*
 - The sidebar no longer touches the edge, so the collapse to F3 changes both its width and its inset.
 - The `docs/DECISIONS.md` topic an implementation rewrites: Two shells, one breakpoint. Interaction rules' active-route sentence stays true.
+  - *Overturned by wave 48: the active-route sentence is rewritten ([current-item.md](current-item.md#implementation-checks)).*
 
 ## Not drawn
 

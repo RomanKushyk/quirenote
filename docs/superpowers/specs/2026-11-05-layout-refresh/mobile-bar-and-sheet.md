@@ -57,6 +57,7 @@ The top bar: scrolling down sends it away; scrolling up brings the glass bar bac
 - **Body (A3, collapsible),** top to bottom:
   - The sidebar's `NavGroup` «Ввід» (Щоденні котирування, Транзакції) and «Аналітика» (Баланси, Виплати, Сезонність, Портфель). These are the screens not in the dock, with full labels: «Щоденні котирування» is not shortened.
   - Rows are 44 px; every link target is at least 44 px tall.
+    - *Amended by wave 48: the current row is marked by one glass knob that slides between the rows, Settings and the address row ([current-item.md](current-item.md#signed)).*
   - The group labels are the collapse control, in a 44 px box. The collapse state is the one persisted `collapsedNavGroups` set the desktop sidebar uses. The chevron turns −90° when closed. The fold takes 300 ms open and 220 ms closed on `ease-soft`, and an active row stays visible in a collapsed group.
   - The theme + currency row, as in `SidebarPanel`: theme only for the super-admin, held unseen while the role is unknown or signed out.
   - A hairline, then Settings and `AccountRows`, then the legal links and the version.
@@ -79,6 +80,7 @@ The top bar: scrolling down sends it away; scrolling up brings the glass bar bac
     - *Overturned by wave 26: while the role is not yet known, the user's dock is drawn with placeholder tabs and rises at the first paint (E1); signed out keeps «Ще» alone ([open-values-shell-controls.md](open-values-shell-controls.md#signed)).*
   - With fewer than five tabs the dock fits its tabs and is centred.
   - All tabs share one width: max(a user tab's width, the widest label). A user tab is 63 px; the super-admin's tabs are 67 px each, so «Користувачі» fills its pill almost to the edge.
+    - *Overturned by wave 48: every super-admin tab takes 6 of padding at each side, so a tab is 79 px ([current-item.md](current-item.md#signed)).*
   - The count is a 16 px square at r4 (round(16 × 0.26)), in `accent` / `accent-fg`, never a capsule.
 
 ## Rejected

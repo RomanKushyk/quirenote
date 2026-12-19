@@ -38,6 +38,7 @@ The wave was signed on players that run at real speed, so the motion itself is t
 - **A route change (E2)** runs on push and on Back / Forward alike, and is done in about 540 ms.
   - *Answered by wave 26: E2 reaches the signed-out pages and every step swap inside a route ([open-values-shell-controls.md](open-values-shell-controls.md#signed)).*
 - **The shell never moves:** the sidebar, header, dock and glow stay put, and the active item changes at once.
+  - *Overturned by wave 48: the active item's glass knob slides to the next in 300 ms on `ease-soft`; the rest holds ([current-item.md](current-item.md#signed)).*
 - **Input is never blocked.** A press during a transition goes through at once, and the next route starts its own E2 from wherever the screen stands.
 - **One motion owns entry (A2).** Today's three stacked fades go: the `Layout` wrapper's fade-and-rise, `Loadable`'s wrapper, and every card's own `animate-in` and `STAGGER` on Overview, Settings, Profile, Archive and the rest.
 - **Placeholders (P3).** `PLACEHOLDER_AFTER_MS` goes from 300 to 1000; `PLACEHOLDER_HOLD_MS` is kept. Under a second, the content area stays empty with the shell in place. A read just over a second shows placeholders from 1000 ms, and the hold pushes the content to 1300 ms.
@@ -77,6 +78,7 @@ The wave was signed on players that run at real speed, so the motion itself is t
 ## Settled with the brief
 
 - The shell never moves.
+  - *Overturned by wave 48: the active item's glass knob slides ([current-item.md](current-item.md#signed)).*
 - Motion never blocks input.
 - Reduced motion swaps instantly.
 - Focus goes to the new heading.

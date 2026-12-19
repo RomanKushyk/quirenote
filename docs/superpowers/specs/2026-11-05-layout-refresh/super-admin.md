@@ -104,6 +104,7 @@ At 360, light: the same seven frames.
     - *Overturned by wave 21: the count is solid `accent` with `accent-fg` text (C1) ([rail-and-account-foot.md](rail-and-account-foot.md#signed)).*
   - **Shell at 360 (wave 5).** The glass bar, 56 px: the mark and «quirenote», then the shield and «Суперадміністратор». The role dock is centred, with equal tabs and the count at 16 px r4. Its colour is `sb-indicator`, which equals `accent` in both themes, so the record's two tokens agree. The dock keeps wave 5's order, «Архів цін», «Користувачі», «Ще», as the owner ruled at sign-off, though the sidebar lists «Користувачі» first.
     - *Overturned by wave 24: the mark is a 28 plate at r7 with the «q» at 15 ([brand.md](brand.md#signed)).*
+    - *Overturned by wave 48: the active tab is the glass knob, with its icon in `accent` and no `sb-indicator` edge ([current-item.md](current-item.md#signed)).*
   - **Dialogs (wave 8).** D2 glass with a `field-border` edge at md and up (420), and the M2 inset sheet (12 from the edges) below. Content and copy are held. A refusal is 12 px `neg` above the buttons, with the key in mono.
   - **Fields (wave 8).** The repairs' date pickers and the users Select take the page fill (F2). The Select is 272 at md and up, and full width below.
 - **New copy:** none. Every string is the app’s or the users page record’s.
