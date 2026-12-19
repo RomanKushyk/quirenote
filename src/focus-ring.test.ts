@@ -104,15 +104,6 @@ describe('the base ring', () => {
 });
 
 describe('a control with a shadow of its own', () => {
-  it('keeps the sidebar pill indicator under focus and lists the halo after it', () => {
-    const own = WORDS.find((f) => f.rel === 'src/app/Sidebar.tsx')!
-      .words.map((t) => classCss(t)?.['--tw-shadow'])
-      .filter((v): v is string => v?.includes('sb-indicator') ?? false);
-    expect(own).toEqual([
-      `inset 2px 0 0 var(--tw-shadow-color, var(--color-sb-indicator)), ${HALO}`,
-    ]);
-  });
-
   // NOT FOCUSABLE, or focused only as a fallback with its own edge: each owner is named, and the
   // map is compared exactly, so a new shadow on a control fails until it lists the halo.
   const NO_HALO: Record<string, [owner: string, count: number]> = {
@@ -120,7 +111,6 @@ describe('a control with a shadow of its own', () => {
     'shadow-[0_0_0_1px_var(--color-card)]': ['Coverage KEYLINE, on divs', 1],
     'shadow-[1px_0_0_var(--color-table-band)]': ['the table head, a th', 1],
     'last:shadow-none': ['the table head, a th', 1],
-    'shadow-[inset_2px_0_0_var(--color-sb-indicator)]': ['the rail span inside its link', 1],
     glass: [
       'Card and KpiCard, divs; the Select, DatePicker and colour palette lists, the same fallback; the chart tooltip, a div; the dialog surfaces, the date sheet and the «Ще» sheet below md, focused only when nothing in them is; the floating sidebar panel, a div; the dock, a nav; the quotes keyboard bar, a div; the contents arrow of the legal pages, a span inside its link',
       12,
@@ -131,8 +121,8 @@ describe('a control with a shadow of its own', () => {
     ],
     'glass-well': ['the segmented root, which hands its focus to the checked radio at once', 1],
     'glass-knob-tint': [
-      "the segmented knob and the dock's, aria-hidden divs; the Switch thumb, a span inside the focusable root",
-      3,
+      "the segmented knob and the dock's, aria-hidden divs; the Switch thumb, a span inside the focusable root; the other navigations' item knob and its traveller, one class string on two aria-hidden spans",
+      4,
     ],
     'scroll-thumb': ['the Scroller thumb, a div; its viewport takes the focus', 1],
     'before:scroll-rail': ['the Scroller rail, a pseudo-element of the bar, a div', 1],

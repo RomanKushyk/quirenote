@@ -780,8 +780,9 @@ describe('the logo’s retired pill tokens are gone', () => {
 // #881): the rail's wall and its furniture (rail-and-account-foot.md § Signed), the active row's
 // label (shell.md § Signed, G1), the count's tint (rail-and-account-foot.md § Signed, C1), the
 // switch's track and edge (controls.md § Signed, S2 and F2; controls-and-overlays.md § Signed ›
-// Tokens). The hexes no token holds any more joined `RETIRED`, which keeps them from coming back as
-// a literal; `accent-tint` still holds both of `sb-badge-bg`'s values.
+// Tokens), and the current row's 2 px edge, which the glass knob replaced with no edge, ring or bar
+// in its place (current-item.md § Signed). The hexes no token holds any more joined `RETIRED`, which
+// keeps them from coming back as a literal; `accent-tint` still holds both of `sb-badge-bg`'s values.
 const RETIRED_TOKENS = [
   'sb-bg',
   'sb-field',
@@ -794,6 +795,7 @@ const RETIRED_TOKENS = [
   'sb-badge-bg',
   'switch-track',
   'switch-border',
+  'sb-indicator',
 ] as const;
 
 describe('the tokens the layout refresh stopped painting are gone (#745, #881)', () => {
@@ -1097,7 +1099,6 @@ describe('the app keeps the parchment, under its own names', () => {
   const ALIASES: [string, string][] = [
     ['accent', 'bronze'],
     ['logo-outline', 'bronze'],
-    ['sb-indicator', 'bronze'],
     ['sb-icon-active', 'bronze'],
     ['glow-1', 'bronze'],
     ['glow-4', 'bronze'],

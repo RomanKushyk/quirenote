@@ -243,9 +243,9 @@ describe('the rail, as drawn', () => {
   // THE LINK'S `className` MUST BE A STRING, and this is the only pin that can see it.
   // `Tooltip` wraps each item in a Radix `Trigger asChild`, whose `Slot` merges props by
   // JOINING className strings — handed `NavLink`'s function form it STRINGIFIES THE
-  // CALLBACK, so the attribute becomes `function _temp(t0) { … }` and the active tint and
-  // indicator are gone while the source still reads correctly. The state rides the children
-  // function instead, which `Slot` does not touch.
+  // CALLBACK, so the attribute becomes `function _temp(t0) { … }` and the active state is gone
+  // while the source still reads correctly. The state rides the children function instead, which
+  // `Slot` does not touch.
   it('keeps the link `className` a string, which the tooltip Slot can merge', () => {
     const at = RAIL.indexOf('<NavLink');
     expect(at, 'the rail no longer renders a `NavLink`').toBeGreaterThan(-1);
@@ -292,15 +292,41 @@ describe('the rail, as drawn', () => {
     );
   });
 
-  // Said as the panel's row says it: the tint and the inset indicator, the glyph `accent`.
-  it('draws the active item as the row draws it', () => {
-    const at = RAIL.indexOf('function RailBox');
-    const box = RAIL.slice(at, RAIL.indexOf('</span>', at));
-    expect(box, 'the active fill is not the tint').toMatch(
-      /isActive\s*\?\s*'bg-accent-tint shadow-\[inset_2px_0_0_var\(--color-sb-indicator\)\]'/,
+  // Said as the panel's row says it: the current item is the knob and the glyph `accent`, with no
+  // fill and no edge of its own (current-item.md § Signed). The glyph takes the platform's pair in
+  // forced colours, where the knob is `Highlight`.
+  it('draws the active item as the row draws it, by the knob', () => {
+    expect(RAIL, 'the rail does not take the knob from its module').toMatch(
+      /import \{[^}]*\bItemKnob\b[^}]*\} from '\.\/NavKnob'/,
     );
-    expect(box, 'the active glyph is not `accent`').toMatch(/isActive \? 'text-accent' :/);
+    const at = RAIL.indexOf('function RailBox');
+    const box = RAIL.slice(at).split(/\n\}\r?\n/)[0];
+    expect(box, 'the active box does not draw the knob').toMatch(
+      /isActive\s*(?:&&|\?)\s*<ItemKnob\b/,
+    );
+    expect(box, 'the active box still paints the tint').not.toMatch(/\bbg-accent-tint\b/);
+    expect(box, 'the active box still paints a shadow').not.toMatch(/\bshadow-/);
+    expect(box, 'the 2 px edge is back').not.toMatch(/sb-indicator/);
+    const glyph = box.match(/isActive \? '([^']*)' : 'text-sb-icon'/)?.[1].split(' ');
+    expect(glyph, 'the glyph no longer takes its colour from the state').toBeDefined();
+    expect(glyph, 'the active glyph is not `accent`').toContain('text-accent');
+    expect(glyph, 'the active glyph is not `HighlightText` in forced colours').toContain(
+      'forced-colors:text-[HighlightText]',
+    );
     expect(box, 'the old wall glyph is back').not.toMatch(/sb-icon-active/);
+  });
+
+  // The rail's boxes have no press, and the current one gains none.
+  it('gives no item a press scale', () => {
+    expect(RAIL, 'a rail item took a press scale').not.toMatch(/active:scale/);
+  });
+
+  // One track over the items and the foot, so the knob can slide from an item into Settings.
+  it('stands as one knob track', () => {
+    expect(RAIL, 'the rail does not take its track from the knob module').toMatch(
+      /import \{[^}]*\bKnobTrack\b[^}]*\} from '\.\/NavKnob'/,
+    );
+    expect(RAIL.match(/<KnobTrack\b/g), 'the rail is not drawn in one track').toHaveLength(1);
   });
 
   // A 40px COLUMN CANNOT RESERVE THE BAR. Every other Scroller pushes content off it; here
@@ -365,7 +391,7 @@ describe('the rail, as drawn', () => {
   });
 
   // Wave 24 (brand.md § Signed): the 40 plate at the rail's head. With no menu row under it, 12
-  // stand between the plate and what follows (§ Wave 46), or the first link's tint would touch it.
+  // stand between the plate and what follows (§ Wave 46), or the first link's knob would touch it.
   it('stands the 40 plate 12 over what follows', () => {
     expect(RAIL, 'the plate is not 12 over what follows').toMatch(
       /<div className="mb-3">\s*<Mark size=\{40\} \/>\s*<\/div>/,
@@ -389,10 +415,20 @@ describe('the rail, as drawn', () => {
     );
   });
 
+  // Under the strip as over it: 12 clear, or the first item's knob would touch the strip
+  // (current-item.md § Signed). On the strip itself or on a wrapper round it.
+  it('clears the super-admin strip by 12', () => {
+    const at = RAIL.indexOf('function RailRoleBand');
+    const strip = RAIL.slice(at, RAIL.indexOf('</Tooltip>', at));
+    const wrapped = /<div className="[^"]*\bmb-3\b[^"]*">\s*<RailRoleBand \/>\s*<\/div>/.test(RAIL);
+    expect(/\bmb-3\b/.test(strip) || wrapped, 'nothing stands 12 under the strip').toBe(true);
+  });
+
   // THE FIT POINT, from what the rail draws (rail-and-account-foot.md § Signed, O3, brand.md's plate,
-  // § Wave 29 and § Wave 46): a user's rail is 677 tall and its card stands 8 from the top and the
-  // bottom, so every item shows from a 693 px window; below that the band scrolls inside the card.
-  it('fits a 693 px window whole', () => {
+  // § Wave 29 and § Wave 46, and current-item.md § Signed): a user's rail is 681 tall and its card
+  // stands 8 from the top and the bottom, so every item shows from a 697 px window; below that the
+  // band scrolls inside the card.
+  it('fits a 697 px window whole', () => {
     expect(RAIL, 'the rail is not padded 8 / 0').toMatch(
       /grid-rows-\[auto_minmax\(0,1fr\)_auto\] py-2"/,
     );
@@ -405,8 +441,9 @@ describe('the rail, as drawn', () => {
     const pad = 8 + 8;
     const head = 40 + 12;
     const rule = 2 + 1 + 2;
-    const foot = 32 + 3 * 44;
-    expect(pad + head + items * 44 + rule + foot).toBe(677);
+    // The currency box, the 4 under it, then Settings, the profile and the account.
+    const foot = 32 + 4 + 3 * 44;
+    expect(pad + head + items * 44 + rule + foot).toBe(681);
     const card = constant(SIDEBAR, 'CARD_RAIL');
     expect(card, 'the card is not 8 from the top').toMatch(
       /mt-\[max\(8px,env\(safe-area-inset-top\)\)\]/,
@@ -414,12 +451,14 @@ describe('the rail, as drawn', () => {
     expect(card, 'the card does not leave 8 below it').toMatch(
       /-max\(8px,env\(safe-area-inset-bottom\)\)\)\]/,
     );
-    expect(pad + head + items * 44 + rule + foot + 8 + 8).toBe(693);
-    // ONE GAP, the 12 under the plate: any other margin or gap is a term this sum leaves out.
+    expect(pad + head + items * 44 + rule + foot + 8 + 8).toBe(697);
+    // THREE GAPS: the 12 under the plate, the 12 under the super-admin's strip (which has no
+    // currency box) and the 4 under the currency box. Any other margin or gap is a term this sum
+    // leaves out.
     expect(
-      RAIL.match(/\b(?:gap|mt|mb|space-y)-(?!0\b)[\w.[\]]+/g) ?? [],
+      (RAIL.match(/\b(?:gap|mt|mb|space-y)-(?!0\b)[\w.[\]]+/g) ?? []).sort(),
       'a gap the sum leaves out entered the rail',
-    ).toEqual(['mb-3']);
+    ).toEqual(['mb-1', 'mb-3', 'mb-3']);
   });
 
   // C1 (rail-and-account-foot.md § Signed): a 16 px box at r4, 2 px inside the item's corner,
@@ -519,13 +558,15 @@ describe("the rail's foot reads in the panel's order", () => {
     expect(account, 'the account is not last in the foot band').toBeGreaterThan(settings);
   });
 
-  // O3: the currency box is 40 × 32 at r9, edged `field-border`, with no fill of its own.
-  it('draws the currency box 40 x 32 at r9 on a `field-border` edge', () => {
+  // O3: the currency box is 40 × 32 at r9, edged `field-border`, with no fill of its own, and 4
+  // clear of Settings, whose knob would otherwise touch it (current-item.md § Signed).
+  it('draws the currency box 40 x 32 at r9 on a `field-border` edge, 4 over Settings', () => {
     const box = railLines(/\bh-8 w-10\b/);
     expect(box.length, 'the currency box is not one element').toBe(1);
     expect(box[0], 'the box is not at r9').toMatch(/rounded-\[9px\]/);
     expect(box[0], 'the box has no `field-border` edge').toMatch(/\bborder border-field-border\b/);
     expect(box[0], 'the box paints a fill').not.toMatch(/\bbg-/);
+    expect(box[0], 'Settings is not 4 under the box').toMatch(/\bmb-1\b/);
   });
 
   // O3 and its render: signed out, «Увійти» alone replaces the profile and «Вийти».

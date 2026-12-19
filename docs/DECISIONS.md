@@ -2707,7 +2707,7 @@ are: a PUT would replace a version already held (RFC 9110 §9.3.4), and "POST mu
 method has side effects" (AIP-136). The sources are in brief #554.
 **Rejected.** An Art. 27 representative: the app targets no EU market (recital 23; EDPB 3/2018,
 Example 10). · The first layer collapsed behind «Детальніше»: collapsed text reads as unseen under
-¶36. · A rail item, glyphs or a popover: glyphs lift the rail's 693 fit point and show no term, and
+¶36. · A rail item, glyphs or a popover: glyphs lift the rail's 697 fit point and show no term, and
 a popover leaves the link two presses away (wave 39's R1–R4). · The line at the end of /balances below
 md: "Infinite scrolling (without a Load More button) can make it impossible to access the footer"
 (NN/g). · The line at the top of every screen: every screen starts lower, and no product puts its
@@ -3188,14 +3188,18 @@ Skip on its card or a recorded payout, and with coupon suggestions on, a closed 
 arrives on its date. The
 theme is ONE list of values redefined per theme, and BOTH
 controls that write it write that one field, so neither has a value of its own to fall out of step.
-The sidebar's ACTIVE ROUTE is a tint plus a 2px inset left indicator, never a fill, so a state is
-never colour alone. THE DOCK'S IS ONE GLASS KNOB, the segmented control's, under a label in `ink` 700
-and a glyph in `accent`, with no edge, ring or bar: it slides to the tab chosen in 300 ms, whatever
-changed the route, and goes to 97 % with a press on its tab. It is placed with no slide on a load, as
-the role's tabs arrive and under reduced motion. A route no tab or sheet holds shows none: it fades
-out in place, and fades in under the next tab. The label's weight is its cue beside colour; no cue
-reaches the 3 : 1 that WCAG 1.4.11 asks of a state, a shortfall the owner accepted. The knob is opaque
-where transparency is reduced, on every control that wears it. COLOUR IS RATIONED 60 / 30 / 10: the canvas and its surfaces are the sixty, text
+THE CURRENT ITEM OF EVERY NAVIGATION IS ONE GLASS KNOB, the segmented control's, under a label in
+`ink` 700 and a glyph in `accent`, with no edge, ring or bar: the dock's, the sidebar's, the rail's and
+the «Ще» sheet's, Settings and the address row included. It slides to the item chosen in 300 ms,
+whatever changed the route, and goes to 97 % with a press on its item, except in the rail, whose boxes
+have no press. It is placed with no slide on a load, as the role's items arrive, when the sheet opens,
+when the shell changes at 768 or the sidebar collapses, and under reduced motion. A route no item holds
+shows none: it fades out in place, and fades in under the next item. The label's weight is its cue
+beside colour, and the rail, which has no label, has the knob's shape alone; no cue reaches the 3 : 1
+that WCAG 1.4.11 asks of a state, and the rail falls short of 1.4.1 too, shortfalls the owner accepted.
+The knob is opaque where transparency is reduced, on every control that wears it. In the sidebar, the
+rail and the sheet the knob at rest is the current row's own child, so it scrolls, folds and presses
+with it, and one traveller under the rows plays the slide (`NavKnob.tsx`). COLOUR IS RATIONED 60 / 30 / 10: the canvas and its surfaces are the sixty, text
 and borders and the chart series the thirty, the accent the ten, so a second action beside a filled
 one takes the glass knob or a ghost. The fill is opt-in, as React Spectrum's required `variant` makes
 it: a Button and `buttonVariants()` have no default variant, so every fill is named at its site, and
@@ -3279,11 +3283,14 @@ clip left on a shown group cuts a focus ring and a `TAP_44` overlay. A leaving b
 the form has already reset, and input landing there during the exit undoes the reset with nothing on
 screen to explain it; an inert node hit-tests as `pointer-events: none` and leaves the tab order
 (HTML Standard, *inert subtrees*), as Svelte's outro sets it.
-WCAG 1.4.1 does not accept a state said in colour alone, so the sidebar's indicator is the half that
-survives a colour-blind reading, as the 700 label is in the dock. Apple has tab bars and segmented
-controls "signal selection, navigation, and state in consistent ways"
-([WWDC25 356](https://developer.apple.com/videos/play/wwdc2025/356/)), so the dock takes the knob the
-segmented control slides. A green highlight on a reminder or a run of selected text says "up" about
+WCAG 1.4.1 does not accept a state said in colour alone, so the 700 label is the half that survives a
+colour-blind reading. Apple has "tab bars, segmented controls, and sidebars all signal selection,
+navigation, and state in consistent ways"
+([WWDC25 356](https://developer.apple.com/videos/play/wwdc2025/356/)), so every navigation takes the
+knob the segmented control slides. The rows scroll in a box that Settings stands outside, so a knob
+drawn over them would trail their scroll and one drawn among them would be cut on its way to Settings;
+Motion draws a tab's underline in the tab and animates between the two places
+([layout animations](https://motion.dev/docs/react-layout-animations)). A green highlight on a reminder or a run of selected text says "up" about
 something that has no direction.
 The hand means a link: CSS UI 4 defines `pointer` as "a pointer that indicates a link"
 ([css-ui-4](https://www.w3.org/TR/css-ui-4/)); Microsoft's guidelines say "The hand pointer must

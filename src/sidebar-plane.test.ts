@@ -18,11 +18,11 @@ import {
   veilOf,
 } from './__fixtures__/palette';
 
-// THE WALL FOLLOWS THE THEME, AND THE ACTIVE ROUTE IS SAID TWICE. The sidebar is a step
+// THE WALL FOLLOWS THE THEME, AND THE ACTIVE ROUTE STANDS ON A KNOB. The sidebar is a step
 // deeper than the canvas in BOTH themes, so nothing here may assume a plane that is dark in
-// either. The active item is an accessibility ruling rather than a repaint: a light lozenge
-// says "current" with colour alone, which 1.4.1 does not accept, so the active item takes a tint
-// PLUS a 2px inset left edge.
+// either. The current item is drawn by one glass knob, the label's weight and the glyph's accent,
+// and no fill or edge of its own (current-item.md § Signed): the knob is faint against the
+// glass, which the spec records as a shortfall, so what is held here is the item's reading ON it.
 //
 // TWO HALVES, NEITHER CATCHING THE OTHER — the split `field-border.test.ts` records. The
 // tokens can be perfect and the pill still carry the old lozenge, because nothing else
@@ -85,8 +85,7 @@ const THEMES = ['light', 'dark'] as const;
 // THE ROWS STAND ON TWO GROUNDS: the floating panel's glass, read at its opaque fallback `card`
 // (glass.md § Signed: the default is built to pass on its own), and the «Ще» sheet's dialog glass
 // over the scrim, read on each plane the page behind can put under it (mobile-bar-and-sheet.md,
-// § Implementation amendment). The active row is `accent-tint` with its label in `ink` 700 and its
-// glyph in `accent` (shell.md § Signed, G1).
+// § Implementation amendment). The current row's reading on its knob is held apart, below.
 type Ground = 'panel' | 'sheet';
 const planesOf = (theme: (typeof THEMES)[number], ground: Ground): string[] =>
   ground === 'panel'
@@ -109,29 +108,9 @@ const GROUND_CASES = THEMES.flatMap((theme) =>
 
 describe('the rows read on the panel and on the sheet', () => {
   const cases = GROUND_CASES;
-  const tint = (theme: (typeof THEMES)[number]) => (plane: string) =>
-    composite(veilOf(BLOCKS, theme, 'accent-tint'), plane);
 
   it.each(cases)('%s on %s: an idle route clears 4.5 : 1', (theme, ground) => {
     expect(leastOn(theme, ground, resolve(BLOCKS, theme, 'sb-item'))).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it.each(cases)('%s on %s: the active label clears 4.5 : 1 on its tint', (theme, ground) => {
-    expect(
-      leastOn(theme, ground, resolve(BLOCKS, theme, 'ink'), tint(theme)),
-    ).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it.each(cases)('%s on %s: the active glyph clears 3 : 1 on its tint', (theme, ground) => {
-    expect(
-      leastOn(theme, ground, resolve(BLOCKS, theme, 'accent'), tint(theme)),
-    ).toBeGreaterThanOrEqual(3);
-  });
-
-  it.each(cases)('%s on %s: the 2px indicator clears 3 : 1', (theme, ground) => {
-    expect(leastOn(theme, ground, resolve(BLOCKS, theme, 'sb-indicator'))).toBeGreaterThanOrEqual(
-      3,
-    );
   });
 
   it.each(cases)('%s on %s: a hovered route clears 4.5 : 1 on its ground', (theme, ground) => {
@@ -185,15 +164,6 @@ describe('the panel reads on its glass over the glow', () => {
     expect(least(theme, resolve(BLOCKS, theme, token))).toBeGreaterThanOrEqual(4.5);
   });
 
-  it.each(THEMES)('%s: the active label clears 4.5 : 1 on its tint', (theme) => {
-    expect(least(theme, resolve(BLOCKS, theme, 'ink'), 'accent-tint')).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it.each(THEMES)('%s: the active glyph and the indicator clear 3 : 1', (theme) => {
-    expect(least(theme, resolve(BLOCKS, theme, 'accent'), 'accent-tint')).toBeGreaterThanOrEqual(3);
-    expect(least(theme, resolve(BLOCKS, theme, 'sb-indicator'))).toBeGreaterThanOrEqual(3);
-  });
-
   it.each(THEMES)('%s: a hovered route clears 4.5 : 1 on its ground', (theme) => {
     expect(
       least(theme, resolve(BLOCKS, theme, 'sb-item-hover'), 'sb-item-hover-bg'),
@@ -216,23 +186,55 @@ describe('the panel reads on its glass over the glow', () => {
   });
 });
 
-// The dock's current tab stands on the knob (current-item.md § Signed): over the dock's glass, over
-// its opaque fallback, and with the knob opaque too where transparency is reduced.
-describe("the dock's current tab reads on its knob", () => {
-  const least = (theme: (typeof THEMES)[number], ink: string) => {
+// The current item stands on the knob wherever a navigation is drawn (current-item.md § Signed): the
+// dock, the panel and the rail over their glass and its opaque fallback, the sheet over the dialog's
+// glass and its fallback, each with the knob at its alpha and opaque too where transparency is
+// reduced. The rail has no label, so its glyph is all it reads.
+describe('the current item reads on its knob', () => {
+  const glass = (theme: (typeof THEMES)[number]) => [
+    ...glassPlanes(CSS, theme),
+    resolve(BLOCKS, theme, 'card'),
+  ];
+  const SURFACES = {
+    dock: { planes: glass, label: true },
+    panel: { planes: glass, label: true },
+    rail: { planes: glass, label: false },
+    sheet: {
+      planes: (theme: (typeof THEMES)[number]) => [
+        ...planesOf(theme, 'sheet'),
+        resolve(BLOCKS, theme, 'card'),
+      ],
+      label: true,
+    },
+  } as const;
+  const SURFACE_CASES = THEMES.flatMap((theme) =>
+    (Object.keys(SURFACES) as (keyof typeof SURFACES)[]).map(
+      (surface) => [theme, surface] as const,
+    ),
+  );
+
+  const least = (theme: (typeof THEMES)[number], surface: keyof typeof SURFACES, ink: string) => {
     const tint = knobTintOf(BLOCKS, theme);
     return Math.min(
-      ...[...glassPlanes(CSS, theme), resolve(BLOCKS, theme, 'card')].flatMap((plane) => [
-        ratio(ink, composite(tint, plane)),
-        ratio(ink, composite({ ...tint, alpha: 1 }, plane)),
-      ]),
+      ...SURFACES[surface]
+        .planes(theme)
+        .flatMap((plane) => [
+          ratio(ink, composite(tint, plane)),
+          ratio(ink, composite({ ...tint, alpha: 1 }, plane)),
+        ]),
     );
   };
 
-  it.each(THEMES)('%s: the label clears 4.5 : 1 and the glyph 3 : 1', (theme) => {
-    expect(least(theme, resolve(BLOCKS, theme, 'ink')), 'the label').toBeGreaterThanOrEqual(4.5);
-    expect(least(theme, resolve(BLOCKS, theme, 'accent')), 'the glyph').toBeGreaterThanOrEqual(3);
+  it.each(SURFACE_CASES)('%s on the %s: the glyph clears 3 : 1', (theme, surface) => {
+    expect(least(theme, surface, resolve(BLOCKS, theme, 'accent'))).toBeGreaterThanOrEqual(3);
   });
+
+  it.each(SURFACE_CASES.filter(([, surface]) => SURFACES[surface].label))(
+    '%s on the %s: the label clears 4.5 : 1',
+    (theme, surface) => {
+      expect(least(theme, surface, resolve(BLOCKS, theme, 'ink'))).toBeGreaterThanOrEqual(4.5);
+    },
+  );
 });
 
 // A GLYPH THAT STANDS ALONE IS BOUND BY 1.4.11, which is what separates the rail from the
@@ -251,13 +253,6 @@ describe('the rail draws its glyphs alone, so they are held to 1.4.11', () => {
 
   it.each(THEMES)('%s: an idle rail glyph clears 3 : 1 on the glass', (theme) => {
     expect(least(theme, resolve(BLOCKS, theme, 'sb-icon'))).toBeGreaterThanOrEqual(3);
-  });
-
-  it.each(THEMES)('%s: the active glyph and the indicator clear 3 : 1 on the tint', (theme) => {
-    expect(least(theme, resolve(BLOCKS, theme, 'accent'), 'accent-tint')).toBeGreaterThanOrEqual(3);
-    expect(
-      least(theme, resolve(BLOCKS, theme, 'sb-indicator'), 'accent-tint'),
-    ).toBeGreaterThanOrEqual(3);
   });
 
   it.each(THEMES)('%s: a hovered rail glyph clears 3 : 1 on its ground', (theme) => {
@@ -432,36 +427,51 @@ describe('the rail paints its pill recipe', () => {
       q.length,
       'the two arms of `pillClass` are no longer two strings',
     ).toBeGreaterThanOrEqual(2);
-    const active = q.find((a) => a.includes('accent-tint'));
+    // The active arm is the bold one; the idle arm is regular and holds the hover.
+    const active = q.find((a) => /\bfont-bold\b/.test(a));
     expect(active, 'no arm names the active state').toBeDefined();
     // Everything before the first arm. Comments are already stripped, so an apostrophe in
     // prose cannot be mistaken for the start of one.
     return { body, active: active!, shared: body.slice(0, body.indexOf("'")) };
   };
 
-  it('says the active route twice — a tint and an indicator', () => {
+  // The current row is the knob, the label's weight and ink, and the glyph's accent
+  // (current-item.md § Signed); the weight is the cue that is not colour.
+  it('marks the active route by the label alone, the knob drawing the rest', () => {
     const { active } = arms();
-    expect(active, 'the active fill').toContain('bg-accent-tint');
     // The label is `ink` 700 (shell.md § Signed, G1); the glyph's `accent` is `nav-glyphs`'.
     expect(active, 'the active label').toMatch(/\btext-ink\b/);
     expect(active, 'the active label is not 700').toMatch(/\bfont-bold\b/);
-    // The inset edge, not merely the token: a `text-sb-indicator` somewhere would satisfy a
-    // name-only check while drawing no indicator at all.
-    expect(active, 'the 2px inset left edge').toMatch(
-      /shadow-\[inset_2px_0_0_[^\]]*sb-indicator[^\]]*\]/,
-    );
+    // The platform's selected pair, as the dock's current tab takes it: the knob is `Highlight`.
+    for (const forced of [
+      'forced-colors:text-[HighlightText]',
+      'forced-colors:outline-[Highlight]',
+      'forced-colors:forced-color-adjust-none',
+      'forced-colors:[--focus-halo:0_0_#0000]',
+    ]) {
+      expect(active.split(/[\s']+/), `the active label has no ${forced}`).toContain(forced);
+    }
   });
 
   // THE REGRESSION NAMED, NOT A DEAD TOKEN. Asserting `bg-sidebar-text` was absent cannot
   // fail: the stylesheet half above proves that name is declared nowhere. What the rail must
-  // not grow back is an OPAQUE fill on the active pill, and the tint is the only `bg-` the
-  // arm is allowed.
-  it('leaves no opaque fill on the active pill', () => {
-    const fills = arms().active.match(/(?:^|[\s'])(bg-[a-z0-9-]+)/g) ?? [];
+  // not grow back is a fill, an edge or a hover on the active pill: the knob under it is the
+  // whole of its ground.
+  it('leaves no fill, no shadow and no hover on the active pill', () => {
+    const { active } = arms();
+    const words = active.split(/[\s']+/).filter(Boolean);
     expect(
-      fills.map((f) => f.trim().replace(/^'/, '')),
-      'the active arm paints a fill that is not the tint',
-    ).toEqual(['bg-accent-tint']);
+      words.filter((w) => /(^|:)bg-/.test(w)),
+      'the active arm paints a fill',
+    ).toEqual([]);
+    expect(
+      words.filter((w) => w.includes('shadow')),
+      'the active arm paints a shadow',
+    ).toEqual([]);
+    expect(
+      words.filter((w) => w.startsWith('hover:')),
+      'the active arm answers a hover',
+    ).toEqual([]);
   });
 
   // G1 (shell.md § Signed): 44 tall at r12, padding 0 12, one recipe for every row.

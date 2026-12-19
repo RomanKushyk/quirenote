@@ -176,8 +176,8 @@ describe('the foot carries two segmented controls on one row', () => {
   it('leaves no hand-rolled segment, pressed pair or accent chip', () => {
     expect(SIDEBAR, 'the currency is still a pressed pair').not.toMatch(/aria-pressed/);
     expect(SIDEBAR, 'a hand-rolled radio is left').not.toMatch(/role="radio/);
-    // The solid chip, not the active row's `bg-accent-tint`, nor the count, which C1 draws solid
-    // accent (rail-and-account-foot.md § Signed) and the last suite of this file holds.
+    // The solid chip, not the count, which C1 draws solid accent (rail-and-account-foot.md § Signed)
+    // and the last suite of this file holds.
     const chips = linesWith(/\bbg-accent(?![-\w])/).filter((l) => !/\bmin-w-5\b/.test(l));
     expect(chips, 'the accent chip is still drawn').toEqual([]);
     expect(SIDEBAR, 'a thumb of the sidebar’s own is left').not.toMatch(/data-owns-motion/);

@@ -243,7 +243,7 @@ describe('every route wears the glyph it was given', () => {
   // satisfied by a tag that SWAPS them, painting the current route muted and the rest accent.
   it('binds `accent` to the current route and `sb-icon` to the rest', () => {
     expect(one(), 'the two colours are not bound to `isActive` in that order').toMatch(
-      /isActive\s*\?\s*'text-accent'\s*:\s*'text-sb-icon'/,
+      /isActive\s*\?\s*'text-accent(?: forced-colors:[^' ]+)?'\s*:\s*'text-sb-icon'/,
     );
   });
 

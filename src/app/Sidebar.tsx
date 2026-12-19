@@ -38,6 +38,7 @@ import { InSheet } from './in-sheet';
 import { PanelLink } from './panel-link';
 import { usePendingBadge, usersName } from './pending-count';
 import { NAV_TRIGGER_ID, SIDEBAR_COLLAPSE_ID, SIDEBAR_ID } from './nav-ids';
+import { ItemKnob, KnobTrack } from './NavKnob';
 import { THEME_ORDER, useSettings, type Theme } from '../state/settings';
 import { useCapitalCard } from '../hooks/useCapitalCard';
 import { Scroller } from '../components/ui/Scroller';
@@ -102,16 +103,14 @@ export function Mark({ size }: { size: keyof typeof PLATE }) {
 // where they are. *Shape system*
 function pillClass(padY: string, radius: string, type = 'text-body') {
   return ({ isActive }: { isActive: boolean }) =>
-    `block w-full ${radius} ${TAP_44} px-3 ${padY} text-left ${type} transition-control select-none active:scale-[.97] ` +
+    `block w-full isolate ${radius} ${TAP_44} px-3 ${padY} text-left ${type} transition-control duration-150 select-none active:scale-[.97] ` +
     (isActive
-      ? // SAID TWICE, WHICH IS THE WHOLE POINT: a tint AND an inset left edge, because
-        // 1.4.1 does not accept a state carried by colour alone. An INSET SHADOW and not
-        // a pseudo-element — `TAP_44` owns `::after` on every pill below the breakpoint,
-        // and a real border would move the label and break the radii.
-        'bg-accent-tint font-bold text-ink shadow-[inset_2px_0_0_var(--color-sb-indicator),var(--focus-halo)]'
+      ? // On the knob `NavItem` draws under it: the label's weight is the cue that is not colour
+        // (*Interaction rules*). Forced colors take the dock's current tab's pair.
+        'font-bold text-ink forced-colors:text-[HighlightText] forced-colors:outline-[Highlight] forced-colors:forced-color-adjust-none forced-colors:[--focus-halo:0_0_#0000]'
       : // HOVER LIVES IN THIS ARM ONLY. In the shared prefix it outranks the active
         // arm — `hover:` is a class higher and Tailwind emits it later — so pointing
-        // at the route you are already on repaints it and takes away both halves.
+        // at the route you are already on repaints it as an idle one.
         'bg-transparent font-normal text-sb-item hover:bg-sb-item-hover-bg hover:text-sb-item-hover');
 }
 
@@ -120,7 +119,8 @@ const ROW = pillClass('py-[13px]', 'rounded-[12px]');
 
 // The glyph takes its colour ON ITSELF: the glyph rank names an idle and an active
 // state and no third, so the pill's hover must reach the label alone. It eases on its
-// own too — `transition-property` does not inherit onto an svg.
+// own too — `transition-property` does not inherit onto an svg. The knob is the row's own child, not
+// the label's, so it takes the row's box and radius.
 function NavItem({
   Icon,
   label,
@@ -134,24 +134,27 @@ function NavItem({
   count?: string;
 }) {
   return (
-    <span className="flex items-center gap-3">
-      <Icon
-        size={18}
-        strokeWidth={2}
-        aria-hidden
-        className={`flex-none transition-control-colors ${isActive ? 'text-accent' : 'text-sb-icon'}`}
-      />
-      <span className="flex-1 truncate">{label}</span>
-      {count !== undefined && (
-        // C1, solid accent (rail-and-account-foot.md § Signed): it reads on its own fill on any row.
-        <span
+    <>
+      {isActive && <ItemKnob />}
+      <span className="flex items-center gap-3">
+        <Icon
+          size={18}
+          strokeWidth={2}
           aria-hidden
-          className="grid h-[18px] min-w-5 flex-none animate-in place-items-center rounded-[5px] bg-accent px-[5px] text-label font-bold text-accent-fg duration-300 fade-in"
-        >
-          {count}
-        </span>
-      )}
-    </span>
+          className={`flex-none transition-control-colors duration-150 ${isActive ? 'text-accent forced-colors:text-[HighlightText]' : 'text-sb-icon'}`}
+        />
+        <span className="flex-1 truncate">{label}</span>
+        {count !== undefined && (
+          // C1, solid accent (rail-and-account-foot.md § Signed): it reads on its own fill on any row.
+          <span
+            aria-hidden
+            className="grid h-[18px] min-w-5 flex-none animate-in place-items-center rounded-[5px] bg-accent px-[5px] text-label font-bold text-accent-fg duration-300 fade-in"
+          >
+            {count}
+          </span>
+        )}
+      </span>
+    </>
   );
 }
 
@@ -343,10 +346,12 @@ function SidebarPanel({ variant }: { variant: 'panel' | 'sheet' }) {
   if (!panel) {
     return (
       <Scroller>
-        {nav}
-        {/* 5 under the last row: the segments' `TAP_44` reach, 10 past a 24 segment 5 inside its
-            well, and the row drawn 44 with none, so the sheet fits 360 × 740 whole. */}
-        <PanelFoot className={nav === null ? '' : 'mt-[5px]'} held={held} />
+        <KnobTrack>
+          {nav}
+          {/* 5 under the last row: the segments' `TAP_44` reach, 10 past a 24 segment 5 inside its
+              well, and the row drawn 44 with none, so the sheet fits 360 × 740 whole. */}
+          <PanelFoot className={nav === null ? '' : 'mt-[5px]'} held={held} />
+        </KnobTrack>
       </Scroller>
     );
   }
@@ -354,7 +359,7 @@ function SidebarPanel({ variant }: { variant: 'panel' | 'sheet' }) {
   // THE COLUMN IS SPELLED OUT: an implicit `auto` column grows to the widest unbreakable line in
   // it, and an address is one — a long one widened the whole band.
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto]">
+    <KnobTrack className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto]">
       {/* ── band 1 — the lockup and the capital line, fixed ─────────────── */}
       {/* THE CAPITAL IS THE PANEL'S ALONE — below the breakpoint the header bar carries it, and
           both read the same hook so they cannot disagree. */}
@@ -368,7 +373,7 @@ function SidebarPanel({ variant }: { variant: 'panel' | 'sheet' }) {
 
       {/* ── band 3 — the foot, pinned ─────────────────────────────────── */}
       <PanelFoot className="mt-[14px] px-1" held={held} />
-    </div>
+    </KnobTrack>
   );
 }
 

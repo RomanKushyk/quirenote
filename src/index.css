@@ -313,9 +313,6 @@
   --color-sb-item: #5e5955;
   --color-sb-item-hover: #1c1a19;
   --color-sb-item-hover-bg: rgba(28, 26, 25, 0.05);
-  /* The half of the active state that survives a colour-blind reading — 1.4.1
-     asks for more than colour, and the 2px inset edge is the more. */
-  --color-sb-indicator: var(--color-parchment-bronze);
   --color-sb-icon: #6f6a64;
   --color-sb-icon-active: var(--color-parchment-bronze);
   /* RECORDED SHORTFALL: the version and the legal links' dot, 11px and still small
@@ -542,7 +539,6 @@
   --color-sb-item: #a3a19e;
   --color-sb-item-hover: #eceae7;
   --color-sb-item-hover-bg: rgba(236, 234, 231, 0.05);
-  --color-sb-indicator: var(--color-parchment-bronze);
   --color-sb-icon: #8a8886;
   --color-sb-icon-active: var(--color-parchment-bronze);
   --color-sb-label: #7a7674;
@@ -724,7 +720,7 @@
     var(--shadow-glass-knob);
 }
 
-/* The selected item's knob, tinted with the accent: a segment's, a switch's, the dock's tab's. */
+/* The selected item's knob, tinted with the accent: a segment's, a switch's, a navigation's. */
 @utility glass-knob-tint {
   background-color: var(--color-glass-knob-tint);
   background-image: linear-gradient(180deg, var(--color-glass-knob-sheen) 0%, transparent 40%);

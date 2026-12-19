@@ -162,7 +162,8 @@ const root = () => main().firstElementChild!.firstElementChild!;
 const blocks = () => [...root().children];
 const title = () => document.querySelector('h1')?.textContent;
 /** Each entry call as the block it moved, its keyframes, its timing and when it was made; the
- *  leaving screen's fade (`route-exit.ts`) is not the entry's. */
+ *  leaving screen's fade (`route-exit.ts`) and the current item's knob (`NavKnob.tsx`) are not the
+ *  entry's. */
 const calls = () =>
   animate.mock.calls
     .map((args, i) => ({
@@ -171,7 +172,7 @@ const calls = () =>
       timing: args[1] as KeyframeAnimationOptions,
       at: (animate.mock.results[i].value as unknown as { at: number }).at,
     }))
-    .filter(({ block }) => !block.hasAttribute('data-exit-copy'));
+    .filter(({ block }) => !block.matches('[data-exit-copy], [data-knob-track] *'));
 
 /** Each exit played (`route-exit.ts`): the copy it faded, its keyframes and timing. */
 const exits = () =>

@@ -17,6 +17,7 @@ import { useRole } from '../hooks/queries';
 import { useSignOut } from '../hooks/useSignOut';
 import { AccountFold, ANALYTICS, Mark } from './Sidebar';
 import { CornerBadge } from './CornerBadge';
+import { ItemKnob, KnobTrack } from './NavKnob';
 import { usePendingBadge, usersName } from './pending-count';
 import { Scroller } from '../components/ui/Scroller';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -90,7 +91,7 @@ function RailItem({
 }
 
 /** The drawn box and its glyph, shared by the links and the sign-out so the two cannot drift.
- *  Active as the panel's row: the tint, the inset indicator and an `accent` glyph. */
+ *  Active as the panel's row: the glass knob under an `accent` glyph. */
 function RailBox({
   Icon,
   isActive = false,
@@ -102,17 +103,16 @@ function RailBox({
 }) {
   return (
     <span
-      className={`relative grid size-11 place-items-center rounded-[12px] transition-control ${
-        isActive
-          ? 'bg-accent-tint shadow-[inset_2px_0_0_var(--color-sb-indicator)]'
-          : 'hover:bg-sb-item-hover-bg'
+      className={`relative isolate grid size-11 place-items-center rounded-[12px] transition-control duration-150 ${
+        isActive ? '' : 'hover:bg-sb-item-hover-bg'
       }`}
     >
+      {isActive && <ItemKnob />}
       <Icon
         size={20}
         strokeWidth={2}
         aria-hidden
-        className={`flex-none transition-control-colors ${isActive ? 'text-accent' : 'text-sb-icon'}`}
+        className={`flex-none transition-control-colors duration-150 ${isActive ? 'text-accent forced-colors:text-[HighlightText]' : 'text-sb-icon'}`}
       />
       {/* Inside the box, since the rail clips past its wall. */}
       {badge !== undefined && <CornerBadge shown={badge} top="top-[2px]" />}
@@ -140,7 +140,7 @@ function AdminRail() {
 
 /**
  * The foot band's LAST item, the panel's «Вийти» in the rail's recipe: an action and never a
- * route, so it takes no tint and no indicator. Held as the panel's rows are. The button carries
+ * route, so it never takes the knob. Held as the panel's rows are. The button carries
  * the radius for the same reason the link does: the focus ring follows it. Signed out, «Увійти»,
  * a plain `Link` for the panel's reason, with hover only, as its neighbours.
  */
@@ -201,7 +201,7 @@ function RailProfile({ rows }: Pick<SignOut, 'rows'>) {
 type SignOut = ReturnType<typeof useSignOut>;
 
 /**
- * The super-admin's band, folded: a 40 tall strip 12 under the plate across the card's inner
+ * The super-admin's band, folded: a 40 tall strip 12 under the plate and 12 over the items, across the card's inner
  * width, on `accent-tint`, the shield 18 in `accent` (O3 and § Wave 29, rail-and-account-foot.md).
  * The card pays the safe area outside itself, so the strip has none to bleed under. The rail has no room for the word,
  * so a screen reader reads it as the strip's text and a resting pointer shows it as the items'
@@ -211,7 +211,7 @@ function RailRoleBand() {
   const t = useT();
   return (
     <Tooltip label={t.nav.superAdmin}>
-      <div className="grid h-10 w-full flex-none place-items-center self-start bg-accent-tint">
+      <div className="mb-3 grid h-10 w-full flex-none place-items-center self-start bg-accent-tint">
         <Shield size={18} strokeWidth={2} aria-hidden className="text-accent" />
         <span className="sr-only">{t.nav.superAdmin}</span>
       </div>
@@ -230,12 +230,13 @@ export function SidebarRail() {
   // «Вийти» does and stays the signed-in link while the page leaves.
   const signOut = useSignOut();
 
-  // Padded 8 / 0, 12 under the plate (§ Wave 46), and no other gap (O3, rail-and-account-foot.md
-  // § Signed): the plate, the items and the foot stack edge to edge, so their hit areas touch
-  // without overlapping. The button that opens the sidebar is the aside's, on the card's edge,
+  // Padded 8 / 0, 12 under the plate (§ Wave 46) and the role strip, 4 under the currency box so the
+  // knob clears it (current-item.md § Signed), and no other gap (O3, rail-and-account-foot.md
+  // § Signed): the items and the foot stack edge to edge, so their hit areas touch without
+  // overlapping. The button that opens the sidebar is the aside's, on the card's edge,
   // and so is the tooltips' provider.
   return (
-    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)_auto] py-2">
+    <KnobTrack className="grid h-full grid-rows-[auto_minmax(0,1fr)_auto] py-2">
       <div className="flex flex-col items-center">
         <div className="mb-3">
           <Mark size={40} />
@@ -285,7 +286,7 @@ export function SidebarRail() {
             The super-admin has no currency. */}
         {!admin && (
           <div
-            className={`mx-auto grid h-8 w-10 place-items-center rounded-[9px] border border-field-border text-body font-semibold text-ink ${role !== 'user' ? 'invisible' : ''}`}
+            className={`mx-auto mb-1 grid h-8 w-10 place-items-center rounded-[9px] border border-field-border text-body font-semibold text-ink ${role !== 'user' ? 'invisible' : ''}`}
           >
             {currency === 'UAH' ? '₴' : '$'}
             <span className="sr-only">{t.nav.currencyShown(currency)}</span>
@@ -295,6 +296,6 @@ export function SidebarRail() {
         <RailProfile rows={signOut.rows} />
         <RailAccount {...signOut} />
       </div>
-    </div>
+    </KnobTrack>
   );
 }

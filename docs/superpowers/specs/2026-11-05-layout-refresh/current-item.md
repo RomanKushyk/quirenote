@@ -123,6 +123,7 @@ Each quote was found in a saved copy of its page.
 ## Implementation checks
 
 - **One element per navigation,** moved by `transform`, as `SegmentedControl`'s knob is. It carries `data-owns-motion`, so a theme change does not slide it.
+  - *Overturned by #900 for the sidebar, the rail and the sheet: the row draws its own knob at rest, and one traveller plays the slide ([Implementation amendment](#implementation-amendment-the-knob-at-rest-is-its-rows-own-900)).*
 - **The sidebar's and the rail's knob crosses a scroll box.** Their rows scroll inside `Scroller`, and Settings and the address row, or Profile's box, stand outside it. The knob must scroll and clip with the rows, and still reach the foot. In the sheet one `Scroller` holds them all.
 - **Measure with layout offsets, not `getBoundingClientRect`,** which a press's 97 % changes. Measure again when a group folds, the role or the language changes, the users' count arrives or the box resizes, and place the knob rather than slide it.
 - **Layers.** The knob lies over the glass and under the labels, the glyphs, the count, the theme and currency sets and the focus ring. It takes no pointer events and is `aria-hidden`.
@@ -132,3 +133,15 @@ Each quote was found in a saved copy of its page.
 - **Records.** When this is built:
   - `docs/DECISIONS.md`, *Interaction rules*: the sentence that gives the active route a tint and a 2 px indicator, "never a fill, so a state is never colour alone", and the one that calls the indicator "the half that survives a colour-blind reading". Both become the knob, the label's weight and the accepted shortfall. *Legal documents* cites the rail's 693. *Two shells, one breakpoint* has "every tab as wide as the widest label or a user's tab", which gains the 6 at each side;
   - `navigation-map.md`: the *Shell* and *Mobile shell* rows, and the Settings row's check under `/settings`.
+
+## Implementation amendment: the knob at rest is its row's own (#900)
+
+In the sidebar, the rail and the «Ще» sheet, as built:
+
+- **At rest** the knob is a child of the current row (`ItemKnob`, `src/app/NavKnob.tsx`). It scrolls, clips, folds, resizes and goes to 97 % with the row, so nothing is measured while it stands.
+- **During a slide or a fade out** one traveller under every row plays the way, and the row's own knob is hidden for the same 300 ms, so one knob is seen at any moment. Both run on Web Animations, which a theme change does not touch, so neither carries `data-owns-motion`.
+- The traveller is cut where the rows are cut, and open to the foot when one end stands there or a slide was turned on its way. If the rows scroll during a slide, the slide ends on its row.
+- A row nobody sees, as the address row is while the relay has not answered, counts as no row: the knob fades.
+- A row that changes bands in its group is a new element, so its label's and glyph's 150 ms is played the same way.
+
+Nothing signed changes. The dock keeps its single sliding element.

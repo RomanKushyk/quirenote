@@ -339,6 +339,7 @@ describe('only the surfaces whose issue has landed wear the glass', () => {
     expect(wearing.sort()).toEqual([
       'app/AppToaster.tsx',
       'app/Dock.tsx',
+      'app/NavKnob.tsx',
       'app/Sidebar.tsx',
       'components/charts/ChartTooltip.tsx',
       'components/forms/ColorField.tsx',

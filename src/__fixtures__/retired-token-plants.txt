@@ -20,6 +20,7 @@ bg-sb-footer-bg
 border-sb-divider
 --color-switch-track: #000000;
 border-switch-border
+shadow-[inset_2px_0_0_var(--color-sb-indicator)]
 [data-filled-track] { }
 <span data-filled-track />
 bg-warn-tint
