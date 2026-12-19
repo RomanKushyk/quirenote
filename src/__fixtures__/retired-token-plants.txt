@@ -11,6 +11,9 @@ One line per needle, each the way the name is written in code. Delete a line and
 the needle it served goes red.
 
 className="bg-sb-bg hover:text-sb-item-active-bg/50"
+text-sb-item-active
+text-sb-badge
+bg-sb-badge-bg
 border-sb-border
 bg-sb-field
 bg-sb-footer-bg

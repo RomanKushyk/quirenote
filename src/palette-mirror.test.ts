@@ -776,10 +776,12 @@ describe('the logo’s retired pill tokens are gone', () => {
   });
 });
 
-// THE TOKENS THE LAYOUT REFRESH STOPPED PAINTING LEAVE THE THEME, once nothing reads them (#745):
-// the rail's wall and its furniture (rail-and-account-foot.md § Signed), the switch's track and
-// edge (controls.md § Signed, S2 and F2; controls-and-overlays.md § Signed › Tokens). Their hexes
-// joined `RETIRED`, which keeps them from coming back as a literal.
+// THE TOKENS THE LAYOUT REFRESH STOPPED PAINTING LEAVE THE THEME, once nothing reads them (#745,
+// #881): the rail's wall and its furniture (rail-and-account-foot.md § Signed), the active row's
+// label (shell.md § Signed, G1), the count's tint (rail-and-account-foot.md § Signed, C1), the
+// switch's track and edge (controls.md § Signed, S2 and F2; controls-and-overlays.md § Signed ›
+// Tokens). The hexes no token holds any more joined `RETIRED`, which keeps them from coming back as
+// a literal; `accent-tint` still holds both of `sb-badge-bg`'s values.
 const RETIRED_TOKENS = [
   'sb-bg',
   'sb-field',
@@ -787,11 +789,14 @@ const RETIRED_TOKENS = [
   'sb-divider',
   'sb-border',
   'sb-item-active-bg',
+  'sb-item-active',
+  'sb-badge',
+  'sb-badge-bg',
   'switch-track',
   'switch-border',
 ] as const;
 
-describe('the tokens the layout refresh stopped painting are gone (#745)', () => {
+describe('the tokens the layout refresh stopped painting are gone (#745, #881)', () => {
   // `CSS` is stripped, so a comment that names one is not a reader.
   it.each(RETIRED_TOKENS)(
     '`%s` is declared in neither theme block, nor read by the sheet',
@@ -915,6 +920,8 @@ describe('the retired-token guard finds a planted name', () => {
   it('a needle does not cross into a longer name', () => {
     expect(readsToken('warn-tint').test('text-warn-tint-text')).toBe(false);
     expect(readsToken('sb-item-active-bg').test('text-sb-item-active')).toBe(false);
+    expect(readsToken('sb-item-active').test('text-sb-item-active-bg')).toBe(false);
+    expect(readsToken('sb-badge').test('bg-sb-badge-bg')).toBe(false);
     expect(readsToken('sb-bg').test('bg-sb-bgx')).toBe(false);
   });
 });
@@ -1090,10 +1097,8 @@ describe('the app keeps the parchment, under its own names', () => {
   const ALIASES: [string, string][] = [
     ['accent', 'bronze'],
     ['logo-outline', 'bronze'],
-    ['sb-item-active', 'bronze'],
     ['sb-indicator', 'bronze'],
     ['sb-icon-active', 'bronze'],
-    ['sb-badge', 'bronze'],
     ['glow-1', 'bronze'],
     ['glow-4', 'bronze'],
     ['payout-dividend', 'copper'],

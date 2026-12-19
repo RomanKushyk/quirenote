@@ -30,8 +30,7 @@ import {
 //
 // WHAT DELIBERATELY TAKES NO FLOOR HERE: `sb-label`, a shortfall the owner ruled on and
 // `palette-mirror.test.ts` records AT its value — a floor here would be this file quietly
-// overruling it. Same for `sb-badge` and `sb-badge-bg`, declared with nothing
-// in this app drawing them.
+// overruling it.
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => readFileSync(join(here, rel), 'utf8');
 

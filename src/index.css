@@ -310,16 +310,9 @@
      both through Tailwind, and public/favicon.svg and scripts/build-touch-icon.mjs
      hold them as literals. */
   --color-logo-outline: var(--color-parchment-bronze);
-  /* THE RAIL'S FURNITURE. `sb-badge-bg` was the tint under a nav count whose figure
-     was `ink`, since `sb-badge` on that tint fails SC 1.4.3; the count is solid
-     `accent` now (rail-and-account-foot.md § Signed, C1). Neither name has a
-     consumer; both are kept rather than trimmed, for that reason. */
   --color-sb-item: #5e5955;
   --color-sb-item-hover: #1c1a19;
   --color-sb-item-hover-bg: rgba(28, 26, 25, 0.05);
-  /* No label reads `sb-item-active` any more: the panel's active row is `ink` 700 on
-     `accent-tint` (shell.md § Signed, G1). */
-  --color-sb-item-active: var(--color-parchment-bronze);
   /* The half of the active state that survives a colour-blind reading — 1.4.1
      asks for more than colour, and the 2px inset edge is the more. */
   --color-sb-indicator: var(--color-parchment-bronze);
@@ -330,8 +323,6 @@
      and 3.94 in dark, and under 4.5 on the «Ще» sheet's glass too. The owner ruled the value stands: a second grey for one caption is a re-mint. `sidebar-plane.test.ts`
      deliberately holds no floor over it; `palette-mirror.test.ts` records it. */
   --color-sb-label: #847e77;
-  --color-sb-badge: var(--color-parchment-bronze);
-  --color-sb-badge-bg: rgba(138, 90, 58, 0.12);
   /* GOOGLE'S OWN, at the values its branding guidelines fix for the Light and Dark buttons, which
      a site must follow "to complete the app verification process"
      (`docs/superpowers/specs/2026-11-05-layout-refresh/signed-out.md` § Signed). */
@@ -551,13 +542,10 @@
   --color-sb-item: #a3a19e;
   --color-sb-item-hover: #eceae7;
   --color-sb-item-hover-bg: rgba(236, 234, 231, 0.05);
-  --color-sb-item-active: var(--color-parchment-bronze);
   --color-sb-indicator: var(--color-parchment-bronze);
   --color-sb-icon: #8a8886;
   --color-sb-icon-active: var(--color-parchment-bronze);
   --color-sb-label: #7a7674;
-  --color-sb-badge: var(--color-parchment-bronze);
-  --color-sb-badge-bg: rgba(216, 180, 148, 0.14);
   --color-google-btn-bg: #131314;
   --color-google-btn-border: #8e918f;
   --color-google-btn-text: #e3e3e3;

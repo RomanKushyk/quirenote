@@ -454,7 +454,6 @@ describe("the row's count is solid accent", () => {
     expect(count, 'the count is not 20 × 18').toMatch(/\bh-\[18px\] min-w-5\b/);
     expect(count, 'the count is not at r5').toMatch(/rounded-\[5px\]/);
     expect(count, 'the count is not padded 5').toMatch(/\bpx-\[5px\]/);
-    expect(count, 'the count still paints the wall badge').not.toMatch(/sb-badge/);
   });
 });
 
