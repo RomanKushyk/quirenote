@@ -74,6 +74,7 @@ const TITLES: Record<string, string> = {
   '/auth/callback': uk.auth.signingIn,
   '/privacy': uk.privacy.title,
   '/terms': uk.terms.title,
+  '/about': uk.about.title,
 };
 
 /** Every path the route table opens, and whether it sits behind the session's gate. */
@@ -149,7 +150,7 @@ describe.each([
   ['at md and up', true],
   ['below md', false],
 ])('signed in, %s', (_, desktop) => {
-  it.each(ALL.filter((p) => p.gated || p.path === '/privacy' || p.path === '/terms'))(
+  it.each(ALL.filter((p) => p.gated || ['/privacy', '/terms', '/about'].includes(p.path)))(
     '$path has one h1, its title, a route change can land on, and no heading under it skips a level',
     async ({ path }) => {
       breakpoint.desktop = desktop;

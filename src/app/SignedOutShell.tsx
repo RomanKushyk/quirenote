@@ -21,7 +21,7 @@ const LOCKUP = 'flex items-center gap-2.5';
  *  card shows when it is no route's, as the held answer, which stays one screen across routes.
  *  `pinned` stands outside the card, whose glass would hold a fixed box to itself, and places
  *  itself on the window. `home` makes the lockup a link to `/`,
- *  which only the legal pages ask for: elsewhere it would lead to itself or drop a sign-in. */
+ *  which only `DocumentFrame` asks for: elsewhere it would lead to itself or drop a sign-in. */
 export function SignedOutShell({
   wide = false,
   home = false,

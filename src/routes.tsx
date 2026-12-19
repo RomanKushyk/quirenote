@@ -7,6 +7,7 @@ import { PORTFOLIO, RoleGate } from './app/RoleGate';
 import { Root } from './app/Root';
 import { SessionGate } from './app/SessionGate';
 import { Loadable } from './components/loading/Loadable';
+import { About } from './screens/about/About';
 import { Allocation } from './screens/Allocation';
 import { AdminUsers } from './screens/AdminUsers';
 import { ArchiveAdmin } from './screens/ArchiveAdmin';
@@ -59,6 +60,8 @@ export const routes: RouteObject[] = [
       { path: 'privacy', element: <Privacy /> },
       // The terms of use, in the same frame for the same reason.
       { path: 'terms', element: <Terms /> },
+      // What Quirenote is and who makes it, in their frame for the same reason.
+      { path: 'about', element: <About /> },
       {
         // Above the shell, so a signed-out answer paints none of it: `/sign-in` takes its place.
         element: <SessionGate />,

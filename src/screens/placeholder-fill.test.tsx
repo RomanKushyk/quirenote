@@ -15,6 +15,8 @@ vi.stubGlobal('localStorage', {
   setItem: (k: string, v: string) => void kept.set(k, v),
   removeItem: (k: string) => void kept.delete(k),
 });
+// The build inlines it; `/balances`' placeholder holds the legal line, which prints it.
+vi.stubGlobal('__APP_VERSION__', '0.0.0');
 // A getter: `useIsDesktop` keeps the first MediaQueryList it is handed, so the shell follows `wide`.
 let wide = true;
 vi.stubGlobal('matchMedia', (query: string) => ({

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-// Wave 39's legal line, «Конфіденційність · Умови · v» + the version, on every screen
-// (rail-and-account-foot.md § Wave 39): under the signed-out card; at md and up at each screen's end
-// while the rail is collapsed, and none with the panel open; below md at each screen's end, and on
-// /balances between the chart and the rows. It arrives with the screen's content.
+// Wave 39's legal line, «Про Quirenote · Конфіденційність · Умови · v» + the version, on every
+// screen (rail-and-account-foot.md § Wave 39, with the About link first, about.md): under the
+// signed-out card; at md and up at each screen's end while the rail is collapsed, and none with the
+// panel open; below md at each screen's end, and on /balances between the chart and the rows. It
+// arrives with the screen's content.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -176,11 +177,16 @@ function readLine(line: Element) {
  *  `package.json` writes it, at the small role in `muted`. */
 function expectTheLine(line: Element) {
   const { links, text } = readLine(line);
-  expect(links).toEqual(['/privacy', '/terms']);
-  expect(text).toBe(`${uk.privacy.link}·${uk.terms.link}·v${VERSION}`);
+  expect(links).toEqual(['/about', '/privacy', '/terms']);
+  expect(text).toBe(`${uk.about.link}·${uk.privacy.link}·${uk.terms.link}·v${VERSION}`);
   const classes = line.className.split(/\s+/);
   expect(classes).toContain('text-small');
   expect(classes).toContain('text-muted');
+  // Too narrow for one row, the line breaks after a «·» and never inside a link (about.md).
+  for (const link of line.querySelectorAll('a'))
+    expect(link.className).toContain('whitespace-nowrap');
+  const dots = [...line.querySelectorAll('span[aria-hidden]')];
+  expect(dots.map((dot) => dot.nextElementSibling?.tagName)).toEqual(['WBR', 'WBR', 'WBR']);
 }
 
 /** Whether anything in `main` but the line's own nodes stands after it. */
@@ -197,7 +203,7 @@ describe('the signed-out shell', () => {
     ['at md and up', true],
     ['below md', false],
   ])('%s', (_, desktop) => {
-    it.each(['/sign-in', '/apply', '/privacy', '/terms'])(
+    it.each(['/sign-in', '/apply', '/privacy', '/terms', '/about'])(
       '%s carries the line, version included, under the card',
       async (path) => {
         breakpoint.desktop = desktop;
@@ -442,7 +448,8 @@ describe('the shell below md, «Ще» closed', () => {
     expect(found[0].nextElementSibling?.querySelector('[role="status"]')).not.toBeNull();
   });
 
-  // Its placeholder holds the line's room, so the rows do not move when the view lands.
+  // Its placeholder holds the line unseen, so the rows do not move when the view lands, at a width
+  // where the line takes two rows either.
   it('/balances’ placeholder holds the line’s room between the chart and the rows', async () => {
     breakpoint.desktop = false;
     await open('/balances');
@@ -460,6 +467,8 @@ describe('the shell below md, «Ще» closed', () => {
     expect(heldCard, 'the chart card differs from the screen’s').toBeDefined();
     const slot = heldCard!.nextElementSibling!;
     expect(slot.getAttribute('aria-hidden')).toBe('true');
-    expect(slot.className.split(/\s+/)).toEqual(expect.arrayContaining(['h-4', 'mb-4']));
+    expect(slot.hasAttribute('inert')).toBe(true);
+    expect(slot.className.split(/\s+/)).toEqual(expect.arrayContaining(['invisible', 'mb-4']));
+    expect(slot.textContent).toBe(line.textContent);
   });
 });

@@ -908,13 +908,13 @@ edge on the same tween, and its chevron turns with it, clockwise both ways. Exac
 branch mounts per shell; within the desktop card, the contents a toggle leaves stay for the tween,
 inert, then go, so the keyboard and a screen reader meet one state. A page with no
 account's work behind it — `/sign-in` and `/apply`, a refused caller, the first sign-in, the app that
-failed, and `/privacy` and `/terms` for every reader, signed in or not — mounts NEITHER: a top bar
+failed, and `/about`, `/privacy` and `/terms` for every reader, signed in or not — mounts NEITHER: a top bar
 with the mark and the language control over one top-anchored card and the legal line under it, `md`
 still its only breakpoint. The legal line stands at each screen's end below md and beside the
 collapsed rail, which takes none, and the panel's foot carries it otherwise (*Legal documents*).
 THE ACCOUNT IS EVERY FOOT'S LAST ROW, AT ONE GEOMETRY WHICHEVER WAY THE RELAY ANSWERS:
-in the panel and the sheet two rows above the links line, which carries the privacy notice's and
-the terms' links over the version's line (*Legal documents*), the second a pill in Settings' recipe; in
+in the panel and the sheet two rows above the links line, which carries the links to `/about`,
+the privacy notice and the terms over the version's line (*Legal documents*), the second a pill in Settings' recipe; in
 the rail two items, the rail's foot reading in the panel's order — currency, which the super-admin
 has not, Settings, profile, account. Signed in the rows are the address and «Вийти», the address a NAV LINK to `/profile` named
 «Профіль: » and the address, at the row's height with the pill's states, current there where
@@ -2600,7 +2600,7 @@ TERMS OF USE LIVE WHOLE AT `/terms` AND ARE ACCEPTED BY PRESSING «ПОДАТИ 
 УМОВИ» ON THE STEP. `/privacy` is one
 public route in the signed-out shell for every reader, signed in or not, so it waits on no session,
 reads no data and swaps no shell; signed in, a language chosen there is the account's. «До
-Quirenote» and the bar's lockup lead back to `/`, the lockup on the legal pages only: on `/sign-in`
+Quirenote» and the bar's lockup lead back to `/`, the lockup in their frame only: on `/sign-in`
 it would lead to itself, and on an answer or `/auth/callback` it would drop what is still
 finishing. Under `/apply`'s button stand three sentences naming Quirenote, the
 purpose, Cloudflare's check, and the page's language and the record of the accepted terms, each
@@ -2608,8 +2608,8 @@ with its purpose, with the link;
 they ask no agreement to the processing and carry no checkbox, and the link opens a new tab, so what was typed stays. The link also stands under every
 signed-out card (under a refused caller's answer it opens a new tab: the answer may hold a sign-out
 still running, which leaving would lose), on the links line over the version in the panel and the
-«Ще» sheet, and as a row in the profile's «Ваші дані». THE LEGAL LINE — the notice's and the terms' links
-and the version, at 12/16 in `muted` — STANDS ON EVERY SCREEN the panel's foot is not beside: under every
+«Ще» sheet, and as a row in the profile's «Ваші дані». THE LEGAL LINE — the links to `/about`, the
+notice and the terms, then the version, at 12/16 in `muted` — STANDS ON EVERY SCREEN the panel's foot is not beside: under every
 signed-out card, and at the end of each screen of the portfolio shell below md and, from md up, while
 the rail is collapsed; the rail itself takes none. Below md /balances holds it between its chart and
 its rows, which load as the window nears their end; signed out, a screen that draws nothing else
@@ -2633,6 +2633,11 @@ and deleted sooner on request from the same address, out of the Trash the same d
 an address that holds no account when it writes is deleted by hand once answered, and everything
 else waits for the sweep. A deletion in Profile tells the mailbox nothing, so the period runs from
 the mail alone.
+`/about` shares `/privacy`'s frame, without its date, «Зміст» and arrow: what Quirenote is and for
+whom, who makes it, where its figures come from, how to write, the two documents and the version.
+It takes the operator, the address and the own-price rule from the terms, and a test fails if they part.
+Its link stands first wherever the notice's and the terms' stand side by side, one list
+(`LEGAL_LINKS`) drawing them all; the profile's «Ваші дані» names the two documents alone.
 `/terms` shares `/privacy`'s frame. «Умови» stands beside «Конфіденційність» under every signed-out
 card and on the panel's and the «Ще» sheet's links line, and as its own row after the privacy row in the
 profile's «Ваші дані». The operator is a private individual, so the terms are a free contract of
@@ -2676,7 +2681,9 @@ keeps a contract's necessity apart from consent, so the notice asks no agreement
 both; AhaSend's and Targetsmtp's notices put account and security mail under Art. 6(1)(b), and
 Art. 6(1)(c) would need EU or member-state law, which 2297-VI is not. Law 2704-VIII Art.
 27(6) lets a translation say no more than the Ukrainian. Linear, Notion and GitHub serve their
-policies outside the app, and Mastodon puts its link by the version in its sidebar. Retention is
+policies outside the app, and Mastodon puts its link by the version in its sidebar, About first on
+the same line. NN/g finds users lean on the footer as a fallback and look to an About page for who
+stands behind a product. Retention is
 periods the code enforces first (GDPR Art. 5(1)(e), recital 39; 2297-VI Art. 6(8)). Art. 13(2)(a)
 asks for "the period for which the personal data will be stored", and WP260's annex finds it "not
 sufficient for the data controller to generically state that personal data will be kept as long as

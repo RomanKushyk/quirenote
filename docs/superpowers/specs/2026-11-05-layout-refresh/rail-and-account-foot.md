@@ -57,6 +57,7 @@ The count at «3» and «99+» on the super-admin's rail with its role strip, in
   - Signed out: «Ви не ввійшли» as a 36 px status row in `muted`, then «Увійти» as the row.
   - While `/me` is unread, the slot is held empty at the signed-in rows' height, so nothing moves when the answer lands.
   - Legal: «Конфіденційність · Умови» (11 / 14.25, links underlined in `sb-item`), the version on a second line 4 px under it in `sb-label`.
+    - *Amended by wave 49: «Про Quirenote» stands first, and the «·» separators stand 5 from each side in the panel ([about.md](about.md#signed)).*
     - *Overturned by the owner's ruling on #689: both lines take the label role, 11 / 14 ([type.md](type.md#signed)).*
   - On /profile the address row takes the nav row's active state, in the panel, the «Ще» sheet and the dock.
     - *Overturned by wave 48: that state is the glass knob, in the row's own 36 at r9; the dock marks «Ще» ([current-item.md](current-item.md#signed)).*
@@ -273,6 +274,7 @@ The rounds: [step 1, the rail](renders/w39s1.jpeg); [step 2, the line's anatomy]
   - From md up /balances scrolls its rows in their own box, so its end is reachable and the line keeps its place there.
 - **The line (step 2, A3)**, one recipe at every site of this wave:
   - one centred line at 12 / 16 (the small role): «Конфіденційність» · «Умови» · `v` + the `package.json` version, printed as written;
+    - *Amended by wave 49: «Про Quirenote» stands first, and at 320 the line takes a second line in Ukrainian ([about.md](about.md#signed)).*
   - the links in `LEGAL_LINKS` order, underlined at offset 2, `ink` on hover; the «·» separators 8 from each side; all in `muted`;
   - below md each link keeps its 44 hit area (`TAP_44`).
   - **The colour is `muted`, not the panel's `sb-label`.** The line stands on the bare page and the glow, where `sb-label` falls under WCAG 1.4.3's 4.5 : 1 and `muted` clears it, the token the glow's caps were set for (shell.md § Backdrop).

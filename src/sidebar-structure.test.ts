@@ -332,7 +332,7 @@ describe('the head is the lockup with the capital line, and the blob is gone', (
 // THE ACCOUNT IS THE FOOT'S LAST ROW
 // (`docs/superpowers/specs/2026-11-05-layout-refresh/rail-and-account-foot.md` § Signed): the
 // owner ruled the sign-out last, a row in Settings' own recipe, with the address above it. The
-// links line under it carries the privacy and terms links over the version.
+// links line under it carries the About, privacy and terms links over the version.
 describe("the account is the foot's last row", () => {
   it('draws the account rows after Settings and before the version', () => {
     const settings = SIDEBAR.indexOf('to="/settings"');

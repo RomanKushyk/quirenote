@@ -672,7 +672,7 @@ export function useArchiveInstruments(wanted: boolean): {
 }
 
 /** The device's copy of the account's settings sends its changes while the portfolio shell is
- *  mounted, or a legal document (`/privacy`, `/terms`) while signed in: the other pages have no
+ *  mounted, or a page in the legal documents' frame while signed in: the other pages have no
  *  account to send to. */
 export function useSettingsCopy(sending = true): void {
   useEffect(() => (sending ? settingsCopy.start() : undefined), [sending]);

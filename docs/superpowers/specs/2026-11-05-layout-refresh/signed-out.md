@@ -150,6 +150,7 @@ Brief #903. The links line under the card gains the version, in the one recipe w
 ### Signed
 
 - **The line (wave 39's step 2, A3).** The links line under the card becomes «Конфіденційність» · «Умови» · `v` + the `package.json` version, one centred line at 12 / 16 in `muted`, the links underlined at offset 2, `ink` on hover, the «·» separators 8 from each side.
+  - *Amended by wave 49: «Про Quirenote» stands first, and at 320 the line takes a second line in Ukrainian ([about.md](about.md#signed)).*
 - **What holds.** It stays 16 under the card, on every page of this shell: /sign-in and its steps, /apply, /auth/callback, /privacy, /terms, a refused caller's answer, the terms step and the app failure. Under an answer the links keep their new tab and its spoken note. Below md each link keeps its 44 hit area.
 - **The version is text, not a link.**
 

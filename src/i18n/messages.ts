@@ -1448,6 +1448,31 @@ export const en = {
     firstLayer:
       'Quirenote uses your address to review your application and send the invitation, and Cloudflare checks that a person is sending the form. With your application, Quirenote records the language of the page, to write to you in it, and which version of the terms you accepted and when, to keep a record of the agreement with you. Who handles this data, where it is kept and your rights: the [Privacy policy](/privacy).',
   },
+  about: {
+    link: 'About',
+    title: 'About Quirenote',
+    intro: [
+      'Quirenote is an app for keeping track of your own investments. It shows what your portfolio is worth, what it yields and when to expect payouts.',
+      'It is for people who hold Ukrainian domestic government bonds, Inzhur funds and cash in accounts and want to see them in one place.',
+    ],
+    sections: {
+      // The first sentence, `sources`' last and `contact`'s address are the terms'.
+      maker: section(
+        'Who makes it',
+        'Quirenote is provided by Roman Kushyk, a private individual in Ukraine. I made it to keep track of my own portfolio of government bonds and funds.',
+      ),
+      sources: section(
+        'Where the figures come from',
+        'Quirenote computes them from your records and two sources. The hryvnia’s rate to the dollar is the National Bank of Ukraine’s official rate. Prices and payment schedules for assets linked to Inzhur come from the archive Quirenote keeps. A price you entered yourself for a day takes precedence.',
+      ),
+      contact: section(
+        'Get in touch',
+        'If you have a question or something does not work, write to [support@quirenote.com](mailto:support@quirenote.com).',
+      ),
+    },
+    documents: 'Documents',
+    version: (version: string) => `Version ${version}`,
+  },
   // The terms of use (brief #514): the Ukrainian prevails and the English says no
   // more. A section's title is bare, and the page numbers it.
   terms: {
@@ -3094,6 +3119,30 @@ export const uk: Dict = {
     },
     firstLayer:
       'Quirenote використовує адресу, щоб розглянути заявку й надіслати запрошення, а Cloudflare перевіряє, що форму надсилає людина. Разом із заявкою Quirenote записує мову сторінки, щоб писати вам нею, а також яку версію Умов і коли ви прийняли, щоб зберігати запис договору з вами. Хто обробляє ці дані, де їх зберігають і які у вас права — у [Політиці конфіденційності](/privacy).',
+  },
+  about: {
+    link: 'Про Quirenote',
+    title: 'Про Quirenote',
+    intro: [
+      'Quirenote — застосунок для обліку власних інвестицій. Він показує, скільки коштує ваш портфель, яка в нього дохідність і коли чекати виплат.',
+      'Він для тих, хто тримає облігації внутрішньої державної позики, фонди Inzhur і гроші на рахунках та хоче бачити їх в одному місці.',
+    ],
+    sections: {
+      maker: section(
+        'Хто його робить',
+        'Quirenote надає Роман Кушик, фізична особа, Україна. Я зробив його, щоб вести власний портфель ОВДП і фондів.',
+      ),
+      sources: section(
+        'Звідки цифри',
+        'Quirenote рахує їх із ваших записів і двох джерел. Курс гривні до долара — офіційний курс Національного банку України. Ціни й графіки виплат для активів, пов’язаних з Inzhur, він бере з архіву, який веде сам. Ціна, яку ви внесли самі на певний день, має перевагу.',
+      ),
+      contact: section(
+        'Як зв’язатися',
+        'Якщо маєте питання чи щось не працює, пишіть на [support@quirenote.com](mailto:support@quirenote.com).',
+      ),
+    },
+    documents: 'Документи',
+    version: (version: string) => `Версія ${version}`,
   },
   terms: {
     link: 'Умови',

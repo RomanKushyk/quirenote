@@ -4,6 +4,7 @@
 // holds no box (the reminder strip, the coupon-due card, a row past the third), and nothing here
 // can be acted on.
 import { ChartLine, CircleDollarSign, Table } from 'lucide-react';
+import { LegalLine } from '../app/LegalLine';
 import {
   Block,
   Bar,
@@ -439,8 +440,13 @@ export function BalancesPlaceholder() {
       <Card radius={24} className="mb-3.5 p-[22px] max-md:mb-4">
         <Block kind="chart" className="h-[260px] rounded-[6px]" />
       </Card>
-      {/* The legal line's room, which the screen holds between its chart and rows below md. */}
-      {!desktop && <div aria-hidden className="mb-4 h-4" />}
+      {/* The legal line's room, which the screen holds between its chart and rows below md: the line
+          itself, unseen, as at 320 it takes two rows in Ukrainian. */}
+      {!desktop && (
+        <div aria-hidden inert className="invisible mb-4">
+          <LegalLine />
+        </div>
+      )}
       <BalancesTablePlaceholder desktop={desktop} headers={[a.snapshot, a.cash, a.totalUah]} />
     </PlaceholderScreen>
   );

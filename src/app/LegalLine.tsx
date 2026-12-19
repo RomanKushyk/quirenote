@@ -6,16 +6,20 @@ import { useT } from '../i18n/useT';
 import { useScreenLegalLine } from './legal-line';
 import { LEGAL_LINKS } from './legal-links';
 
+// The line breaks after a «·» alone, at 320, and never inside a link (about.md).
 const DOT = (
-  <span aria-hidden className="mx-2">
-    ·
-  </span>
+  <>
+    <span aria-hidden className="mx-2">
+      ·
+    </span>
+    <wbr />
+  </>
 );
 
 /** The legal line, one recipe on every screen (rail-and-account-foot.md § Wave 39, A3): the
- *  privacy notice's and the terms' links, then the version, at the small role in `muted`, which
- *  clears 4.5 : 1 on the bare page where the panel's `sb-label` does not. `notice="tab"` opens the
- *  links beside a page that must stay. */
+ *  links of `LEGAL_LINKS`, then the version, at the small role in `muted`, which clears 4.5 : 1 on
+ *  the bare page where the panel's `sb-label` does not. `notice="tab"` opens the links beside a
+ *  page that must stay. */
 export function LegalLine({
   notice = 'here',
   className = '',
@@ -31,7 +35,7 @@ export function LegalLine({
           <NavLink
             to={to}
             {...(notice === 'tab' && { target: '_blank', rel: 'noopener' })}
-            className={`underline underline-offset-2 transition-control-colors hover:text-ink ${TAP_44}`}
+            className={`whitespace-nowrap underline underline-offset-2 transition-control-colors hover:text-ink ${TAP_44}`}
           >
             {t[document].link}
             {notice === 'tab' && <span className="sr-only"> {t.privacy.newTab}</span>}

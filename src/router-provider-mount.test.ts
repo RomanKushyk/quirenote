@@ -16,6 +16,7 @@ const ROUTER = /^react-router(?:\/|$)/;
 /** Every file that mounts a client router, through the fixture. */
 const MOUNTS = [
   'src/app/Layout.test.tsx',
+  'src/app/about-ways-in.test.tsx',
   'src/app/deletion-gate.test.tsx',
   'src/app/dock-knob.test.tsx',
   'src/app/legal-line.test.tsx',

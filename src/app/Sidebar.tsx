@@ -458,13 +458,14 @@ function PanelFoot({ className, held }: { className: string; held: boolean }) {
 
       <AccountRows />
 
-      {/* The privacy notice's and the terms' links (*Legal documents*), on a line of their own
-            over the version's, which they would not fit beside. Below the breakpoint they carry
-            `TAP_44`, whose overlay reaches 15 past the 14 px line, and «Вийти» or «Увійти» above
-            is drawn 44 with none, so the gap is 15. `sb-label` is the caption rank in here, and
+      {/* The links of `LEGAL_LINKS` (*Legal documents*), on a line of their own over the
+            version's, which they would not fit beside. From md up the «·» stands 5 from each, as
+            at 8 they outgrow the panel's 224 in Ukrainian (about.md). Below the breakpoint they
+            carry `TAP_44`, whose overlay reaches 15 past the 14 px line, and «Вийти» or «Увійти»
+            above is drawn 44 with none, so the gap is 15. `sb-label` is the caption rank in here, and
             its shortfall is recorded rather than repaired: a second grey is a re-mint the palette
             forbids. */}
-      <div className="mt-2.5 flex h-[14px] items-center justify-center gap-2 max-md:mt-[15px]">
+      <div className="mt-2.5 flex h-[14px] items-center justify-center gap-2 whitespace-nowrap max-md:mt-[15px] md:gap-[5px]">
         {LEGAL_LINKS.map(([to, document], i) => (
           <Fragment key={to}>
             {i > 0 && (
