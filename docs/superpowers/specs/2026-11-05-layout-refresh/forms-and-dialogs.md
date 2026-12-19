@@ -289,6 +289,81 @@ The rounds: [step 1, the rule](renders/w44s1.jpeg); [step 2, the place](renders/
   - In the chrome-devtools MCP at 1280 and 360, both themes: the sell form matches the renders, a refused withholding writes nothing, and a taxed sell's record reads its line back.
 - **Not drawn, left to #813 to ask:** the refusal in per-unit («1») mode. The bound reads the total (`packages/core/src/schemas.ts`), while the sentence names «суму» and the field beside it reads «За одиницю, ₴». Every render is in «Σ» mode. (Answered on #813: `navigation-map.md` /transactions, «Утримано податку, ₴».)
 
+## Wave 47: a gift shows its value where the amount stood
+
+Brief on #895. A gift brings units in with no price, and the build values it at the latest price on or before its day (#894). The transaction form leaves the type out of its list. Five steps settled the form and the ledger row on the live screen. #896 builds both; the ledger's half is in [tables.md](tables.md#wave-47-a-gifts-row-and-its-delete-question).
+
+It overturns no signed line. A gift is the first type with no amount, so the amount cell, on every type today, gains an exit.
+
+### Renders
+
+A gift filled in and one refused for its missing units, at 1280 and 360, dark and light.
+
+![A gift filled in and one refused, at 1280 and 360, dark and light](renders/w47f1.jpeg)
+
+The type list open, at 1280 and 360, dark and light.
+
+![The type list with the gift after the reinvest, at 1280 and 360, dark and light](renders/w47f2.jpeg)
+
+A day with no price, at rest and with the hint open, at 1280 and 360, dark and light.
+
+![A gift on a day with no price, at rest and with its hint open, at 1280 and 360, dark and light](renders/w47f3.jpeg)
+
+English: the form, the hint, the ledger and its question, dark at 1280 and light at 360.
+
+![The form, the hint, the ledger and its question in English](renders/w47f5.jpeg)
+
+The rounds: [step 1, the place in the list](renders/w47s1.jpeg); [step 2, the fields](renders/w47s2.jpeg); step 3, a day with no price, its [first round](renders/w47s3.jpeg), its [second](renders/w47s3b.jpeg) and [the hint's wording](renders/w47s3c.jpeg); [step 4, the motion: six moments, Buy → gift above and gift → Buy below, each a pair with M1 on the left](renders/w47s4.jpeg).
+
+### Signed
+
+- **Place (step 1, P2).** «Подарунок» / "Gift" stands after «Реінвестиція» and before «Погашення». The first seven types keep their places.
+- **Fields (step 2, F4).** Date, type, asset, then [Units][Value], then the note. Units keep the column they have on a Buy. The amount, its «Σ / 1» well and the withholding are hidden and cleared, values and errors together.
+- **The value.** Label «Вартість на дату» / "Value on the date", 12/16 in `muted`. Under it the figure is plain text, with no field and no edge: mono body in `ink`, centred on the 36 line of the units field, in ₴ with kopecks: «383,56 ₴» / "₴383.56". It follows the date, the asset and the units as they change. With no asset or no valid units it reads «—», whether or not the day has a price.
+- **The refusal.** The units' own, as on a Buy: the `neg` edge and «Введіть кількість одиниць.» / "Enter the number of units." under the field. The value reads «—» beside it.
+- **A day with no price (step 3, H2 with the owner's icon).** The value's place reads «немає ціни» / "no price" in Manrope body, `muted`, then a 14 px `Info` glyph in `info`, 6 apart. The owner asked for a short line with the text on hover, and for the info icon instead of the warning triangle. The gift can still be saved. An asset created in the same form with no Inzhur link reads the same. A linked one reads «—»: the archive may price it, and the form cannot know before it is saved.
+- **Its hint.** «На цю дату немає ціни. Збережіть подарунок, а потім запишіть котирування на 15.01.2026.» / "No price by this date. Save the gift, then record a quote for 15 Jan 2026.", with the gift's own date. The gift goes first: a quote for a day with no units held is dropped.
+  - It opens on hover after 300 ms, on keyboard focus at once, and on a tap, where there is no hover. A second tap, Escape or leaving closes it.
+  - The whole value cell is the trigger, 36 high and as wide as its column, with the 44 hit area below md.
+  - It wears the rail tooltip's surface (r8, a `field-border` edge, `card`, 12 / 16 at 500, padding 6 / 10), wraps at 240, and stands above the cell, overlapping it by 2, with its right edge on the fields' right edge.
+- **Motion (step 4, M1).** The owner ruled for the form's existing approach, as in wave 44: `Reveal`'s fade and 8 px slide over 300 ms with no height fold. Buy → gift: the amount fades out in place while the value fades in on a row of its own below; when the exit ends the value moves up into column two in one step. Gift → Buy: the value moves down to its own row and fades out while the amount fades in in column two; when the exit ends that row goes in one step. While both stand the form is 73 taller. Every other type follows the same rule: what the new type brings fades in, what it lacks fades out, and the cells take their places in one step when the exits end. A field both types have stays, and the asset enters only from a deposit or a withdrawal. The global reduced-motion kill-switch makes all of it instant.
+- **Tokens.** `ink`, `muted`, `neg`, `info`, `card`, `field-border`, `page`, and the focus ring's `accent`. No new token.
+
+### Rejected
+
+- **Step 1.**
+  - P1, after «Купівля» and «Продаж»: a rare type would stand third and push «Поповнення» and the rest down.
+  - P3, last: it stands after «Погашення», which it has nothing to do with.
+- **Step 2.**
+  - F1, the units alone across the row: nothing says where the amount went.
+  - F2, a fixed line «Вартість — за котируванням на дату подарунка.» under the units: it explains the value without showing it, and the form grows by 13.
+  - F3, the computed value in a line under the units: the same figure, smaller, 13 taller.
+- **Step 3.**
+  - First round: N1, «—» alone, gives no reason. N2, «—» and the hint's text as a line under the row, makes the form 29 taller. N3, «немає ціни» alone, gives no way to mend it.
+  - Second round, drawn with the `warn` triangle and the first wording: H1, «—» and the glyph, keeps the reason inside the hint. H3, «—» with the hint and no glyph, shows no sign that a hint exists.
+  - The hint's first wording, «Запишіть котирування на 15.01.2026, і вартість з’явиться.»: followed before the gift is saved, it stores nothing when the gift is the asset's first. K2, the signed wording with «, і вартість з’явиться» kept: a line taller for a result the user can see.
+- **Step 4.** M2, the amount and the value fading through each other in column two, with no extra height: the owner kept the form's existing approach.
+
+### Settled by research
+
+- **No price is asked for.** TradingView's Reward asks for none: "Reward transactions add assets to your portfolio at zero cost — for example, gifted shares or employer stock rewards." Navexa records a gift as a buy at "the market value per share on that date", which is the figure this form computes.
+- **The list groups by relation.** Microsoft's drop-down guideline: "Sort list items in a logical order, such as grouping highly related options together, placing most common options first, or using alphabetical order." It asks for the alphabet only at 12 items or more; this list has nine.
+- **The value is text, not a disabled field.** The NSW Design System: "Render fields only when users can edit them, and present read-only information as plain text." Ghostfolio's form shows its computed total as a value beside its inputs.
+- **The reason stays outside the hint.** NN/g: "Don’t use tooltips for information that is vital to task completion", and tooltips "are not normally available on touchscreens". So «немає ціни» is always readable and a tap opens the rest.
+- **The hint's behaviour.** WCAG 2.2's 1.4.13 asks that content shown on hover or focus be dismissible, hoverable and persistent.
+
+### Implementation checks
+
+- #896:
+  - **The API gains the price.** `GET /view/day`'s answer (`DayQuotes`) carries positions' values and no unit price. It gains each asset's price on or before the day, from either source, as `valuedGifts` reads it. An asset with none has no entry, which is «немає ціни». `/view`'s `today` is the same type and serves the form's default date, so it gains the price too.
+  - **The archive read widens with it.** `archiveSpan` (`packages/core/src/view/serve.ts`) starts 7 days before the first stored row and is empty on an empty ledger. For a first gift, or one dated before that window, a linked asset would read «немає ціни» and show a value once saved. The span must also cover the day asked for and the lookback before it.
+  - **A failed or pending read never reaches the typed form.** `useDayQuotes` throws a failed first read to the screen's boundary, which would take the form with it. While the day is read, or if the read fails, the value is «—», never «немає ціни».
+  - **The leaving value holds its figure.** In the step 4 stills it drops to «—» as it leaves; that is the harness's, not the design's.
+  - **`Tooltip.tsx` does not do this today.** It is one line (`whitespace-nowrap`), its text is `aria-hidden`, and Radix ignores a touch pointer and closes on a press. This hint wraps, is the cell's description, and opens on a tap.
+  - `TYPE_ORDER` in `TransactionPanel.tsx` gains the gift. The amount cell, a plain `div`, gains a `Reveal`.
+  - Measured on the renders, for `navigation-map.md`: the gift form is 311 at 1280 and 315 at 360 (a Buy is 329 and 333), with or without a price, and 340 and 344 refused. Mid-change it is 384 from a gift to a deposit, 402 back, and 475 from a payout or a sell. The hint is 240 × 61, 45 in English. The list of nine fits at 1280 × 900 and at 360 × 800.
+  - In the chrome-devtools MCP at 1280 and 360, both themes: the form matches the renders, and the hint opens by pointer, by keyboard and by tap.
+
 ## Перенесено
 
 Rules that no code, test or decision records: of the re-authentication and deletion dialogs on /profile, the asset and transaction forms and their field edges, Settings with its appearance, its Data card with the import's drop zone, and the import dialog, and the targets on /allocation.

@@ -112,6 +112,42 @@ Today's one-line ledger at 360, for comparison: its labels are cut.
 
 - Not decided here: sorting, filtering and search; the Користувачі table (#541); the implementation.
 
+## Wave 47: a gift's row and its delete question
+
+Brief on #895; the form's half is in [forms-and-dialogs.md](forms-and-dialogs.md#wave-47-a-gift-shows-its-value-where-the-amount-stood), and #896 builds both. A gift is stored with no amount, so its row reads «—» and its delete question «Видалити — від 27.07?». It overturns no signed line: the columns, the 36 px rows and the two lines at 360 stand.
+
+### Renders
+
+A gift with a price and one without, and the question, at 1280 and 360, dark and light.
+
+![A gift's ledger rows and its delete question, at 1280 and 360, dark and light](renders/w47f4.jpeg)
+
+The rounds, step 5: [the row](renders/w47s5.jpeg) and [the question](renders/w47s6.jpeg). English is in [the form's frame](renders/w47f5.jpeg).
+
+### Signed
+
+- **The row (step 5, L2).** The amount's place shows the gift's value on its day, the figure the form showed: «383,56» at md and up, «383,56 ₴» / "₴383.56" in line 2 at 360. It is mono in `muted` at the regular weight, where an amount is `ink` and bold, because it is a valuation and no money moved. With no price by the day it is «—», in the same `muted`.
+- **The question (step 5, Q1).** It names the units where the others name the amount: «Видалити 35 од. від 27.07?» / "Delete 35 units of 27 Jul?", "1 unit" for one. At 360 its end is cut as every type's is, and the count stays in view.
+- **Tokens.** `ink` and `muted`. No new token.
+
+### Rejected
+
+- **L1, «—» as built:** the ledger never says what the gift was worth.
+- **L3, no amount at all:** an empty cell in a column of figures reads as missing data.
+- **Q2, «Видалити подарунок від 27.07?» / "Delete the gift of 27 Jul?":** two gifts of one day read the same.
+
+### Settled by research
+
+- **A row of units received shows their worth.** Wealthfolio's activity list derives units × unit price for a securities transfer (`calculateActivityValue` in `activity-utils.ts`), and keeps it out of the cash ledger, where the same row moves nothing but its fee.
+- **The question names what goes.** NN/g: a confirmation must restate the request "with specific information that allows users to understand the effects of their action."
+
+### Implementation checks
+
+- #896:
+  - **The API gains the value.** `GET /view` serves rows as stored, so a gift arrives with no amount. Its value is served beside the rows, never written into them: an `amount` on a gift is refused by the schema, and an export reads the rows.
+  - Regular weight is also how a row dated ahead reads (`TransactionPanel.tsx`, `amount`). A gift's is regular always, so for a gift dated ahead the chip is the one cue.
+  - Measured on the renders, for `navigation-map.md`: a gift's record is 36 at 1280 and 60 at 360, and 54 and 78 with a note.
+
 ## Перенесено
 
 Rules that no code, test or decision records: of the ledger on /transactions with its rows dated ahead and its withholding line, the record card below md, and Щоденні котирування.
