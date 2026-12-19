@@ -1,19 +1,24 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildSeedSnapshots, SEED_ASSETS, SEED_TRANSACTIONS } from '../seed';
-import { netDeposits } from '../derive';
+import { headlineTotalAsOf, incomeReceivedNet, netDeposits } from '../derive';
 import { PERIOD_OPTIONS } from '../period';
 import type { Asset, Transaction } from '../types';
+import { rebuildSnapshots, type PriceRow } from '../valuation';
+import { xirr, type CashFlow } from '../xirr';
+import type { ClockInput, LedgerInput } from './input';
 import {
   mostUnderweightAsset,
   nextPayoutRows,
   overviewView,
+  type OverviewView,
+  type ReturnPoint,
   totalReturnKpi,
   totalReturnKpiIn,
   portfolioXirrIn,
   netResultIn,
 } from './overview';
-import { OFF_LIST_INPUT, PUBLISHED_INPUT, TEST_LEDGERS } from './test-ledgers';
+import { asPriceRows, OFF_LIST_INPUT, PUBLISHED_INPUT, TEST_LEDGERS } from './test-ledgers';
 import { yieldView } from './yield';
 
 const TOTAL = 149016.36;
@@ -599,5 +604,410 @@ describe("the capital card counts a taxed sell net, as /yield's capital column d
     expect(rows.every((r) => r.deltaTotal !== undefined && r.invested !== undefined)).toBe(true);
     const capital = rows.reduce((sum, r) => sum + r.deltaTotal! * r.invested!, 0);
     expect(netResultIn(snaps, transactions, undefined).uah).toBeCloseTo(capital, 6);
+  });
+});
+
+// A position held on a period's eve that no quote values there joins the period at its first quote
+// inside it, and only what it moves after counts. Ledgers are rebuilt as the server does.
+type Ledger = LedgerInput & ClockInput;
+
+const SERVER_DAY = '2026-07-28';
+const LATE = 'late';
+const SEED_PRICES = asPriceRows(buildSeedSnapshots(), SEED_TRANSACTIONS)!;
+const FIRST_QUOTE = '2026-06-30';
+// The late fund's per-unit move from its first quote to its second.
+const STEP = 1028.15 - 1020;
+
+const quote = (asOf: string, price: number): PriceRow => ({ assetId: LATE, asOf, price });
+const QUOTES = [quote(FIRST_QUOTE, 1020), quote('2026-07-27', 1028.15)];
+
+// A deposit and a same-day buy of equal amount: free cash stays where it was and the fund is held.
+const funding = (key: string, date: string, amount: number, quantity: number): Transaction[] => [
+  { id: `d-${key}`, date, type: 'deposit', assetId: '', amount },
+  { id: `b-${key}`, date, type: 'buy', assetId: LATE, amount, quantity },
+];
+const HELD = funding('held', '2026-06-20', 5000, 5);
+
+const lateFund = (firstPurchase: string): Asset => ({
+  ...SEED_ASSETS[1],
+  id: LATE,
+  name: 'Late fund',
+  code: 'LT',
+  yieldType: 'capitalization',
+  payoutSchedule: 'none',
+  targetPct: 0,
+  firstPurchase,
+});
+
+function ledgerOf(rows: Transaction[], prices: PriceRow[]): Ledger {
+  const own = rows.filter((t) => t.assetId === LATE).map((t) => t.date);
+  const assets = own.length === 0 ? SEED_ASSETS : [...SEED_ASSETS, lateFund(own.sort()[0])];
+  const transactions = [...SEED_TRANSACTIONS, ...rows];
+  const user = [...SEED_PRICES, ...prices];
+  const snapshots = rebuildSnapshots(assets, transactions, { user, archive: [] }, SERVER_DAY);
+  return { assets, snapshots, transactions, today: SERVER_DAY };
+}
+
+const month = (l: Ledger): OverviewView => overviewView({ ...l, period: '1m' });
+const seedMonth = month(ledgerOf([], []));
+
+const seriesOf = (v: OverviewView): ReturnPoint[] => {
+  expect(v.returnSeries, 'a series is served').not.toBeNull();
+  return v.returnSeries!;
+};
+
+// Every point through `upTo` is the seed's of the same day, both layers lifted by `lift(day)`.
+function expectSeedSeries(
+  v: OverviewView,
+  upTo: string,
+  lift: (day: string) => number = () => 0,
+): void {
+  const seed = new Map(seriesOf(seedMonth).map((p) => [p.date, p]));
+  const points = seriesOf(v).filter((p) => p.date <= upTo);
+  expect(points.length, 'points compared').toBeGreaterThan(3);
+  for (const p of points) {
+    const s = seed.get(p.date);
+    expect(s, `${p.date} is a seed day`).toBeDefined();
+    expect(p.netReturn, `${p.date} net return`).toBeCloseTo(s!.netReturn + lift(p.date), 2);
+    expect(p.income, `${p.date} income`).toBeCloseTo(s!.income + lift(p.date), 2);
+  }
+}
+
+// The net return is the capital gain up to the day plus the income after tax, and the close is the
+// printed figure: the same identity overview-series.test.ts holds every ledger to.
+function expectIdentity(l: Ledger, v: OverviewView): void {
+  const w = v.window!;
+  const series = seriesOf(v);
+  for (const p of series.slice(1, -1)) {
+    const txs = l.transactions.filter((t) => t.date <= p.date);
+    const gain = netResultIn(
+      l.snapshots.filter((s) => s.date <= p.date),
+      txs,
+      { from: w.from, to: p.date, clamped: false },
+    ).uah!;
+    const income = incomeReceivedNet(txs.filter((t) => t.date >= w.from)).total;
+    expect(p.netReturn, `${p.date} net return`).toBeCloseTo(gain + income, 2);
+    expect(p.income, `${p.date} income`).toBeCloseTo(income, 2);
+  }
+  const last = series.at(-1)!;
+  expect(last.netReturn, 'the last point is the printed figure').toBeCloseTo(v.totalReturn.uah!, 2);
+  expect(last.income, 'the last point’s income is the tile’s').toBeCloseTo(v.incomeNet.total, 2);
+  expect(last.netReturn, 'the last point is the gain plus the income').toBeCloseTo(
+    v.net.uah! + v.incomeNet.total,
+    2,
+  );
+}
+
+describe('the seed alone over «1 місяць», which every case below is read against', () => {
+  it('reads 1721.37 and 1021.01, a day change of 72.74, from 27.06 to 27.07', () => {
+    expect(seedMonth.window).toMatchObject({ from: '2026-06-27', to: '2026-07-27' });
+    expect(seedMonth.totalReturn.uah!).toBeCloseTo(1721.37, 2);
+    expect(seedMonth.net.uah!).toBeCloseTo(1021.01, 2);
+    expect(seedMonth.dayChange!.uah).toBeCloseTo(72.74, 2);
+  });
+});
+
+describe('a position held on the eve, unquoted there and first quoted inside the period', () => {
+  const ledger = ledgerOf(HELD, QUOTES);
+  const v = month(ledger);
+  const move = 5 * STEP;
+  // Its five units at the first quote.
+  const joined = 5 * 1020;
+
+  it('adds to the net return only what it moved after its first quote', () => {
+    expect(v.totalReturn.uah!).toBeCloseTo(1762.12, 2);
+    expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + move, 2);
+  });
+
+  it('adds to the capital gain only what it moved after its first quote', () => {
+    expect(v.net.uah!).toBeCloseTo(1061.76, 2);
+    expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + move, 2);
+  });
+
+  it('measures both percentages against the seed’s capital plus its value at the first quote', () => {
+    const returnBasis = seedMonth.totalReturn.uah! / seedMonth.totalReturn.roi!;
+    const gainBasis = seedMonth.net.uah! / seedMonth.net.pct!;
+    expect(v.totalReturn.roi!).toBeCloseTo(
+      (seedMonth.totalReturn.uah! + move) / (returnBasis + joined),
+      6,
+    );
+    expect(v.net.pct!).toBeCloseTo((seedMonth.net.uah! + move) / (gainBasis + joined), 6);
+  });
+
+  it('leaves «Від початку» at 9539.02, the position having been bought inside it', () => {
+    const all = overviewView({ ...ledger, period: 'all' });
+    expect(all.totalReturn.uah!).toBeCloseTo(9539.02, 2);
+  });
+
+  it('leaves the day change at the seed’s plus the move of the last day', () => {
+    expect(v.dayChange!.uah).toBeCloseTo(seedMonth.dayChange!.uah + move, 2);
+  });
+
+  it('does not step the chart on 30.06, and keeps it the seed’s until the second quote', () => {
+    expectSeedSeries(v, '2026-07-26');
+    expect(seriesOf(v).at(-1)!.netReturn).toBeCloseTo(
+      seriesOf(seedMonth).at(-1)!.netReturn + move,
+      2,
+    );
+  });
+
+  it('keeps net return equal to capital gain plus income after tax at every point', () => {
+    expectIdentity(ledger, v);
+  });
+});
+
+describe('a first quote on the window’s first day', () => {
+  const v = month(ledgerOf(HELD, [quote('2026-06-27', 1015), quote('2026-07-27', 1028.15)]));
+  const move = 5 * (1028.15 - 1015);
+
+  it('adds to the net return only the move after it', () => {
+    expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + move, 2);
+  });
+
+  it('adds to the capital gain only the move after it', () => {
+    expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + move, 2);
+  });
+
+  it('keeps the chart the seed’s until the second quote', () => {
+    expectSeedSeries(v, '2026-07-26');
+  });
+});
+
+describe('a first quote inside the last 14 days', () => {
+  const held = funding('b', '2026-05-10', 1000, 100);
+  const v = month(ledgerOf(held, [quote('2026-07-20', 10.8), quote('2026-07-27', 10.9)]));
+  const move = 100 * (10.9 - 10.8);
+
+  it('leaves that day’s bar and its chart point the seed’s', () => {
+    const seed = new Map(seedMonth.dailyChanges.map((c) => [c.date, c.change]));
+    const bar = v.dailyChanges.find((c) => c.date === '2026-07-20');
+    expect(bar, 'the 20.07 bar').toBeDefined();
+    expect(bar!.change).toBeCloseTo(seed.get('2026-07-20')!, 2);
+    const point = seriesOf(v).find((p) => p.date === '2026-07-20')!;
+    expect(point.netReturn).toBeCloseTo(
+      seriesOf(seedMonth).find((p) => p.date === '2026-07-20')!.netReturn,
+      2,
+    );
+  });
+
+  it('leaves every bar before the second quote the seed’s, and the last one lifted by the move', () => {
+    expect(v.dailyChanges.map((c) => c.date)).toEqual(seedMonth.dailyChanges.map((c) => c.date));
+    v.dailyChanges.forEach((c, i) => {
+      const seed = seedMonth.dailyChanges[i].change;
+      const expected = i === v.dailyChanges.length - 1 ? seed + move : seed;
+      expect(c.change, c.date).toBeCloseTo(expected, 2);
+    });
+  });
+
+  it('adds to the net return only the move after the first quote', () => {
+    expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + move, 2);
+  });
+
+  it('adds to the capital gain only the move after the first quote', () => {
+    expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + move, 2);
+  });
+});
+
+describe('a first quote on the period’s last day', () => {
+  const ledger = ledgerOf(funding('c', '2026-05-10', 1000, 100), [quote('2026-07-27', 10.9)]);
+  const v = month(ledger);
+
+  it('adds nothing to the net return', () => {
+    expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah!, 2);
+  });
+
+  it('adds nothing to the capital gain', () => {
+    expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah!, 2);
+  });
+
+  it('adds nothing to the day’s change or its bar', () => {
+    expect(v.dayChange!.uah).toBeCloseTo(seedMonth.dayChange!.uah, 2);
+    expect(v.dailyChanges.at(-1)!.change).toBeCloseTo(seedMonth.dailyChanges.at(-1)!.change, 2);
+  });
+
+  it('leaves the whole chart the seed’s, its last point included', () => {
+    expectSeedSeries(v, '2026-07-27');
+  });
+});
+
+describe('the XIRR over a late position', () => {
+  const ledger = ledgerOf(HELD, QUOTES);
+  const external = SEED_TRANSACTIONS.filter(
+    (t) =>
+      t.date >= '2026-06-27' &&
+      t.date <= '2026-07-27' &&
+      (t.type === 'deposit' || t.type === 'withdrawal'),
+  ).map((t): CashFlow => ({ date: t.date, amount: t.type === 'deposit' ? -t.amount : t.amount }));
+  // The position's value at its first quote comes in on the day given.
+  const flows = (joinedOn: string): CashFlow[] => [
+    {
+      date: '2026-06-27',
+      amount: -headlineTotalAsOf(ledger.snapshots, ledger.transactions, '2026-06-26'),
+    },
+    ...external,
+    { date: joinedOn, amount: -5 * 1020 },
+    {
+      date: '2026-07-27',
+      amount: headlineTotalAsOf(ledger.snapshots, ledger.transactions, '2026-07-27'),
+    },
+  ];
+
+  it('takes the position in at its first quote, on that day, as /yield’s row does', () => {
+    const expected = xirr(flows(FIRST_QUOTE))!;
+    expect(expected).toBeCloseTo(0.1507, 3);
+    expect(month(ledger).portfolioXirr!).toBeCloseTo(expected, 8);
+  });
+
+  it('is told apart by these flows from the day after the first quote', () => {
+    // The two dates must give different rates, or the test above could not tell them apart.
+    expect(Math.abs(xirr(flows('2026-07-01'))! - xirr(flows(FIRST_QUOTE))!)).toBeGreaterThan(1e-4);
+  });
+});
+
+describe('another buy of the late position inside the period, before its first quote', () => {
+  const ledger = ledgerOf([...HELD, ...funding('top', '2026-06-28', 2000, 2)], QUOTES);
+  const v = month(ledger);
+  // Seven units stand at the first quote, so seven move after it.
+  const move = 7 * STEP;
+
+  it('neither dips the chart when bought nor lifts it at the first quote', () => {
+    expectSeedSeries(v, '2026-07-26');
+  });
+
+  it('adds to the net return only the move of all seven units', () => {
+    expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + move, 2);
+  });
+
+  it('adds to the capital gain only the move of all seven units', () => {
+    expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + move, 2);
+  });
+
+  it('ends the chart on the printed figure, and net return is gain plus income at every point', () => {
+    expectIdentity(ledger, v);
+  });
+});
+
+describe('a payout from the late position before its first quote', () => {
+  const payout: Transaction = {
+    id: 'p-late',
+    date: '2026-06-28',
+    type: 'dividend_accrual',
+    assetId: LATE,
+    amount: 100,
+    taxWithheld: 10,
+  };
+  const ledger = ledgerOf([...HELD, payout], QUOTES);
+  const v = month(ledger);
+
+  it('counts as income: the income tile rises by its 90 after tax', () => {
+    expect(v.incomeNet.total).toBeCloseTo(seedMonth.incomeNet.total + 90, 2);
+  });
+
+  it('raises the net return by those 90 on top of the move after the first quote', () => {
+    expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + 5 * STEP + 90, 2);
+  });
+
+  it('leaves the capital gain at the move after the first quote', () => {
+    expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + 5 * STEP, 2);
+  });
+
+  it('lifts both layers of the chart by those 90 from its day, and no more', () => {
+    expectSeedSeries(v, '2026-07-26', (day) => (day >= payout.date ? 90 : 0));
+  });
+
+  it('ends the chart on the printed figure, and net return is gain plus income at every point', () => {
+    expectIdentity(ledger, v);
+  });
+});
+
+describe('a part sale of the late position before its first quote', () => {
+  const sale: Transaction = {
+    id: 's-late',
+    date: '2026-06-28',
+    type: 'sell',
+    assetId: LATE,
+    amount: 2100,
+    quantity: 2,
+    taxWithheld: 20,
+  };
+  const ledger = ledgerOf([...HELD, sale], QUOTES);
+  const v = month(ledger);
+  // The three units left, at the first quote and on their move after it.
+  const joined = 3 * 1020;
+  const move = 3 * STEP;
+
+  it('adds to the net return only the move of the units left', () => {
+    expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + move, 2);
+  });
+
+  it('adds to the capital gain only the move of the units left', () => {
+    expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + move, 2);
+  });
+
+  it('measures the capital gain against the seed’s capital plus the units left at the first quote', () => {
+    const gainBasis = seedMonth.net.uah! / seedMonth.net.pct!;
+    expect(v.net.pct!).toBeCloseTo((seedMonth.net.uah! + move) / (gainBasis + joined), 6);
+  });
+
+  it('keeps the chart the seed’s until the second quote, the sale neither dipping nor lifting it', () => {
+    expectSeedSeries(v, '2026-07-26');
+  });
+
+  it('keeps net return equal to capital gain plus income after tax at every point', () => {
+    expectIdentity(ledger, v);
+  });
+});
+
+describe('a position held on the eve and never quoted', () => {
+  const sellOut: Transaction = {
+    id: 'out',
+    date: '2026-07-05',
+    type: 'sell',
+    assetId: LATE,
+    amount: 5200,
+    quantity: 5,
+  };
+  describe.each([
+    ['topped up inside the period', funding('top', '2026-06-28', 2000, 2)],
+    ['sold out inside the period', [sellOut]],
+  ])('%s', (_, rows) => {
+    const v = month(ledgerOf([...HELD, ...rows], []));
+
+    it('adds nothing to the net return', () => {
+      expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah!, 2);
+    });
+
+    it('adds nothing to the capital gain', () => {
+      expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah!, 2);
+    });
+
+    it('leaves the whole chart the seed’s', () => {
+      expectSeedSeries(v, '2026-07-27');
+    });
+  });
+});
+
+describe('a position held on the eve whose units the ledger cannot count', () => {
+  // No quantity on its first buy, so no day of the rebuilt series values it.
+  const uncounted = HELD.map((t) => ({ ...t, quantity: undefined }));
+  const v = month(ledgerOf([...uncounted, ...funding('top', '2026-06-28', 2000, 2)], QUOTES));
+
+  it('adds nothing to the net return or the capital gain when topped up', () => {
+    expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah!, 2);
+    expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah!, 2);
+  });
+});
+
+describe('a position quoted on the eve is not late', () => {
+  // 22.06 is before the window, so the 26.06 snapshot carries its quote onto the eve.
+  const v = month(ledgerOf(HELD, [quote('2026-06-22', 1010), quote('2026-07-27', 1028.15)]));
+  const move = 5 * (1028.15 - 1010);
+
+  it('counts in the net return the whole move since its last quote before the window', () => {
+    expect(v.totalReturn.uah!).toBeCloseTo(seedMonth.totalReturn.uah! + move, 2);
+  });
+
+  it('counts in the capital gain the whole move since its last quote before the window', () => {
+    expect(v.net.uah!).toBeCloseTo(seedMonth.net.uah! + move, 2);
   });
 });

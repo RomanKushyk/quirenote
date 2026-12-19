@@ -118,8 +118,31 @@ export function windowedBasisByAsset(
   return { open, basis, from };
 }
 
-// A snapshot's own quote, on a day the ledger holds units or cannot count them: a carried one may value
-// units since sold, and the window's last day leaves the position no day of its own.
+/** Each id's first own quote in `snapshots`, on a day the ledger holds units or cannot count them: a
+ *  carried one may value units since sold. One never quoted so has no entry. */
+export function firstQuotes(
+  ids: Iterable<string>,
+  snapshots: Snapshot[],
+  transactions: Transaction[],
+): Map<string, { date: string; value: number }> {
+  const missing = new Set(ids);
+  const out = new Map<string, { date: string; value: number }>();
+  for (const s of [...snapshots].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (missing.size === 0) break;
+    let units: Record<string, number | undefined> | undefined;
+    for (const id of missing) {
+      const value = Object.hasOwn(s.quotes, id) ? s.quotes[id] : undefined;
+      if (value === undefined) continue;
+      units ??= ledgerUnits(transactions, s.date).units;
+      if (holdsNone(units[id])) continue;
+      out.set(id, { date: s.date, value });
+      missing.delete(id);
+    }
+  }
+  return out;
+}
+
+// The window's last day leaves a position no day of its own, so a first quote there opens nothing.
 function startLate(
   assets: Asset[],
   snapshots: Snapshot[],
@@ -128,22 +151,11 @@ function startLate(
   open: Record<string, number>,
   from: Record<string, string>,
 ): void {
-  const missing = new Set(assets.filter(({ id }) => !Object.hasOwn(open, id)).map(({ id }) => id));
-  const days = snapshots
-    .filter((s) => s.date >= w.from && s.date < w.to)
-    .sort((a, b) => a.date.localeCompare(b.date));
-  for (const s of days) {
-    if (missing.size === 0) return;
-    let units: Record<string, number | undefined> | undefined;
-    for (const id of missing) {
-      const quote = Object.hasOwn(s.quotes, id) ? s.quotes[id] : undefined;
-      if (quote === undefined) continue;
-      units ??= ledgerUnits(transactions, s.date).units;
-      if (holdsNone(units[id])) continue;
-      open[id] = quote;
-      from[id] = addDays(s.date, 1);
-      missing.delete(id);
-    }
+  const missing = assets.filter(({ id }) => !Object.hasOwn(open, id)).map(({ id }) => id);
+  const days = snapshots.filter((s) => s.date >= w.from && s.date < w.to);
+  for (const [id, { date, value }] of firstQuotes(missing, days, transactions)) {
+    open[id] = value;
+    from[id] = addDays(date, 1);
   }
 }
 

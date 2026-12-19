@@ -12,6 +12,8 @@ import {
   heldQuotesAsOf,
   heldValueOf,
   heldValues,
+  holdsNone,
+  ledgerUnits,
   reinvestedTotal,
   shareTotal,
   soldNet,
@@ -26,11 +28,12 @@ import {
   sharePct,
   topUpAmount,
   usableTotal,
+  valuedQuotes,
 } from '../derive';
-import type { Asset, Snapshot, Transaction } from '../types';
+import { movesPosition, type Asset, type Snapshot, type Transaction } from '../types';
 import type { ClockInput, LedgerInput, PaymentDatesInput, PeriodInput } from './input';
 import { windowView } from './window';
-import { xirrIsExtrapolatedIn, yieldTableRowsIn } from './yield';
+import { firstQuotes, xirrIsExtrapolatedIn, yieldTableRowsIn } from './yield';
 
 export interface UnderweightResult {
   asset: Asset;
@@ -91,6 +94,73 @@ function closeOf(snapshots: Snapshot[], transactions: Transaction[], w: PeriodWi
   return headlineTotalAsOf(valued, transactions);
 }
 
+interface LateStarts {
+  /** The positions' values at their first quotes inside the window. */
+  opened: number;
+  /** Their trades up to those quotes, or all of them where no quote comes. */
+  trades: Set<Transaction>;
+  /** Both as external capital on their own days: a value in, a trade's cash across. */
+  flows: Transaction[];
+}
+
+/** A position held on the eve that no quote values there is outside the portfolio until its first
+ *  quote inside the window, so only its later moves count. *Metric families and windows* */
+function lateStartsIn(
+  snapshots: Snapshot[],
+  transactions: Transaction[],
+  w: PeriodWindow | undefined,
+): LateStarts {
+  if (w === undefined) return { opened: 0, trades: new Set(), flows: [] };
+  const eve = dayBefore(w.from);
+  const { units, incomplete } = ledgerUnits(transactions, eve);
+  const valued = valuedQuotes(snapshots, transactions, eve);
+  const late = new Set(
+    [...Object.keys(units).filter((id) => !holdsNone(units[id])), ...incomplete].filter(
+      (id) => !Object.hasOwn(valued, id),
+    ),
+  );
+  const first = firstQuotes(
+    late,
+    snapshots.filter((s) => s.date >= w.from && s.date <= w.to),
+    transactions,
+  );
+  const trades = transactionsFrom(transactions, w.from).filter((t) => {
+    const joined = first.get(t.assetId)?.date;
+    return (
+      late.has(t.assetId) && movesPosition(t.type) && (joined === undefined || t.date <= joined)
+    );
+  });
+  const flow = (id: string, date: string, amount: number): Transaction => ({
+    id,
+    date,
+    type: 'deposit',
+    assetId: '',
+    amount,
+  });
+  return {
+    opened: [...first.values()].reduce((sum, q) => sum + q.value, 0),
+    trades: new Set(trades),
+    flows: [
+      ...[...first].map(([id, { date, value }]) => flow(`__late-${id}`, date, value)),
+      // The trade's signed cash: a buy takes capital out, a sale brings it back net of tax.
+      ...trades.map((t) => flow(`__late-${t.id}`, t.date, freeCashFromLedger([t]))),
+    ],
+  };
+}
+
+// The window's rows with its late starts as external flows, for what is measured at the
+// portfolio's edge.
+function insideOf(
+  snapshots: Snapshot[],
+  transactions: Transaction[],
+  w: PeriodWindow | undefined,
+): Transaction[] {
+  return [
+    ...transactionsFromWindow(transactions, w),
+    ...lateStartsIn(snapshots, transactions, w).flows,
+  ];
+}
+
 // The total less the opening total, less the external capital that came in since.
 function netReturnOf(close: number, open: number, inside: Transaction[]): number {
   return close - open - netDeposits(inside);
@@ -112,7 +182,7 @@ export function returnSeriesIn(
 ): ReturnPoint[] | null {
   if (w === undefined || !hasBaseline(snapshots, transactions, w)) return null;
   const open = headlineTotalAsOf(snapshots, transactions, dayBefore(w.from));
-  const inside = transactionsFrom(transactions, w.from);
+  const inside = insideOf(snapshots, transactions, w);
   const point = (date: string, close: number, rows: Transaction[]): ReturnPoint => ({
     date,
     netReturn: round2(netReturnOf(close, open, rows)),
@@ -195,7 +265,7 @@ export function totalReturnKpiIn(
   // the comparison is absent and the figure is an em dash, never zero.
   if (w !== undefined && !hasBaseline(snapshots, transactions, w)) return { uah: null, roi: null };
   const open = w === undefined ? 0 : headlineTotalAsOf(snapshots, transactions, dayBefore(w.from));
-  const inside = w === undefined ? transactions : transactionsFrom(transactions, w.from);
+  const inside = insideOf(snapshots, transactions, w);
   const deposits = netDeposits(inside);
   const basis = open + deposits;
   // COMPUTED HERE RATHER THAN THROUGH `globalRoi`, which already subtracts its own
@@ -226,8 +296,9 @@ export function netResultIn(
   const close = sum(heldQuotesAsOf(valued, transactions));
   const open =
     w === undefined ? 0 : sum(heldQuotesAsOf(snapshots, transactions, dayBefore(w.from)));
-  const inside = w === undefined ? transactions : transactionsFrom(transactions, w.from);
-  const basis = open + sum(investedByAsset(inside));
+  const late = lateStartsIn(snapshots, transactions, w);
+  const inside = transactionsFromWindow(transactions, w).filter((t) => !late.trades.has(t));
+  const basis = open + late.opened + sum(investedByAsset(inside));
   const uah = close + soldNet(inside) - basis;
   return { uah, pct: basis === 0 ? 0 : uah / basis };
 }
@@ -249,7 +320,7 @@ export function portfolioXirrIn(
   }
   if (!hasBaseline(snapshots, transactions, w)) return null;
   const open = headlineTotalAsOf(snapshots, transactions, dayBefore(w.from));
-  const inside = transactionsFrom(transactions, w.from);
+  const inside = insideOf(snapshots, transactions, w);
   const opening: Transaction[] =
     open > 0
       ? [

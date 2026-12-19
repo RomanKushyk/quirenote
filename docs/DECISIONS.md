@@ -365,7 +365,12 @@ a point rather than off the last value before it. Where the rule below leaves a 
 it late: its window opens the day after the first snapshot inside the window, before its last day,
 to quote it while the ledger holds units of it, or cannot count them, its opening is that quote, and
 its row, its line and its short-basis mark start there; one no such snapshot quotes keeps its basis,
-its row and its line absent over the window. Units are `Σ quantity deltas` over the
+its row and its line absent over the window. Overview's net return, its series, its XIRR and its
+capital gain start such a position late too: held on the eve and unvalued there, it is outside the
+portfolio until its first quote inside the window, so it comes in as external capital at that quote's
+value on that quote's own day, the last day included, and adds only what it moves after; its trades up
+to then cross the same edge on their own days, all of them where no quote comes, so a buy or a sale of
+it moves neither figure, while a payout from it is income from its day. Units are `Σ quantity deltas` over the
 ledger, never a stored total, each
 quantity counted as a whole number of 1e-8 units; a position's value counts at a date only while
 the ledger holds units of it then, on its last quote's own day, and on the
@@ -419,7 +424,8 @@ day because the change is valued from it: Ghostfolio subtracts its range's first
 point, and Portfolio Performance starts a period at the end of its first day. External flows are
 not performance (GIPS Handbook 1.A.35), so a deposit or a buy moves neither of its layers. A late start reads its opening off a price
 the store holds, as Morningstar starts a fund's return at its first priced month and MSCI includes a
-security at its first close: a later price carried back, or the purchase price, values a day no
+security at its first close, and Portfolio Performance counts a security delivered in as a cash flow
+beside the deposits: a later price carried back, or the purchase price, values a day no
 observation covers, and leaving out a position held throughout drops it from a period it was in. Capital gain is realized plus unrealized,
 and the unrealized half is measured only on what is still held; `quotesAsOf` merges snapshots, so a
 last quote outlives its sale and would count it twice. A snapshot dated after the sale can still
