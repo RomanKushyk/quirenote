@@ -928,17 +928,17 @@ describe('…8976 bought back in a snapshot gap before «1 місяць» opens'
   };
   const yieldRow = (period: PeriodOption) =>
     yieldView({ ...input, period }).rows.find((r) => r.asset.id === 'ovdp8976')!;
-  const overviewYield = (period: PeriodOption) =>
-    overviewView({ ...input, period }).rows.find((r) => r.asset.id === 'ovdp8976')!.yield;
+  const overviewReturn = (period: PeriodOption) =>
+    overviewView({ ...input, period }).rows.find((r) => r.asset.id === 'ovdp8976')!.totalReturn;
 
   // 27.06 is the first snapshot of «1 місяць» to value it: the seed's quote, not rescaled to 5 units.
-  it("starts late under «1 місяць», on /yield and in Overview's yield column", () => {
+  it("starts late under «1 місяць», on /yield and in Overview's assets card", () => {
     const open = snaps.find((s) => s.date === '2026-06-27')!.quotes.ovdp8976!;
     const close = snaps.find((s) => s.date === '2026-07-25')!.quotes.ovdp8976!;
     const r = yieldRow('1m');
     expect([r.invested, r.value]).toStrictEqual([open, close]);
     expect(r.deltaTotal).toBeCloseTo(close / open - 1, 10);
-    expect(overviewYield('1m')).toBe(r.deltaTotal);
+    expect(overviewReturn('1m')).toBe(r.totalReturn);
   });
 
   it('keeps its figures under «Від початку», whose opening precedes every ledger row', () => {
@@ -947,7 +947,7 @@ describe('…8976 bought back in a snapshot gap before «1 місяць» opens'
     expect(r.deltaTotal).toBeCloseTo((15_846.3 + 15_700) / 20_590 - 1, 10);
     expect(r.totalReturn).toBeCloseTo(0.5895968916949975, 10);
     expect(r.xirr).toBeCloseTo(3.7052935398, 6);
-    expect(overviewYield('all')).toBe(r.deltaTotal);
+    expect(overviewReturn('all')).toBe(r.totalReturn);
   });
 });
 

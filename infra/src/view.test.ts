@@ -264,7 +264,16 @@ describe('a signed-in caller gets every figure in one answer', () => {
     const { view: body } = JSON.parse(res.body) as { view: Record<string, unknown> };
     expect(Object.keys(body.periods as object).sort()).toEqual([...PERIOD_OPTIONS].sort());
     expect(Object.keys(body).sort()).toEqual(
-      ['allocation', 'attributes', 'balances', 'capital', 'payouts', 'periods', 'portfolio'].sort(),
+      [
+        'allocation',
+        'assetLines',
+        'attributes',
+        'balances',
+        'capital',
+        'payouts',
+        'periods',
+        'portfolio',
+      ].sort(),
     );
   });
 
@@ -307,13 +316,16 @@ describe('a signed-in caller gets every figure in one answer', () => {
     }
   });
 
-  // #733 draws a line per asset row from it, with no paged read of /view/balances.
-  it("carries each asset's value series beside the capital's chart", async () => {
+  // /overview draws a line per asset row from it, with no read of its own.
+  it("carries each asset's return series, and where each period's line starts", async () => {
     const res = (await view(deps(), event())) as ApiResult;
-    const { byAsset } = (JSON.parse(res.body) as { view: View }).view.balances;
-    expect(byAsset.length).toBeGreaterThan(0);
-    const keyed = new Set(byAsset.flatMap((p) => Object.keys(p)));
-    for (const asset of LEDGER.assets) expect(keyed.has(asset.id)).toBe(true);
+    const { series, starts } = (JSON.parse(res.body) as { view: View }).view.assetLines;
+    expect(series.length).toBeGreaterThan(0);
+    const keyed = new Set(series.flatMap((p) => Object.keys(p)));
+    for (const asset of LEDGER.assets) {
+      expect(keyed.has(asset.id)).toBe(true);
+      expect(starts.all).toHaveProperty(asset.id);
+    }
   });
 
   it('opens the archive for a linked ledger, and closes it', async () => {

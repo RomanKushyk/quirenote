@@ -6,6 +6,7 @@ import { unitsByAsset } from '../derive';
 import { PERIOD_OPTIONS } from '../period';
 import type { Asset } from '../types';
 import { allocationView } from './allocation';
+import { assetLinesView } from './asset-lines';
 import { attributesView } from './attributes';
 import { balancesView } from './balances';
 import { capitalView } from './capital';
@@ -27,6 +28,7 @@ const INVARIANT = [
   'allocation',
   'attributes',
   'balances',
+  'assetLines',
   'capital',
 ] as const;
 
@@ -83,6 +85,9 @@ describe.each(TEST_LEDGERS.map((l) => [l.name, l.input] as const))('%s', (_, inp
   });
   it('balances', () => {
     expect(balancesView(input)).toMatchSnapshot();
+  });
+  it('assetLines', () => {
+    expect(assetLinesView(input)).toMatchSnapshot();
   });
   it('capital', () => {
     expect(capitalView(input)).toMatchSnapshot();

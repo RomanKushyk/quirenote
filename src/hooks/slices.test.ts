@@ -5,6 +5,7 @@ import { unitsByAsset } from '@quirenote/core/derive';
 import { computeReminders } from '@quirenote/core/reminders';
 import type { Snapshot, Transaction } from '@quirenote/core/types';
 import { allocationView } from '@quirenote/core/view/allocation';
+import { assetLinesView } from '@quirenote/core/view/asset-lines';
 import { attributesView } from '@quirenote/core/view/attributes';
 import { balancesView, buildBalanceRow, paginateSnapshots } from '@quirenote/core/view/balances';
 import { ledgerAsOf } from '@quirenote/core/view/build';
@@ -185,17 +186,28 @@ describe.each(LEDGERS.map((l) => [l.name, l.input] as const))('%s', (_, input) =
     same(got.chart, legacy.chart);
   });
 
-  // #733: each asset row's line is the asset's served series from its first point, whatever the
-  // period: the rows' lines run from first purchase (shell.md § Page, H3).
+  // Each asset row's line is the served series from where the period's line starts, a null on a day
+  // with no value, and null where the period draws none (overview-row-lines.md § Signed).
   it.each(PERIOD_OPTIONS)("the asset rows' lines at %s", (period) => {
-    const byAsset = balancesView(cut).byAsset;
-    const legacy = Object.fromEntries(
-      tables.assets.map((a) => {
-        const first = byAsset.findIndex((p) => Object.hasOwn(p, a.id));
-        return [a.id, first < 0 ? [] : byAsset.slice(first)];
+    const { series, starts } = assetLinesView(cut);
+    const expected = Object.fromEntries(
+      tables.assets.map(({ id }) => {
+        const start = starts[period][id];
+        if (start === undefined) return [id, null];
+        const after = series.filter((p) => p.date > start.from);
+        return [
+          id,
+          {
+            zero: start.zero,
+            points: [
+              { date: start.from, value: start.zero },
+              ...after.map((p) => ({ date: p.date, value: p[id] ?? null })),
+            ],
+          },
+        ];
       }),
     );
-    same(slices.overviewOf[period](body).lines, legacy);
+    same(slices.overviewOf[period](body).lines, expected);
   });
 
   it.each(PERIOD_OPTIONS)('the Yield curve at %s', (period) => {

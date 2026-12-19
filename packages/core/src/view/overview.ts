@@ -425,9 +425,9 @@ export interface OverviewAssetRow {
   /** Absent for a held position no snapshot values. */
   value: number | undefined;
   share: number | null;
-  /** WINDOWED: `/yield`'s Δ under the same period, read off its row, so a sale's proceeds
-   *  count and an asset with no quote has no figure. */
-  yield: number | undefined;
+  /** WINDOWED: `/yield`'s total return under the same period, read off its row; the asset's line
+   *  ends on the amount it divides (`asset-lines.ts`). Null or absent renders «—». */
+  totalReturn: number | null | undefined;
 }
 
 export interface OverviewView {
@@ -486,10 +486,10 @@ export function overviewView(
     xirrExtrapolated: xirrIsExtrapolatedIn(w),
     income: incomeReceived(windowed),
     incomeNet: incomeReceivedNet(windowed),
-    rows: yieldTableRowsIn(assets, snapshots, transactions, w).map(({ asset, deltaTotal }) => {
+    rows: yieldTableRowsIn(assets, snapshots, transactions, w).map(({ asset, totalReturn }) => {
       const value = heldValueOf(values, asset.id);
       const share = value === undefined ? null : sharePct(value, base);
-      return { asset, value, share, yield: deltaTotal };
+      return { asset, value, share, totalReturn };
     }),
     underweight: mostUnderweightAsset(assets, values, base),
     nextPayouts: nextPayoutRows(assets, transactions, today, paymentDates),

@@ -351,14 +351,12 @@ describe('every golden ledger a per-unit price can express rebuilds to its own f
   });
 
   // The figures a carried price moves, per ledger: the seed's last day quotes one position, and
-  // the other three complete it at their carried price, so Balances gains the day and each of the
-  // three its point.
-  const CARRIED = ['energy', 'ovdp8976', 'ovdp6475'].map((id) => `$.balances.byAsset.173.${id}`);
+  // the other three complete it at their carried price, so Balances gains the day.
   const MOVES: Record<string, string[]> = {
-    seed: ['$.balances.chart.173', ...CARRIED],
+    seed: ['$.balances.chart.173'],
     empty: [],
-    'sold-and-unquoted': CARRIED,
-    'cash-short': ['$.balances.chart.173', ...CARRIED],
+    'sold-and-unquoted': [],
+    'cash-short': ['$.balances.chart.173'],
     linked: [],
   };
 
@@ -470,7 +468,7 @@ describe('every figure that moves against the stored series on a ledger with arc
     ...[0, 1, 2, 3].flatMap((i) => periods(`overview.rows.${i}.share`)),
     ...[1, 2].flatMap((i) => [
       ...periods(`overview.rows.${i}.value`),
-      ...periods(`overview.rows.${i}.yield`),
+      ...periods(`overview.rows.${i}.totalReturn`),
     ]),
     '$.capital.total',
     '$.capital.net.uah',
@@ -500,12 +498,13 @@ describe('every figure that moves against the stored series on a ledger with arc
     ...ASSET_FIELDS.map((f) => `$.allocation.plan.withinRange.0.${f}`),
     '$.attributes.cards.1.actualAnnualized',
   ];
-  // The grid: the buy's day is a new point, and the last day is complete.
+  // The grid: the buy's day is a new point, and the last day is complete. The rows' lines take the
+  // buy's day before their close.
   const GRID: string[] = [
     '$.balances.chart.173',
     '$.balances.chart.174',
-    ...['date', 'reit', 'energy', 'ovdp8976', 'ovdp6475'].map((k) => `$.balances.byAsset.173.${k}`),
-    '$.balances.byAsset.174',
+    ...['date', 'reit', 'energy'].map((k) => `$.assetLines.series.173.${k}`),
+    '$.assetLines.series.174',
   ];
   // The grid in the hero's series: the buy's day takes the stored last point's place, the close is
   // a point after it, and the 14 changes and the day change shift onto the new days.

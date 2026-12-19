@@ -35,23 +35,39 @@ export const selectReminders = (body: ViewBody) => ({
 
 // --- the screens with a period
 
-/** The served per-asset series, each asset's cut from its first point: a row's line runs from first
- *  purchase, whatever the period (shell.md § Page, H3). */
-const linesOf = ({ assets, view }: ViewBody) => {
-  const byAsset = view.balances.byAsset;
-  return Object.fromEntries(
-    assets.map((a) => {
-      const first = byAsset.findIndex((p) => Object.hasOwn(p, a.id));
-      return [a.id, first < 0 ? [] : byAsset.slice(first)];
-    }),
-  );
+/** One asset row's line: its points, and the level they are read against as 0. A null is a gap. */
+export interface AssetLineData {
+  zero: number;
+  points: { date: string; value: number | null }[];
+}
+
+/** The served per-asset series, each asset's cut from where the period's line starts: null where it
+ *  draws none (overview-row-lines.md § Signed). */
+const linesOf = ({ assets, view }: ViewBody, period: PeriodOption) => {
+  const { series, starts } = view.assetLines;
+  const cut = (id: string): AssetLineData | null => {
+    if (!Object.hasOwn(starts[period], id)) return null;
+    const { from, zero } = starts[period][id];
+    const after = series.filter((p) => p.date > from);
+    return {
+      zero,
+      points: [
+        { date: from, value: zero },
+        ...after.map((p) => ({
+          date: p.date,
+          value: Object.hasOwn(p, id) ? (p[id] as number) : null,
+        })),
+      ],
+    };
+  };
+  return Object.fromEntries(assets.map((a) => [a.id, cut(a.id)]));
 };
 
-/** Overview, whose hero's series is the period's own, and each asset row's line. */
+/** Overview, whose hero's series is the period's own, and each asset row's line over the period. */
 export const overviewOf = perPeriod((body, period) => ({
   overview: body.view.periods[period].overview,
   today: body.today.date,
-  lines: linesOf(body),
+  lines: linesOf(body, period),
 }));
 
 export const yieldOf = perPeriod((body, period) => ({

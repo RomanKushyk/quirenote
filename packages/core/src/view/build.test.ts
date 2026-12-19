@@ -6,6 +6,7 @@ import { buildSeedSnapshots, SEED_ASSETS, SEED_TRANSACTIONS } from '../seed';
 import type { Asset, Snapshot, Transaction } from '../types';
 import { rebuildSnapshots } from '../valuation';
 import { allocationView } from './allocation';
+import { assetLinesView } from './asset-lines';
 import { attributesView } from './attributes';
 import { balancesView } from './balances';
 import { buildView, type View } from './build';
@@ -66,13 +67,23 @@ describe.each(TEST_LEDGERS.map((l) => [l.name, l.input] as const))('buildView â€
   // per snapshot.
   it('carries every period-invariant screen once, as its composer returns it', () => {
     expect(Object.keys(view).sort()).toEqual(
-      ['allocation', 'attributes', 'balances', 'capital', 'payouts', 'periods', 'portfolio'].sort(),
+      [
+        'allocation',
+        'assetLines',
+        'attributes',
+        'balances',
+        'capital',
+        'payouts',
+        'periods',
+        'portfolio',
+      ].sort(),
     );
     expect(view.payouts).toStrictEqual(payoutsView(cut));
     expect(view.portfolio).toStrictEqual(portfolioView(cut));
     expect(view.allocation).toStrictEqual(allocationView(cut));
     expect(view.attributes).toStrictEqual(attributesView(cut));
     expect(view.balances).toStrictEqual(balancesView(cut));
+    expect(view.assetLines).toStrictEqual(assetLinesView(cut));
     expect(view.capital).toStrictEqual(capitalView(cut));
   });
 

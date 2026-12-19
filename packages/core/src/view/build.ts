@@ -2,6 +2,7 @@
 // option. The union of the composers' own types, not a new vocabulary.
 import type { PeriodOption, PeriodWindow } from '../period';
 import { allocationView, type AllocationView } from './allocation';
+import { assetLinesView, type AssetLinesView } from './asset-lines';
 import { attributesView, type AttributeCard } from './attributes';
 import { balancesView, type BalancesView } from './balances';
 import { capitalView, type CapitalView } from './capital';
@@ -27,6 +28,7 @@ export interface View {
   allocation: AllocationView;
   attributes: { cards: AttributeCard[] };
   balances: BalancesView;
+  assetLines: AssetLinesView;
   capital: CapitalView;
 }
 
@@ -69,6 +71,7 @@ export function buildView(raw: ViewInput): View {
     allocation: allocationView(input),
     attributes: attributesView(input),
     balances: balancesView(input),
+    assetLines: assetLinesView(input),
     capital: capitalView(input),
   };
 }

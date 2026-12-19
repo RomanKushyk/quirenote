@@ -96,8 +96,8 @@ const CHARTS: [string, (k: number) => ReactElement][] = [
     'An asset row’s line',
     (k) => (
       <AssetLine
-        data={DATES.map((date, i) => ({ date, a1: 100_000 + i * k * 1000 }))}
-        dataKey="a1"
+        line={{ zero: 0, points: DATES.map((date, i) => ({ date, value: i * k * 1000 })) }}
+        window={{ from: '2026-01-06', to: '2026-03-05', clamped: false }}
         colorKey="c1"
       />
     ),

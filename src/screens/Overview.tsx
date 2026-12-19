@@ -46,8 +46,8 @@ export function Overview() {
 
   const { period, control } = usePeriodWindow();
   // The view's day moves on at midnight with the view: the next payouts and the subtitle follow,
-  // and a payout dated before today is not next. The hero's chart follows the period; the rows'
-  // lines run from first purchase.
+  // and a payout dated before today is not next. The hero's chart and the rows' lines follow the
+  // period.
   const { overview: view, today, lines } = useView(overviewOf[period]);
   const { total, cash, cashShort, deposited, reinvested, net, totalReturn, incomeNet } = view;
   const win = view.window;
@@ -267,7 +267,7 @@ export function Overview() {
                   totals and the ShareBar stay put. */}
                 <Scroller orientation="horizontal">
                   <div className="flex flex-col gap-3">
-                    {view.rows.map(({ asset: a, value, share, yield: yield_ }) => {
+                    {view.rows.map(({ asset: a, value, share, totalReturn: own }) => {
                       return (
                         // THE ROW FOLDS BELOW md AND IN A CARD UNDER 496, and drops its fixed value
                         // columns rather than a field: they align the figures where a card holds one
@@ -285,7 +285,7 @@ export function Overview() {
                           <span className="font-mono text-small whitespace-nowrap text-muted max-md:order-1 @max-[496px]:order-1">
                             {t.asset.yieldShort[a.yieldType]} · <Share pct={share} />
                           </span>
-                          {/* The value line (H3): a picture of the figures beside it, so hidden from
+                          {/* The return line (H3): a picture of the figure beside it, so hidden from
                             assistive technology. A folded row ends line 1 with it, beside the name; a
                             one-line row shows it only from the card's 600, dropped first like a
                             low-priority column. */}
@@ -294,15 +294,15 @@ export function Overview() {
                             aria-hidden="true"
                             className="hidden h-[22px] w-24 flex-none max-md:block max-md:h-5 max-md:w-14 @max-[496px]:block @max-[496px]:h-5 @max-[496px]:w-14 @min-[600px]:block"
                           >
-                            <AssetLine data={lines[a.id]} dataKey={a.id} colorKey={a.colorKey} />
+                            <AssetLine line={lines[a.id]} window={win} colorKey={a.colorKey} />
                           </span>
                           <strong className="w-[110px] text-right font-mono text-body whitespace-nowrap max-md:order-1 max-md:ml-auto max-md:w-auto @max-[496px]:order-1 @max-[496px]:ml-auto @max-[496px]:w-auto">
                             {value === undefined ? '—' : f.money(value)}
                           </strong>
                           <span
-                            className={`w-[60px] text-right font-mono text-small font-bold whitespace-nowrap max-md:order-1 max-md:w-auto @max-[496px]:order-1 @max-[496px]:w-auto ${yield_ === undefined ? 'text-muted' : yield_ < 0 ? 'text-neg' : 'text-pos'}`}
+                            className={`w-[60px] text-right font-mono text-small font-bold whitespace-nowrap max-md:order-1 max-md:w-auto @max-[496px]:order-1 @max-[496px]:w-auto ${own == null ? 'text-muted' : own < 0 ? 'text-neg' : 'text-pos'}`}
                           >
-                            {yield_ === undefined ? '—' : f.pct(yield_)}
+                            {own == null ? '—' : f.pct(own)}
                           </span>
                         </div>
                       );

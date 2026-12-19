@@ -47,15 +47,6 @@ export function startDateByAsset(assets: Asset[], txs: Transaction[]): Record<st
   return out;
 }
 
-export function assetStart(asset: Asset, txs: Transaction[]): string | undefined {
-  let earliest = asset.firstPurchase;
-  for (const t of txs) {
-    if (t.assetId !== asset.id) continue;
-    if (earliest === undefined || t.date < earliest) earliest = t.date;
-  }
-  return earliest;
-}
-
 /**
  * How far short of the basis a holding may fall before `Річна` stops being a rate
  * it can support: present for `h` of `n` days understates by `n / h`, and `проти

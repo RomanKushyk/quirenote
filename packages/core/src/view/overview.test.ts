@@ -539,7 +539,7 @@ describe('the windowed edge cases the seed cannot show (A40 review)', () => {
   });
 });
 
-describe("overviewView — the assets card's yield column is /yield's Δ", () => {
+describe("overviewView — the assets card's figure is /yield's total return", () => {
   // The ledger sells part of energy's holding and holds an asset no snapshot quotes.
   const input = TEST_LEDGERS.find((l) => l.name === 'sold-and-unquoted')!.input;
 
@@ -550,15 +550,15 @@ describe("overviewView — the assets card's yield column is /yield's Δ", () =>
       const view = overviewView(at);
       // Every period's window holds the sale, so each case counts its proceeds.
       expect(view.window!.from <= '2026-07-15').toBe(true);
-      expect(view.rows.map((r) => [r.asset.id, r.yield])).toStrictEqual(
-        yieldView(at).rows.map((r) => [r.asset.id, r.deltaTotal]),
+      expect(view.rows.map((r) => [r.asset.id, r.totalReturn])).toStrictEqual(
+        yieldView(at).rows.map((r) => [r.asset.id, r.totalReturn]),
       );
     },
   );
 
   it('an asset no snapshot quotes has no figure, never −100 %', () => {
     const rows = overviewView({ ...input, period: 'all' }).rows;
-    expect(rows.find((r) => r.asset.id === 'fresh')!.yield).toBeUndefined();
+    expect(rows.find((r) => r.asset.id === 'fresh')!.totalReturn).toBeUndefined();
   });
 });
 

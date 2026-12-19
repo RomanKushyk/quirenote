@@ -1,20 +1,20 @@
 // @vitest-environment jsdom
-// /overview's «Активи» rows each carry a word-sized value line (shell.md § Page, H3;
-// open-values-shell-controls.md item 9): the asset's served series from its first point, in its
-// hue, a gap where the series holds no value, and decoration beside figures that already read.
+// /overview's «Активи» rows each carry a word-sized line of the asset's own return
+// (overview-row-lines.md § Signed): the served series cut at the period's start for it, in its hue,
+// a gap where the series holds no value, and beside it the total return /yield prints.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { createMemoryRouter } from 'react-router';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { makeFormat } from '@quirenote/core/money';
-import type { PeriodOption } from '@quirenote/core/period';
+import type { PeriodOption, PeriodWindow } from '@quirenote/core/period';
 import { buildSeedBackup } from '@quirenote/core/seed';
 import type { Asset, ColorKey, Transaction } from '@quirenote/core/types';
-import type { AssetValuePoint } from '@quirenote/core/view/balances';
 import { viewBody } from '@quirenote/core/view/serve';
 import { RouterProvider } from '../__fixtures__/router';
 import { fakeApi, type FakeApi } from '../__fixtures__/fake-api';
+import type { AssetLineData } from '../hooks/slices';
 import { uk } from '../i18n/messages';
 
 const SEED = buildSeedBackup('2026-07-28T12:00:00');
@@ -36,29 +36,47 @@ const served = (rows: Rows) =>
     today: TODAY,
     fx: undefined,
   }).view;
-/** The asset's served series from the first day that holds its value. */
-const lineOf = (byAsset: AssetValuePoint[], id: string) => {
-  const first = byAsset.findIndex((p) => Object.hasOwn(p, id));
-  return first < 0 ? [] : byAsset.slice(first);
+/** The line a period draws for an asset: its start's point, then every later row of the served
+ *  series, a gap where the row has no value. Null where the box stays empty. */
+const cutOf = (
+  { series, starts }: ReturnType<typeof served>['assetLines'],
+  period: PeriodOption,
+  id: string,
+): AssetLineData | null => {
+  if (!Object.hasOwn(starts[period], id)) return null;
+  const { from, zero } = starts[period][id];
+  return {
+    zero,
+    points: [
+      { date: from, value: zero },
+      ...series
+        .filter((row) => row.date > from)
+        .map((row) => ({
+          date: row.date,
+          value: Object.hasOwn(row, id) ? (row[id] as number) : null,
+        })),
+    ],
+  };
 };
 
 let api: FakeApi;
 vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => api.fetch(input, init));
 vi.mock('../components/charts/YieldLines', () => ({ YieldLines: () => null }));
 vi.mock('../components/charts/ReturnArea', () => ({ ReturnArea: () => null }));
-// What each row hands its line, read off the chart's props: jsdom draws no chart to read.
-const lines = new Map<string, { data: AssetValuePoint[]; colorKey: ColorKey }>();
+// What each row hands its line, read off the chart's props: jsdom draws no chart to read. The seed's
+// colour keys are one to an asset, so they name the row.
+const lines = new Map<ColorKey, { line: AssetLineData | null; window: PeriodWindow | undefined }>();
 vi.mock('../components/charts/AssetLine', () => ({
   AssetLine: ({
-    data,
-    dataKey,
+    line,
+    window,
     colorKey,
   }: {
-    data: AssetValuePoint[];
-    dataKey: string;
+    line: AssetLineData | null;
+    window: PeriodWindow | undefined;
     colorKey: ColorKey;
   }) => {
-    lines.set(dataKey, { data, colorKey });
+    lines.set(colorKey, { line, window });
     return null;
   },
 }));
@@ -123,31 +141,57 @@ function boxes(rows: Rows) {
 }
 
 describe('the asset rows’ lines', () => {
-  it.each(['all', '1m'] as const)(
-    'each row draws its asset’s series from its first point, in its hue, under %s',
-    async (period) => {
+  it.each([
+    // The seed's windows and each line's first day, as literals: «Від початку» opens on the eve of the
+    // first purchase and a line bought inside it starts the day before its first valued day; under
+    // «1 місяць» every position is held on the eve, 26.06.
+    [
+      'all',
+      { from: '2026-02-03', to: '2026-07-27', clamped: false },
+      ['2026-02-02', '2026-02-02', '2026-02-04', '2026-06-01'],
+    ],
+    [
+      '1m',
+      { from: '2026-06-27', to: '2026-07-27', clamped: false },
+      ['2026-06-26', '2026-06-26', '2026-06-26', '2026-06-26'],
+    ],
+  ] as const)(
+    'each row draws its asset’s line for %s, from its start, in its hue',
+    async (period, window, firstDays) => {
       const rows = seedRows();
-      const { balances } = served(rows);
+      const view = served(rows);
       await open(rows, period);
       const box = boxes(rows);
       for (const a of rows.assets) {
         expect(box.get(a.id), a.name).toBeDefined();
-        const line = lines.get(a.id)!;
-        expect(line.colorKey).toBe(a.colorKey);
-        expect(line.data).toEqual(lineOf(balances.byAsset, a.id));
-        expect(line.data.length).toBeGreaterThan(1);
-        expect(Object.hasOwn(line.data[0], a.id)).toBe(true);
+        const drawn = lines.get(a.colorKey)!;
+        expect(drawn.line).toEqual(cutOf(view.assetLines, period, a.id));
+        expect(drawn.line!.points.length).toBeGreaterThan(1);
+        // The line's 0 is the first point, and the chart draws its 0 line there.
+        expect(drawn.line!.points[0].value).toBe(drawn.line!.zero);
+        // The last day is valued by the close, so it always has a point.
+        expect(drawn.line!.points.at(-1)!.date).toBe(window.to);
+        expect(drawn.line!.points.at(-1)!.value).not.toBeNull();
+        // The axis is the period's own, the one the hero reads.
+        expect(drawn.window).toEqual(window);
       }
-      // The seed's first purchases, as literals: the cut starts each line at its own.
-      expect(rows.assets.map((a) => lines.get(a.id)!.data[0].date)).toEqual([
-        '2026-02-03',
-        '2026-02-03',
-        '2026-02-05',
-        '2026-06-02',
-      ]);
-      expect(lines.get(rows.assets[3].id)!.data.at(-1)!.date).toBe(balances.byAsset.at(-1)!.date);
+      expect(rows.assets.map((a) => lines.get(a.colorKey)!.line!.points[0].date)).toEqual(
+        firstDays,
+      );
     },
   );
+
+  it('changes the line with the period: «1 місяць» keeps only the rows after its eve', async () => {
+    const rows = seedRows();
+    await open(rows, '1m');
+    for (const a of rows.assets) {
+      const { points } = lines.get(a.colorKey)!.line!;
+      expect(
+        points.slice(1).every((p) => p.date >= '2026-06-27'),
+        a.name,
+      ).toBe(true);
+    }
+  });
 
   // From md the line shows only where the card holds the rows beside it; below md it always
   // ends the name's line. jsdom runs no container query, so the contract is the classes.
@@ -170,7 +214,7 @@ describe('the asset rows’ lines', () => {
     const box = boxes(rows);
     expect(box.get(unpriced.id)).toBeDefined();
     expect(box.get(unpriced.id)!.parentElement!.textContent).toContain(unpriced.name);
-    expect(lines.get(unpriced.id)!.data).toEqual([]);
+    expect(lines.get(unpriced.colorKey)!.line).toBeNull();
     expect(document.querySelectorAll('main [data-asset-line]')).toHaveLength(rows.assets.length);
   });
 
@@ -187,25 +231,71 @@ describe('the asset rows’ lines', () => {
       ],
     };
     await open(rows);
-    const data = lines.get(buy.assetId)!.data;
-    expect(Object.hasOwn(data[0], buy.assetId)).toBe(true);
-    const pending = data.filter((p) => p.date >= '2026-04-01');
-    expect(pending.length).toBeGreaterThan(0);
-    for (const p of pending) expect(Object.hasOwn(p, buy.assetId)).toBe(false);
+    const held = rows.assets.find((a) => a.id === buy.assetId)!;
+    const { points } = lines.get(held.colorKey)!.line!;
+    expect(points[0].value).not.toBeNull();
+    const pending = points.filter((p) => p.date >= '2026-04-01');
+    expect(pending.length).toBeGreaterThan(1);
+    // Every day the position cannot be valued is a null, which the chart breaks the line at; the last
+    // day is the close's, and holds the figure.
+    for (const p of pending.slice(0, -1)) expect(p.value).toBeNull();
+    expect(pending.at(-1)!.value).not.toBeNull();
   });
 
-  it('leaves the row’s text as it was: the name, the share, the value and the yield', async () => {
-    const rows = seedRows();
-    const { overview } = served(rows).periods.all;
-    await open(rows);
+  it.each(['all', '1m'] as const)(
+    'the row’s text is the name, the share, the value and the total return, under %s',
+    async (period) => {
+      const rows = seedRows();
+      const { overview } = served(rows).periods[period];
+      await open(rows, period);
+      const box = boxes(rows);
+      for (const r of overview.rows) {
+        const line = box.get(r.asset.id)!;
+        expect(line.getAttribute('aria-hidden')).toBe('true');
+        expect(line.textContent).toBe('');
+        expect(line.parentElement!.textContent).toBe(
+          `${r.asset.name}${uk.asset.yieldShort[r.asset.yieldType]} · ${f.pctPlain(r.share!)}` +
+            `${f.money(r.value!)}${f.pct(r.totalReturn!)}`,
+        );
+      }
+    },
+  );
+
+  it('prints «—» in muted where /yield does: an asset sold out before the period', async () => {
+    // The bond is sold out on 01.06, before «1 місяць» opens on 27.06, with no payout since.
+    const seed = seedRows();
+    const bond = seed.assets[2];
+    const sale: Transaction = {
+      id: 'sold-bond',
+      date: '2026-06-01',
+      type: 'sell',
+      assetId: bond.id,
+      amount: 15_800,
+      quantity: 15,
+    };
+    const rows = { ...seed, transactions: [...seed.transactions, sale] };
+    const view = served(rows);
+    await open(rows, '1m');
     const box = boxes(rows);
-    for (const r of overview.rows) {
-      const line = box.get(r.asset.id)!;
-      expect(line.getAttribute('aria-hidden')).toBe('true');
-      expect(line.textContent).toBe('');
-      expect(line.parentElement!.textContent).toBe(
-        `${r.asset.name}${uk.asset.yieldShort[r.asset.yieldType]} · ${f.pctPlain(r.share!)}` +
-          `${f.money(r.value!)}${f.pct(r.yield!)}`,
+    const figure = (id: string) => box.get(id)!.parentElement!.lastElementChild as HTMLElement;
+
+    const sold = view.periods['1m'].overview.rows.find((r) => r.asset.id === bond.id)!;
+    expect(sold.totalReturn).toBeNull();
+    expect(figure(bond.id).textContent).toBe('—');
+    expect(figure(bond.id).className.split(/\s+/)).toContain('text-muted');
+
+    // Its line is a level one over its 0 line: nothing was earned in the period.
+    const { line } = lines.get(bond.colorKey)!;
+    expect(line).toEqual(cutOf(view.assetLines, '1m', bond.id));
+    expect(line!.points.length).toBeGreaterThan(2);
+    for (const p of line!.points) expect(p.value).toBeCloseTo(line!.zero, 2);
+
+    // The others print the figure /yield does, in the colour of its sign.
+    for (const r of view.periods['1m'].overview.rows.filter((x) => x.asset.id !== bond.id)) {
+      expect(typeof r.totalReturn).toBe('number');
+      expect(figure(r.asset.id).textContent).toBe(f.pct(r.totalReturn!));
+      expect(figure(r.asset.id).className.split(/\s+/)).toContain(
+        r.totalReturn! < 0 ? 'text-neg' : 'text-pos',
       );
     }
   });

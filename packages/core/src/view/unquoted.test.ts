@@ -108,7 +108,7 @@ describe.each<[string, string, ViewInput]>([
     expect(row.share).toBeNull();
   });
 
-  it('has no /yield row under any period, so no gain in %, no yield on Overview and no rank', () => {
+  it('has no /yield row under any period, so no gain in %, no total return on Overview and no rank', () => {
     for (const period of PERIOD_OPTIONS) {
       const row = byId(yieldView({ ...input, period }).rows, id)!;
       expect([
@@ -119,7 +119,7 @@ describe.each<[string, string, ViewInput]>([
         row.totalReturn,
         row.xirr,
       ]).toStrictEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
-      expect(byId(overviewView({ ...input, period }).rows, id)!.yield).toBeUndefined();
+      expect(byId(overviewView({ ...input, period }).rows, id)!.totalReturn).toBeUndefined();
     }
     const portfolio = portfolioView(input);
     expect(byId(portfolio.rows, id)!.pnlPct).toBeUndefined();

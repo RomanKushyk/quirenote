@@ -282,11 +282,15 @@ that moves is listed under the rule that moves it. The app shows none of those m
 `src/hooks/slices.test.ts` holds the slice of each analytics screen and of the capital card, the
 Yield curve and each page of the Balances table to the composers over the stored rows on every
 golden ledger, so the seed's newest stored day, which quotes one position, still leaves the
-rest awaiting on Balances, whose chart ends on the last complete snapshot. Beside that chart `GET /view`
-serves each asset's value series, `balances.byAsset`: one row per snapshot day, the asset keyed
-from its first purchase on with its Balances cell, 0 on a day the ledger holds none, and no key on
-a day it is held, or cannot be counted, and no source has priced, so a line breaks there instead of
-dropping to 0. Each period's overview serves the /overview hero's series the same way: the net
+rest awaiting on Balances, whose chart ends on the last complete snapshot. `GET /view` serves each
+asset's return series for /overview's row lines, `assetLines.series`: one row per snapshot day, the
+asset keyed with its value plus what its sells and payouts brought in after tax, less what was bought
+or reinvested, since its first row; its value is 0 on a day the ledger holds none, the last day's is
+the close's, and a day it is held, or cannot be counted, and no source has priced has no key, so a
+line breaks there instead of dropping to 0. Beside it `assetLines.starts` names, per period, the day
+each asset's line starts and the series' level that is that period's 0, and leaves out an asset that
+draws none (*Metric families and windows*). Each period's overview serves the /overview hero's series
+the same way: the net
 return and the income after tax, one row per point from the eve (*Metric families and windows*),
 with the day's change and the window's last 14 daily changes, each value rounded once to the kopeck. Automation stays suggest-only wherever the app
 still decides: the user's Save is the sole write path. A hand-entered value is MARKED; an archive
@@ -331,7 +335,9 @@ multiplied back carries float noise into every figure built on it. A non-zero qu
 the ledger holds none of has no per-unit price that reproduces it, so a ledger carrying one is not
 expressible. The lookup is silent, so without the mark an observed value and a carried one read
 identically. The per-asset series rides in the view because drawing a line per asset from the
-paged Balances read is the Chatty I/O antipattern, and the hero's for the same reason, since a read of
+paged Balances read is the Chatty I/O antipattern; it is served once and cut at each period's start,
+since within one start a period's line is the same line moved by a constant, and six cuts would send
+it six times over. The hero's rides for the same reason, since a read of
 its own would be one more round trip on every load; it is one row per day, every asset beside the
 date, because a line breaks only where a row stands without the value — recharts' and Chart.js's
 null point — and Grafana's data plane inserts nulls so every series in a wide frame shares one
@@ -395,7 +401,11 @@ return's cash with them, so a deposit entered since the last quote lands on both
 return's series is 0 on the eve, then each quote day valued, and its flows counted, to that day,
 and it ends on the window's last day valued by that close, so its last point is the printed figure,
 net return = capital gain + income after tax at every point, and a window with no baseline serves
-none, and the ledger
+none; an /overview asset row prints `/yield`'s total return, and its line runs on that figure's own
+basis and ends on the amount it divides, so the rows' ends add up to the hero's net return where
+every position is valued on the eve and at the close; the line starts at 0 on the eve, on a late start's first quote,
+or, where the ledger held none on the eve and the asset's first row inside the window is a purchase,
+on the day before its first valued day, sold out before the window or never held alike; and the ledger
 `buildView` hands them ends on the caller's day (*Derived figures and the seed*), though its
 quotes stop at the window's end; free
 cash AT A DATE is the ledger's signed sum up to it, a payout or a sell contributing
@@ -426,7 +436,10 @@ not performance (GIPS Handbook 1.A.35), so a deposit or a buy moves neither of i
 the store holds, as Morningstar starts a fund's return at its first priced month and MSCI includes a
 security at its first close, and Portfolio Performance counts a security delivered in as a cash flow
 beside the deposits: a later price carried back, or the purchase price, values a day no
-observation covers, and leaving out a position held throughout drops it from a period it was in. Capital gain is realized plus unrealized,
+observation covers, and leaving out a position held throughout drops it from a period it was in. A row's
+line starts again at a purchase that follows a full sale, as GIPS 2020 4.A.5 has the record of a
+composite that lost every portfolio end, and restart when one is added: a level 0 before the purchase
+would read as a holding. Capital gain is realized plus unrealized,
 and the unrealized half is measured only on what is still held; `quotesAsOf` merges snapshots, so a
 last quote outlives its sale and would count it twice. A snapshot dated after the sale can still
 quote the position, the same double count one day at a time; `buildBalanceRow` shows it because a
@@ -1371,7 +1384,8 @@ Balances row carries each cell's state, the day's cash and its total, so `GET /v
 answers the yield curve of one period and
 `GET /view/balances?page` one page of the Balances table, each through `/view`'s gate and read, its
 tag the read's seven inputs and its route and parameter, and each cut at the caller's day as
-`buildView` cuts; `/view` itself carries each asset's value series once, unwindowed, for
+`buildView` cuts; `/view` itself carries each asset's return series once, unwindowed, with each
+period's starts, for
 /overview's row lines (*Derived figures and the seed*). Once the gate admits the caller and before
 the ledger is read, a `period` off
 core's list, or none, is refused by name with a 400 `invalid_query`, never read as another; no

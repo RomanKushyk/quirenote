@@ -45,7 +45,7 @@ export interface YieldTableRow {
 // A VALUE-RETURNING switch, because a statement switch has no return type to fail
 // against: a ninth `TxType` reaches `default: break` and leaves the series short by
 // whatever that row carried, with nothing to notice.
-function assetFlowAmount(t: Transaction): number | null {
+export function assetFlowAmount(t: Transaction): number | null {
   switch (t.type) {
     case 'buy':
     case 'reinvest':

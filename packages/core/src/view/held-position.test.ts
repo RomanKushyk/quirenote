@@ -108,11 +108,11 @@ describe('a position sold out after its last quote', () => {
   const delta = 60_500 / 59_208 - 1;
   const annualized = (delta * 365) / 174;
 
-  it("reads its proceeds against its basis on /yield, Overview's yield and Attributes", () => {
+  it("reads its proceeds against its basis on /yield, Overview's total return and Attributes", () => {
     const row = byId(yieldView(at).rows, 'energy');
     expect(row.deltaTotal).toBeCloseTo(delta, 10);
     expect(row.annualized).toBeCloseTo(annualized, 10);
-    expect(byId(overviewView(at).rows, 'energy').yield).toBeCloseTo(delta, 10);
+    expect(byId(overviewView(at).rows, 'energy').totalReturn).toBeCloseTo(delta, 10);
     const card = byId(attributesView(input).cards, 'energy');
     expect(card.kind === 'market' && card.actualAnnualized).toBeCloseTo(annualized, 10);
   });
