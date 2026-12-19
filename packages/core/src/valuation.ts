@@ -79,6 +79,12 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** What a gift of `quantity` units is worth at a per-unit `price`, in kopecks: the one rounding the
+ *  build, the served values and the form share. */
+export function giftValue(quantity: number, price: number): number {
+  return round2(quantity * price);
+}
+
 /** The rows with each gift's `amount` set to its units at the latest price on or before its day, in
  *  kopecks: the income it was received as and what its units cost. No such price leaves it absent. */
 export function valuedGifts(txs: Transaction[], prices: PriceRows): Transaction[] {
@@ -86,7 +92,7 @@ export function valuedGifts(txs: Transaction[], prices: PriceRows): Transaction[
   return txs.map((t) => {
     if (t.type !== 'gift' || t.quantity === undefined) return t;
     const price = priceAtOrBefore(series.get(t.assetId) ?? [], t.date);
-    return price === undefined ? t : { ...t, amount: round2(t.quantity * price.price) };
+    return price === undefined ? t : { ...t, amount: giftValue(t.quantity, price.price) };
   });
 }
 
@@ -156,6 +162,19 @@ export function rebuildSnapshots(
     if (w !== undefined) forced.add(dayBefore(w.from));
   }
   return valueDays(txs, series, { observed, forced });
+}
+
+/** Each asset's latest per-unit price on or before `date`, from either source, the user's on a tie:
+ *  the price `valuedGifts` reads. Held or not; an asset with none has no entry. */
+export function pricesOn(prices: PriceRows, date: string): Record<string, number> {
+  const series = priceSeries(prices);
+  const out: Record<string, number> = {};
+  // Sorted, so that the key order of what is answered is not the order the rows arrived in.
+  for (const assetId of [...series.keys()].sort()) {
+    const price = priceAtOrBefore(series.get(assetId)!, date);
+    if (price !== undefined) out[assetId] = price.price;
+  }
+  return out;
 }
 
 /** Each position held on `date` at the latest observation strictly before it, from either source,

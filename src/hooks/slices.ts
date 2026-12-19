@@ -120,10 +120,13 @@ export const selectQuotesForm = (body: ViewBody) => ({
   yields: body.view.periods.all.yield.rows,
 });
 
-/** The transaction form and its ledger. */
+/** The transaction form and its ledger. The gifts' values default to none: the app and the API deploy
+ *  apart, and an API older than the field would otherwise take the ledger down. */
 export const selectLedgerForm = (body: ViewBody) => ({
   assets: body.assets,
   transactions: body.transactions,
+  giftValues: body.giftValues ?? {},
+  today: body.today,
 });
 
 /** What deleting each asset takes besides the asset. */

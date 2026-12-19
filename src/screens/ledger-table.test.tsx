@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { makeFormat } from '@quirenote/core/money';
 import { buildSeedBackup } from '@quirenote/core/seed';
 import { movesPosition, targetsAsset, type Asset, type Transaction } from '@quirenote/core/types';
+import { valuedGifts } from '@quirenote/core/valuation';
 import { RouterProvider } from '../__fixtures__/router';
 import { fakeApi, type FakeApi } from '../__fixtures__/fake-api';
 import { LEDGER_RADIUS } from '../components/ui/scroller-geometry';
@@ -379,5 +380,163 @@ describe('the ✕', () => {
       expect(classes(glyph)).not.toContain('relative');
       expect(classes(glyph).filter((c) => /^md:after:-?inset-y-[1-9]/.test(c))).toEqual([]);
     }
+  });
+});
+
+// A gift is stored with no amount, and its value is served beside the rows (tables.md § Wave 47): the
+// amount's place shows it in `muted` at the regular weight, «—» where no price stands behind it, and
+// the delete question names the units. A ledger of its own, so the counts above stay as they are.
+describe.each(['uk', 'en'] as const)('a gift in the ledger, in %s', (language) => {
+  const d = language === 'en' ? en : uk;
+  const f = makeFormat(language);
+  const UNQUOTED: Asset = {
+    ...ASSETS[0],
+    id: '5eed0000-0000-4000-8000-0000000000c1',
+    name: 'Unquoted fund',
+    code: 'UQ',
+    createdAt: '2026-07-20T10:00:00',
+  };
+  const gift = (id: string, date: string, assetId: string, quantity: number): Transaction => ({
+    id: `5eed0000-0000-4000-8000-0000000000${id}`,
+    date,
+    type: 'gift',
+    assetId,
+    quantity,
+  });
+  const PRICED = gift('d1', '2026-07-10', ASSETS[0].id, 35);
+  const SINGLE = gift('d2', '2026-07-11', ASSETS[0].id, 1);
+  const UNPRICED = gift('d3', '2026-07-12', UNQUOTED.id, 4);
+  const ROWS = [...(SEED.transactions as Transaction[]), PRICED, SINGLE, UNPRICED];
+  // What the build counts a gift at: its units at the latest price on or before its day.
+  const valueOf = (tx: Transaction) =>
+    valuedGifts([tx], { user: SEED.prices, archive: [] })[0].amount;
+  const BUY = ROWS.find((tx) => tx.type === 'buy')!;
+  const spaced = (text: string | null) => text?.replace(/\u00a0/g, ' ');
+
+  async function openGifts() {
+    api = fakeApi(
+      { assets: [...ASSETS, UNQUOTED], transactions: ROWS, prices: SEED.prices },
+      { today: '2026-07-28' },
+    );
+    api.settings = JSON.stringify({ language });
+    const router = createMemoryRouter(routes, { initialEntries: ['/transactions'] });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    await waitFor(
+      () => {
+        expect(document.querySelector('main [aria-busy="true"]')).toBeNull();
+        expect(document.querySelectorAll('[data-delete-row]')).toHaveLength(ROWS.length);
+        expect(useSettings.getState().language).toBe(language);
+      },
+      { timeout: 3_000 },
+    );
+  }
+
+  const labelOf = (tx: Transaction) => {
+    const asset = [...ASSETS, UNQUOTED].find((a) => a.id === tx.assetId)!;
+    return `${d.transaction.types.gift} · ${shortLabel(asset)}`;
+  };
+  const narrowRow = (id: string) =>
+    document.querySelector(`[data-delete-row="${id}"]`)!.closest('[data-ledger-row]')!;
+  /** The classes a figure wears: its own element's and every ancestor's up to `root`. */
+  function wornBy(root: Element, text: string) {
+    const holder = [root, ...root.querySelectorAll('*')]
+      .filter((el) => el.textContent === text)
+      .at(-1)!;
+    const worn: string[] = [];
+    for (let el: Element | null = holder; el !== null; el = el === root ? null : el.parentElement) {
+      worn.push(...classes(el));
+    }
+    return worn;
+  }
+  const regular = (worn: string[]) => {
+    expect(worn).toEqual(expect.arrayContaining(['font-mono', 'text-muted']));
+    for (const heavier of ['text-ink', 'font-bold', 'font-semibold', 'font-medium']) {
+      expect(worn).not.toContain(heavier);
+    }
+  };
+
+  it('reads the value in the amount’s place at md and up, in muted mono and no bold', async () => {
+    expect(valueOf(PRICED)).toBeDefined();
+    await openGifts();
+    for (const tx of [PRICED, SINGLE]) {
+      const cells = record(tx.id).querySelector('tr')!.children;
+      const shown = f.num(valueOf(tx)!);
+      expect(texts(cells)).toEqual([
+        labelOf(tx),
+        f.units(tx.quantity!),
+        shown,
+        f.dateShort(tx.date),
+        '',
+      ]);
+      expect(cells[2].querySelector('strong')).toBeNull();
+      regular(wornBy(cells[2], shown));
+    }
+  });
+
+  it('reads «—» in the same muted mono where no price stands behind the gift', async () => {
+    expect(valueOf(UNPRICED)).toBeUndefined();
+    await openGifts();
+    const cells = record(UNPRICED.id).querySelector('tr')!.children;
+    expect(texts(cells)).toEqual([
+      labelOf(UNPRICED),
+      f.units(UNPRICED.quantity!),
+      '—',
+      f.dateShort(UNPRICED.date),
+      '',
+    ]);
+    expect(cells[2].querySelector('strong')).toBeNull();
+    regular(wornBy(cells[2], '—'));
+  });
+
+  it('leaves another type’s amount a bold ink figure', async () => {
+    await openGifts();
+    const strong = record(BUY.id).querySelector('tr')!.children[2].querySelector('strong')!;
+    expect(strong.textContent).toBe(f.num(BUY.amount!));
+    has(strong, 'font-mono', 'text-ink');
+  });
+
+  it('reads the value on line 2 below md, in muted mono and no bold', async () => {
+    breakpoint.desktop = false;
+    await openGifts();
+    for (const tx of [PRICED, SINGLE, UNPRICED]) {
+      const value = valueOf(tx);
+      const line2 = narrowRow(tx.id).querySelector('[data-ledger-line2]')!;
+      expect(line2.textContent).toBe(
+        [
+          f.units(tx.quantity!),
+          value === undefined ? '—' : f.money(value),
+          f.dateShort(tx.date),
+        ].join(' · '),
+      );
+      expect(line2.querySelector('strong')).toBeNull();
+      expect(line2.querySelector('[class~="text-ink"]')).toBeNull();
+      regular([...classes(line2), ...[...line2.querySelectorAll('*')].flatMap(classes)]);
+    }
+    const buy = narrowRow(BUY.id).querySelector('[data-ledger-line2] strong')!;
+    expect(buy.textContent).toBe(f.money(BUY.amount!));
+  });
+
+  it.each([
+    ['md and up', true],
+    ['below md', false],
+  ])('asks about the units, not an amount, at %s', async (_, desktop) => {
+    breakpoint.desktop = desktop;
+    await openGifts();
+    const asked = (tx: Transaction) => {
+      const row = desktop ? record(tx.id) : narrowRow(tx.id);
+      fireEvent.click(row.querySelector('[data-delete-row]')!);
+      return spaced(row.querySelector('[role="alert"]')!.textContent);
+    };
+    const units = (n: number, one: string, many: string) => `${f.units(n)} ${n === 1 ? one : many}`;
+    const [one, many] = language === 'en' ? ['unit', 'units'] : ['од.', 'од.'];
+    const ask = (tx: Transaction) =>
+      language === 'en'
+        ? `Delete ${units(tx.quantity!, one, many)} of ${f.dateShort(tx.date)}?`
+        : `Видалити ${units(tx.quantity!, one, many)} від ${f.dateShort(tx.date)}?`;
+    for (const tx of [PRICED, SINGLE, UNPRICED]) expect(asked(tx)).toBe(spaced(ask(tx)));
   });
 });

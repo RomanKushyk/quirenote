@@ -507,7 +507,7 @@ jobs:
               const periods = Object.keys(JSON.parse(ok.body).view.periods).sort().join();
               if (periods !== '12m,1m,3m,6m,all,ytd') throw new Error('periods: ' + periods);
               const keys = Object.keys(JSON.parse(ok.body)).join();
-              if (keys !== 'view,fx,assets,transactions,today,deleteCounts,etag') throw new Error('body keys: ' + keys);
+              if (keys !== 'view,fx,assets,transactions,giftValues,today,deleteCounts,etag') throw new Error('body keys: ' + keys);
               const again = await v.view(deps('active'), event({ 'if-none-match': tag.slice(2) }));
               if (again.statusCode !== 304 || 'body' in again || 'content-type' in again.headers || again.headers.etag !== tag) {
                 throw new Error('the repeat was not a bare 304: ' + JSON.stringify(again));
@@ -515,7 +515,7 @@ jobs:
               const day = await v.view(deps('active'), event({}, 'GET /view/day', { date: '2026-10-05' }));
               if (day.statusCode !== 200) throw new Error('a day was not served: ' + day.statusCode);
               const dayKeys = Object.keys(JSON.parse(day.body)).join();
-              if (dayKeys !== 'date,quotes,previous,savedAt') throw new Error('day body keys: ' + dayKeys);
+              if (dayKeys !== 'date,quotes,previous,prices,savedAt') throw new Error('day body keys: ' + dayKeys);
               if (!day.headers.etag.startsWith('W/') || day.headers.etag === tag) throw new Error('the day tag is not a weak tag of its own: ' + day.headers.etag);
               const refused = await v.view(deps('active'), event({}, 'GET /view/day', { date: '2026-02-30' }));
               if (refused.statusCode !== 400 || JSON.parse(refused.body).issues[0].field !== 'date') throw new Error('a date that is no day was not refused by name: ' + refused.body);

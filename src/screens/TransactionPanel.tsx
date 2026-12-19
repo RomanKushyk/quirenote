@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CalendarClock, Plus, TriangleAlert, X } from 'lucide-react';
+import { CalendarClock, Info, Plus, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -26,8 +26,10 @@ import {
   TH_NUM,
 } from '../components/ui/table-anatomy';
 import { TAP_44_BOX } from '../components/ui/tap-target';
+import { Hint, TooltipProvider } from '../components/ui/Tooltip';
 import {
   toastWriteFailure,
+  useDayPrices,
   useDeleteTransaction,
   useRecordTransaction,
   useView,
@@ -58,6 +60,7 @@ import {
   type Transaction,
   type TxType,
 } from '@quirenote/core/types';
+import { giftValue } from '@quirenote/core/valuation';
 import { shortLabel } from './daily-quotes/quotes';
 import { useSettings } from '../state/settings';
 import { useFormat } from '../hooks/useFormat';
@@ -76,6 +79,7 @@ const TYPE_ORDER: TxType[] = [
   'dividend_accrual',
   'interest_payout',
   'reinvest',
+  'gift',
   'redemption',
 ];
 
@@ -99,6 +103,7 @@ const QUANTITY_ID = 'tx-quantity';
 const QUANTITY_ERROR_ID = 'tx-quantity-error';
 const WITHHOLDING_ID = 'tx-withholding';
 const WITHHOLDING_ERROR_ID = 'tx-withholding-error';
+const GIFT_VALUE_ID = 'tx-gift-value';
 const NOTE_ID = 'tx-note';
 const NOTE_ERROR_ID = 'tx-note-error';
 
@@ -116,7 +121,7 @@ export function TransactionPanel() {
   // UNBOUNDED percent, so a Ukrainian `16,400` read under the English grouping
   // rule stores 16400 with nothing to catch it.
   const newAssetSchema = useMemo(() => assetFormSchema('create', language), [language]);
-  const { assets, transactions } = useView(selectLedgerForm);
+  const { assets, transactions, giftValues, today } = useView(selectLedgerForm);
   const recordTransaction = useRecordTransaction();
   const deleteTransaction = useDeleteTransaction();
   // WHICH ROW IS ASKING — one id, because two rows asking at once is a state the screen has no use for.
@@ -184,6 +189,26 @@ export function TransactionPanel() {
   const pickedNew = assetId === 'new';
   const isNewAsset = needsAsset && pickedNew;
 
+  // WHAT A GIFT'S UNITS WERE WORTH ON ITS DATE, as the build will count it: the figure, `null` on a
+  // day known to have no price, and undefined while there is nothing to say. An asset made in this
+  // form has no price yet, unless its link means the archive may hold one.
+  const isGift = txType === 'gift';
+  const date = useWatch({ control: form.control, name: 'date' });
+  const newAssetLink = useWatch({ control: assetForm.control, name: 'inzhur' });
+  const dayPrices = useDayPrices(date, today, isGift);
+  const giftFigure = ((): string | null | undefined => {
+    const units = readNumber(typedQuantity ?? '', language);
+    if (assetId === '' || units === undefined || units <= 0) return undefined;
+    if (pickedNew) return newAssetLink ? undefined : null;
+    if (dayPrices === undefined) return undefined;
+    const price = dayPrices[assetId];
+    return price === undefined ? null : f.money(giftValue(units, price));
+  })();
+  // Held as it leaves, or the next type's empty units would blank it mid-fade.
+  const [leftFigure, setLeftFigure] = useState(giftFigure);
+  if (isGift && leftFigure !== giftFigure) setLeftFigure(giftFigure);
+  const shownFigure = isGift ? giftFigure : leftFigure;
+
   useEffect(() => {
     if (!form.getValues('assetId') && assets.length > 0) {
       form.setValue('assetId', assets[0].id);
@@ -242,6 +267,16 @@ export function TransactionPanel() {
     form.clearErrors('amount');
   }, [takesUnits, form, convertAmount]);
 
+  // A GIFT HAS NO AMOUNT, and its schema refuses one, so the amount leaves with its mode and its
+  // error. The units stay, but not a refusal of their product with a price that is gone.
+  useEffect(() => {
+    if (!isGift) return;
+    form.setValue('amount', '');
+    form.setValue('priceMode', 'total');
+    form.clearErrors('amount');
+    if (form.getFieldState('quantity').error?.type === 'product') form.clearErrors('quantity');
+  }, [isGift, form]);
+
   // THE WITHHOLDING LEAVES WITH ITS ERROR, for the reason the units above give:
   // the schema REFUSES a withholding on a type that takes none rather than
   // normalizing it away, so the refusal would point at a control off screen.
@@ -271,10 +306,20 @@ export function TransactionPanel() {
     // typed: the toggle changes what the user enters, never what is stored.
     // `undefined` MEANS THERE IS NO ROW TO RECORD, and it is the only refusal. A
     // price that merely underflowed is NOT this case — that is a recordable row
-    // with no stored price, the shape every row written before this had.
-    const parts =
-      values.amount === undefined ? undefined : priceParts({ ...values, amount: values.amount });
-    if (parts === undefined) {
+    // with no stored price, the shape every row written before this had. A gift states neither.
+    const { type, amount } = values;
+    const parts = amount === undefined ? undefined : priceParts({ ...values, amount });
+    const stated =
+      type === 'gift'
+        ? { type }
+        : parts && {
+            type,
+            amount: parts.amount,
+            // Spread rather than assigned, here and below: an absent field is ABSENT from the
+            // row, never a key holding `undefined`.
+            ...(parts.unitPrice === undefined ? {} : { unitPrice: parts.unitPrice }),
+          };
+    if (stated === undefined) {
       // BOTH FIELDS, because what failed is their PRODUCT — highlighting only the
       // amount tells a user who typed a sane price to look at the number that is fine.
       // `type: 'product'` IS READ BY BOTH ERROR RENDERERS; without it they fall
@@ -284,17 +329,12 @@ export function TransactionPanel() {
       releaseLatch();
       return;
     }
-    const { amount, unitPrice } = parts;
     const tx: Transaction = {
       id: crypto.randomUUID(),
       date: values.date,
-      type: values.type,
       assetId: newAsset ? newAsset.id : values.assetId,
-      amount,
-      // Spread rather than assigned: an absent field is ABSENT from the row, never a key
-      // holding `undefined`.
+      ...stated,
       ...(values.quantity === undefined ? {} : { quantity: values.quantity }),
-      ...(unitPrice === undefined ? {} : { unitPrice }),
       // The note needs it MOST: the schema turns a blank field into `undefined`, and
       // assigning that stores a present key holding nothing — `transaction_note_ck`
       // spells none as NULL and the backup envelope refuses `''`.
@@ -452,7 +492,16 @@ export function TransactionPanel() {
         : f.units(tx.quantity)
       : undefined;
     // Bold once the row counts, as a scheduled row turns bold on its date in YNAB's register; the
-    // chip is the second cue. A gift is stored with no amount, so its figure reads «—».
+    // chip is the second cue. A gift is stored with no amount: its place shows what the units were
+    // worth that day, `muted` and never bold, since no money moved.
+    const figure = (format: (n: number) => string) =>
+      tx.type === 'gift' ? (
+        <span className="font-mono whitespace-nowrap text-muted">
+          {format(giftValues[tx.id] ?? NaN)}
+        </span>
+      ) : (
+        amount(format(tx.amount ?? NaN))
+      );
     const amount = (text: string) => (
       <strong
         className={`font-mono whitespace-nowrap text-ink ${ahead.narrow === 'in' ? 'max-xl:font-normal' : ''} ${ahead.wide === 'in' ? 'xl:font-normal' : ''}`}
@@ -489,7 +538,9 @@ export function TransactionPanel() {
       <>
         <TriangleAlert aria-hidden size={13} strokeWidth={2.25} className="flex-none text-warn" />
         <span role="alert" className="min-w-0 flex-1 truncate text-ink">
-          {t.transaction.delete.ask(f.money(tx.amount ?? NaN), f.dateShort(tx.date))}
+          {tx.type === 'gift'
+            ? t.transaction.delete.askUnits(units ?? '—', f.dateShort(tx.date))
+            : t.transaction.delete.ask(f.money(tx.amount ?? NaN), f.dateShort(tx.date))}
         </span>
         {/* The variants' dense size, whose base carries `TAP_44`, not the squared
             `TAP_44_BOX`: «Видалити» has no wrap opportunity and would spill out of a
@@ -589,7 +640,7 @@ export function TransactionPanel() {
               <td className={`${TD_LINE} w-px text-right font-mono whitespace-nowrap text-muted`}>
                 {units ?? ''}
               </td>
-              <td className={`${TD_LINE} w-px text-right`}>{amount(f.num(tx.amount ?? NaN))}</td>
+              <td className={`${TD_LINE} w-px text-right`}>{figure(f.num)}</td>
               <td className={`${TD_LINE} w-px text-right font-mono whitespace-nowrap text-muted`}>
                 {f.dateShort(tx.date)}
               </td>
@@ -631,7 +682,7 @@ export function TransactionPanel() {
                   <span aria-hidden="true"> · </span>
                 </>
               )}
-              {amount(f.money(tx.amount ?? NaN))}
+              {figure(f.money)}
               <span aria-hidden="true"> · </span>
               <span className="whitespace-nowrap">{f.dateShort(tx.date)}</span>
             </div>
@@ -872,7 +923,11 @@ export function TransactionPanel() {
                 ONE MESSAGE PER FAILURE: the amount schema refuses blank, zero, negative and
                 non-numeric, and a single message told someone who typed `0` to enter the
                 amount they had just typed. */}
-            <div className="col-span-2 row-span-3 grid min-w-0 grid-rows-subgrid gap-1 group-has-[#tx-quantity]:col-span-1 group-has-[#tx-withholding]:col-span-1">
+            <Reveal
+              show={!isGift}
+              fold={false}
+              className="col-span-2 row-span-3 grid min-w-0 grid-rows-subgrid gap-1 group-has-[#tx-quantity]:col-span-1 group-has-[#tx-withholding]:col-span-1"
+            >
               {/* THE SEGMENT RIDES THE LABEL ROW, and the label wraps beside it rather than
                   clipping where the column is too narrow for both. */}
               <div className="flex items-center justify-between gap-2">
@@ -972,12 +1027,43 @@ export function TransactionPanel() {
                   </>
                 )}
               />
-            </div>
+            </Reveal>
+
+            {/* A GIFT'S VALUE STANDS WHERE THE AMOUNT STOOD, as text and not a field: nobody types
+                it. After the amount in the DOM, so while one fades into the other this has a row of
+                its own, and moves up beside the units in one step. */}
+            <Reveal
+              show={isGift}
+              fold={false}
+              className="row-span-3 grid min-w-0 grid-rows-subgrid gap-1"
+            >
+              <span className="self-center text-small text-muted">{t.transaction.giftValue}</span>
+              <div
+                id={GIFT_VALUE_ID}
+                className="flex h-9 min-w-0 items-center font-mono text-body text-ink"
+              >
+                {shownFigure === null ? (
+                  <TooltipProvider>
+                    <Hint text={t.transaction.giftNoPriceHint(f.date(date))}>
+                      <span className="font-sans text-muted">{t.transaction.giftNoPrice}</span>
+                      <Info
+                        aria-hidden
+                        size={14}
+                        strokeWidth={2.25}
+                        className="flex-none text-info"
+                      />
+                    </Hint>
+                  </TooltipProvider>
+                ) : (
+                  (shownFigure ?? '—')
+                )}
+              </div>
+            </Reveal>
 
             {/* ON A PAYOUT THE WITHHOLDING TAKES THE SLOT «Одиниці» LEAVES — one layout rule
                 with a second occupant. The mirror image, a withholding in the units slot, is
                 refused on the rule rather than on taste: it would make the first column mean
-                units on four types and a deduction on the payouts. On a sell the units stay,
+                units on five types and a deduction on the payouts. On a sell the units stay,
                 so it spans both columns on a row of its own; the span asks the DOM, as the
                 amount's does, so Sell ↔ payout re-places in one step. IT DOES NOT HOLD THE AMOUNT
                 STILL — cells place in document order and the row's first occupant decides;

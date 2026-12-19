@@ -3215,6 +3215,9 @@
                       "transactions": [
                         "<every transaction, rows dated after today included>"
                       ],
+                      "giftValues": {
+                        "<transaction id>": 435.76
+                      },
                       "today": {
                         "date": "2026-10-06",
                         "quotes": {
@@ -3225,6 +3228,9 @@
                             "value": 1241.3,
                             "date": "2026-10-05"
                           }
+                        },
+                        "prices": {
+                          "<asset id>": 12.4504
                         },
                         "savedAt": "2026-10-06T08:15:00"
                       },
@@ -3798,6 +3804,9 @@
                           "value": 1241.3,
                           "date": "2026-10-04"
                         }
+                      },
+                      "prices": {
+                        "<asset id>": 12.458
                       },
                       "savedAt": "2026-10-06T08:15:00"
                     }

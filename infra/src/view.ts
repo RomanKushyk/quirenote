@@ -90,10 +90,12 @@ const VIEWED = derived({
     fx: { rate: 41.4983, date: '2026-10-06' },
     assets: ['<every asset>'],
     transactions: ['<every transaction, rows dated after today included>'],
+    giftValues: { '<transaction id>': 435.76 },
     today: {
       date: '2026-10-06',
       quotes: { '<asset id>': 1245.8 },
       previous: { '<asset id>': { value: 1241.3, date: '2026-10-05' } },
+      prices: { '<asset id>': 12.4504 },
       savedAt: '2026-10-06T08:15:00',
     },
     deleteCounts: { '<asset id>': { transactions: 3, quoteDays: 174 } },
@@ -133,6 +135,7 @@ const DAY = derived({
     date: '2026-10-05',
     quotes: { '<asset id>': 1245.8 },
     previous: { '<asset id>': { value: 1241.3, date: '2026-10-04' } },
+    prices: { '<asset id>': 12.458 },
     savedAt: '2026-10-06T08:15:00',
   },
 });
@@ -382,6 +385,8 @@ type Headers = { etag: string; 'cache-control': string; 'derivation-id': string 
  *  strong tag. */
 type Route = {
   variant: readonly unknown[];
+  /** The day asked for, which the archive's window reaches when it precedes every row. */
+  day?: string;
   /** Reads the archive's quotes of the caller's day for every linked ref, traded or not. */
   quotes?: true;
   /** Reads the archive's Inzhur instruments of the latest capture, whatever the ledger links. */
@@ -446,6 +451,7 @@ export async function view(deps: ViewDeps, event: ApiEvent): Promise<ApiResult |
           ? date
           : {
               variant: [DAY_ROUTE, date],
+              day: date,
               unchanged,
               answer: (rows, _fx, _version, headers) =>
                 respond(DAY, headers, JSON.stringify(dayBody(rows, date))),
@@ -489,7 +495,7 @@ async function read(
 
     const today = kyivDateIso(new Date(deps.now()));
     const ledger = await readLedger(deps.user, gate.caller.userId);
-    const span = archiveSpan(ledger.assets, ledger.transactions, today);
+    const span = archiveSpan(ledger.assets, ledger.transactions, today, route.day);
     const refs = route.quotes ? linkedRefs(ledger.assets) : [];
     const quoted = refs.length > 0 ? { refs, today } : undefined;
     const listed = route.instruments ? today : undefined;

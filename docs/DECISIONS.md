@@ -1369,8 +1369,8 @@ caller's prices and the archive's, the official rate and its day beside it, and 
 read, which a figure is cut from and a form is not: every asset and every transaction, uncut and in
 the order the composers read them, a row dated after the caller's day included; the quotes the user
 RECORDED on the caller's day, each asset's latest recorded one before it with the day it was
-recorded, and the latest witness time of any price the user recorded; and each asset's delete
-counts. The account's settings are no part of it: they ride `GET /me`, read beside it. A quote is recorded when a `user_price` row of the user gives it, priced as a stored day is,
+recorded, each asset's price on or before it, and the latest witness time of any price the user
+recorded; each gift's value; and each asset's delete counts. The account's settings are no part of it: they ride `GET /me`, read beside it. A quote is recorded when a `user_price` row of the user gives it, priced as a stored day is,
 so a carried grid day and an archive price are none and a price on a day its position holds none
 gives none. The delete counts are what `asset.delete` removes: the asset's transactions and every
 price row of it, a day its position held none included. One core function composes the quotes for
@@ -1385,8 +1385,11 @@ schedule of its latest `bond_terms` row with its amounts and its dates each once
 Core hands the dates and the schedule to the build under the assets linked to that ref as a bond,
 and Attributes' composer solves each bond's YTM at purchase against that schedule when the view is
 built, never stored. The
-archive is read for the linked refs from a week before the first transaction on or before the
-caller's day, so the first held day finds the observation before it. TWO VALIDATORS, NEVER ONE:
+archive is read for the linked refs from a week before the earliest of the first transaction, the
+caller's day and, on a read of one day, the day it names, so the first held day finds the
+observation before it and a gift is priced before any row is stored; a ledger linking nothing opens
+no archive. A GIFT'S VALUE IS SERVED BESIDE THE ROWS, by transaction and never as an `amount` on one:
+the rows are what an editor writes back and an export reads, and both refuse a gift that has one. TWO VALIDATORS, NEVER ONE:
 the read's tag is WEAK and composed from seven inputs — the caller, the write's strong tag, a digest
 of the sell rows read, a digest of the schedules served, the rate served with its day, the Kyiv
 day and the derivation identifier — while a write's precondition is the caller and `data_version`
@@ -1420,7 +1423,11 @@ reads every row. A day with nothing recorded, before the first row, after the la
 answers with no quote and each held position's value before it — the units held on the day at the
 latest price before it, the user's or the archive's, as the capital carries the day — if any, so the
 quotes screen's pending change is the price move alone and, on a day nothing is observed on yet,
-equals the capital's move on save. It goes
+equals the capital's move on save. Both carry each asset's per-unit price on or before the day,
+either source, held or not, the one a gift of that day is valued at; an asset with none has no
+entry, so the form tells a day with no price from one not read yet. The form multiplies it by the
+units being typed through core's `giftValue`, the rounding the build uses, and a read that is out or
+failed leaves the form standing with «—». It goes
 through `/view`'s gate and read with `/view`'s cache policy, 304 and `derivation-id`, its tag the
 read's seven inputs and its route and date, so it reads the rate its body does not use. Once the gate admits the
 caller and before the ledger is read, a `date` that is no calendar date in yyyy-MM-dd, by the door a

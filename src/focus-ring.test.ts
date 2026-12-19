@@ -116,7 +116,7 @@ describe('a control with a shadow of its own', () => {
   // NOT FOCUSABLE, or focused only as a fallback with its own edge: each owner is named, and the
   // map is compared exactly, so a new shadow on a control fails until it lists the halo.
   const NO_HALO: Record<string, [owner: string, count: number]> = {
-    'shadow-(--shadow-popover)': ['Tooltip', 1],
+    'shadow-(--shadow-popover)': ['Tooltip and Hint, divs never focused', 2],
     'shadow-[0_0_0_1px_var(--color-card)]': ['Coverage KEYLINE, on divs', 1],
     'shadow-[1px_0_0_var(--color-table-band)]': ['the table head, a th', 1],
     'last:shadow-none': ['the table head, a th', 1],

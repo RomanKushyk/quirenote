@@ -65,13 +65,14 @@ interface Day {
   date: string;
   quotes: Record<string, number>;
   previous: Record<string, { value: number; date: string }>;
+  prices: Record<string, number>;
   savedAt: string | null;
 }
 
 /** The reads of one day over stored snapshots, written without core: the form's prefill less a
  *  position held none of that day, each held position's baseline — the day's units at its last
- *  per-unit price before it, a quote of a position held none of having no such price — and the
- *  latest save time. */
+ *  per-unit price before it, a quote of a position held none of having no such price — each
+ *  asset's last per-unit price on or before the day, held then or not, and the latest save time. */
 function storedDay(
   snapshots: Snapshot[],
   transactions: Transaction[],
@@ -81,7 +82,13 @@ function storedDay(
   const heldOn = (day: string) => unitsByAsset(transactions, day);
   const units = heldOn(date);
   const previous: Day['previous'] = {};
+  const prices: Day['prices'] = {};
+  const dated = [...snapshots].sort((a, b) => a.date.localeCompare(b.date));
   for (const id of assetIds) {
+    for (const s of dated) {
+      const count = heldOn(s.date)[id] ?? 0;
+      if (s.date <= date && s.quotes[id] > 0 && count > 0) prices[id] = s.quotes[id] / count;
+    }
     let best: Snapshot | undefined;
     for (const s of snapshots) {
       if (s.date >= date || !(s.quotes[id] > 0) || !((heldOn(s.date)[id] ?? 0) > 0)) continue;
@@ -102,7 +109,7 @@ function storedDay(
       ([id]) => (units[id] ?? 0) > 0,
     ),
   );
-  return { date, quotes, previous, savedAt };
+  return { date, quotes, previous, prices, savedAt };
 }
 
 /** Plain objects and arrays all the way down: what TanStack's structural sharing can see through.

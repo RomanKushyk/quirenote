@@ -249,6 +249,8 @@ const NOT_A_ROUTE: Record<string, Record<string, string>> = {
   ),
   'src/screens/TransactionPanel.tsx': {
     'accrual#rollbackNextCoupon': 'the transaction form moves the coupon pointer back on a delete',
+    'valuation#giftValue':
+      'the transaction form shows what units still being typed are worth, by the rounding the build uses',
   },
   'src/hooks/slices.ts': {
     'period#PERIOD_OPTIONS': 'the options a screen with a period takes its slice by',

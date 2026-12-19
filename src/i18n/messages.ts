@@ -1567,6 +1567,12 @@ export const en = {
     // THIS language's grammar (*Language, numbers, fonts*), so «positive» is not what
     // is wrong with a pasted «16,5» — it is positive.
     quantityUnreadable: 'Enter a number.',
+    // A gift brings units in with no price: what they were worth stands where the amount does.
+    giftValue: 'Value on the date',
+    giftNoPrice: 'no price',
+    // The gift goes first: a quote for a day with no units held is dropped.
+    giftNoPriceHint: (date: string) =>
+      `No price by this date. Save the gift, then record a quote for ${date}.`,
     submit: 'Record transaction',
     amountMissing: 'Enter an amount.',
     amountNotPositive: 'The amount has to be a positive number.',
@@ -1625,6 +1631,9 @@ export const en = {
       // asset days apart, are otherwise indistinguishable at the moment of
       // confirming something unrecoverable.
       ask: (amount: string, date: string) => `Delete ${amount} of ${date}?`,
+      // A gift has no amount, so its units name it.
+      askUnits: (units: string, date: string) =>
+        `Delete ${units} ${units === '1' ? 'unit' : 'units'} of ${date}?`,
       confirm: 'Delete',
       cancel: 'No',
       doneToast: 'Transaction deleted',
@@ -3194,6 +3203,10 @@ export const uk: Dict = {
     quantityMissing: 'Введіть кількість одиниць.',
     quantityNotPositive: 'Кількість має бути додатним числом.',
     quantityUnreadable: 'Вкажіть число.',
+    giftValue: 'Вартість на дату',
+    giftNoPrice: 'немає ціни',
+    giftNoPriceHint: (date: string) =>
+      `На цю дату немає ціни. Збережіть подарунок, а потім запишіть котирування на ${date}.`,
     submit: 'Записати транзакцію',
     amountMissing: 'Введіть суму.',
     amountNotPositive: 'Сума має бути додатним числом.',
@@ -3235,6 +3248,7 @@ export const uk: Dict = {
     delete: {
       aria: 'Видалити цей запис',
       ask: (amount: string, date: string) => `Видалити ${amount} від ${date}?`,
+      askUnits: (units: string, date: string) => `Видалити ${units} од. від ${date}?`,
       confirm: 'Видалити',
       cancel: 'Ні',
       doneToast: 'Транзакцію видалено',

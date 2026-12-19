@@ -107,12 +107,16 @@ describe('archiveSpan — the archive rows a ledger needs', () => {
     expect(ARCHIVE_LOOKBACK_DAYS).toBe(7);
   });
 
-  // Rows ahead: nothing is held on or before today, and the archive read refuses a span that
-  // ends before it starts.
-  it('reads nothing while every row is dated after today', () => {
+  // Rows ahead: a gift dated after today is priced at the latest quote on or before its day, which
+  // is today's or earlier, so the week before today is read.
+  it('reads the week before today while every row is dated after it', () => {
     expect(
       archiveSpan([fund('a', 'inzhur-reit')], [deposit('d1', '2026-10-07', 100)], '2026-10-06'),
-    ).toBeUndefined();
+    ).toEqual({
+      refs: ['inzhur-reit'],
+      from: addDays('2026-10-06', -ARCHIVE_LOOKBACK_DAYS),
+      to: '2026-10-06',
+    });
   });
 
   it('starts from the first row on or before today, whatever is dated after', () => {
@@ -120,6 +124,69 @@ describe('archiveSpan — the archive rows a ledger needs', () => {
     expect(archiveSpan([fund('a', 'inzhur-reit')], txs, '2026-10-06')?.from).toBe(
       addDays('2026-10-01', -ARCHIVE_LOOKBACK_DAYS),
     );
+  });
+
+  it('reads the week before today on an empty ledger', () => {
+    expect(archiveSpan([fund('a', 'inzhur-reit')], [], '2026-10-06')).toEqual({
+      refs: ['inzhur-reit'],
+      from: addDays('2026-10-06', -ARCHIVE_LOOKBACK_DAYS),
+      to: '2026-10-06',
+    });
+  });
+
+  describe('for the day a form asks about', () => {
+    const assets = [fund('a', 'inzhur-reit')];
+    const txs = [deposit('d1', '2026-09-10', 100)];
+    const first = addDays('2026-09-10', -ARCHIVE_LOOKBACK_DAYS);
+
+    it('takes the day as today when none is given', () => {
+      expect(archiveSpan(assets, txs, '2026-10-06')).toEqual(
+        archiveSpan(assets, txs, '2026-10-06', '2026-10-06'),
+      );
+    });
+
+    it('starts a week before a day that precedes the first row', () => {
+      expect(archiveSpan(assets, txs, '2026-10-06', '2026-08-20')).toEqual({
+        refs: ['inzhur-reit'],
+        from: addDays('2026-08-20', -ARCHIVE_LOOKBACK_DAYS),
+        to: '2026-10-06',
+      });
+    });
+
+    it.each(['2026-09-10', '2026-09-20', '2026-10-06'])(
+      'keeps the first row’s start for %s, a day on or after it up to today',
+      (day) => {
+        expect(archiveSpan(assets, txs, '2026-10-06', day)?.from).toBe(first);
+      },
+    );
+
+    // The read refuses a span that ends before it starts, and today is where every span ends.
+    it('ends at today for a day after it, and starts no later than today', () => {
+      expect(archiveSpan(assets, txs, '2026-10-06', '2026-12-01')).toEqual({
+        refs: ['inzhur-reit'],
+        from: first,
+        to: '2026-10-06',
+      });
+      const empty = archiveSpan(assets, [], '2026-10-06', '2026-12-01')!;
+      expect(empty.from).toBe(addDays('2026-10-06', -ARCHIVE_LOOKBACK_DAYS));
+      expect(empty.to).toBe('2026-10-06');
+      expect(empty.from <= empty.to).toBe(true);
+    });
+
+    it('starts a week before the earlier of today and the day while every row is ahead', () => {
+      const ahead = [deposit('d1', '2026-10-07', 100)];
+      expect(archiveSpan(assets, ahead, '2026-10-06', '2026-10-01')?.from).toBe(
+        addDays('2026-10-01', -ARCHIVE_LOOKBACK_DAYS),
+      );
+      expect(archiveSpan(assets, ahead, '2026-10-06', '2026-10-20')?.from).toBe(
+        addDays('2026-10-06', -ARCHIVE_LOOKBACK_DAYS),
+      );
+    });
+
+    it('reads nothing for a ledger that links no asset, whatever the day', () => {
+      expect(archiveSpan(SEED_ASSETS, [], TODAY, '2026-01-01')).toBeUndefined();
+      expect(archiveSpan(SEED_ASSETS, SEED_TRANSACTIONS, TODAY, '2026-12-01')).toBeUndefined();
+    });
   });
 });
 
@@ -188,6 +255,7 @@ describe('viewBody — what GET /view answers, from rows', () => {
       'fx',
       'assets',
       'transactions',
+      'giftValues',
       'today',
       'deleteCounts',
     ]);
@@ -657,6 +725,7 @@ describe('viewBody — the rows the editors read', () => {
       date: FACT_DAY,
       quotes: { f: 1045.68 },
       previous: { f: { value: 1100, date: '2026-09-20' } },
+      prices: { f: 10.45678 },
       savedAt: '2026-09-20T09:30:00',
     });
   });
@@ -685,6 +754,34 @@ describe('viewBody — the rows the editors read', () => {
     expect(viewBody({ ...tied, fx: FX }).today.previous).toEqual({
       f: { value: 1100, date: '2026-09-20' },
     });
+  });
+
+  // The per-unit price a gift form multiplies by: the latest on or before the caller's day, as
+  // recorded, not the day's value in kopecks.
+  it('carries each asset’s price on or before the caller’s day, unrounded', () => {
+    expect(viewBody({ ...factRows, fx: FX }).today.prices).toEqual({ f: 11 });
+    const quoted = {
+      ...factRows,
+      userPrices: [...factPrices, { assetId: 'f', asOf: FACT_DAY, price: 10.45678 }],
+    };
+    expect(viewBody({ ...quoted, fx: FX }).today.prices).toEqual({ f: 10.45678 });
+  });
+
+  it('carries no price dated after the caller’s day, nor one for an asset with none', () => {
+    const later = {
+      ...factRows,
+      assets: [...factAssets, fund('g', 'ref-g')],
+      userPrices: [...factPrices, { assetId: 'f', asOf: '2026-10-05', price: 12 }],
+    };
+    expect(viewBody({ ...later, fx: FX }).today.prices).toEqual({ f: 11 });
+  });
+
+  // Both sources, as the baseline reads them: the newer wins, the user's on a same-day tie.
+  it('prices from the archive where it is the latest, the user’s winning a same-day tie', () => {
+    const newer = { ...factRows, archiveRows: [observed('inzhur-reit', '2026-09-25', 12.5)] };
+    expect(viewBody({ ...newer, fx: FX }).today.prices).toEqual({ f: 12.5 });
+    const tied = { ...factRows, archiveRows: [observed('inzhur-reit', '2026-09-20', 12)] };
+    expect(viewBody({ ...tied, fx: FX }).today.prices).toEqual({ f: 11 });
   });
 
   it('counts what deleting each asset removes', () => {
@@ -767,6 +864,57 @@ describe('dayQuotes — what the user recorded on a day, and each position’s v
     expect(dayQuotes(uncounted, userOnly(priced), '2026-09-20').previous.h).toBeUndefined();
   });
 
+  // What a gift form multiplies its units by: the price as recorded, per unit, from the latest day
+  // on or before the one asked for.
+  it('names each asset’s latest price on or before the day, unrounded', () => {
+    expect(dayQuotes(txs, userOnly(prices), '2026-09-15').prices).toEqual({ f: 10, g: 40 });
+    expect(dayQuotes(txs, userOnly(prices), '2026-09-21').prices).toEqual({ f: 11, g: 41 });
+    // A price on the day itself counts.
+    expect(dayQuotes(txs, userOnly(prices), '2026-09-20').prices).toEqual({ f: 11, g: 41 });
+    const fine = [{ assetId: 'f', asOf: '2026-09-10', price: 10.45678 }];
+    expect(dayQuotes(txs.slice(0, 2), userOnly(fine), '2026-09-10').prices).toEqual({
+      f: 10.45678,
+    });
+  });
+
+  it('names the price of a position held none of on the day, and of an asset no row names', () => {
+    // f was sold on the 25th and priced on the 27th.
+    expect(dayQuotes(txs, userOnly(prices), '2026-09-30').prices).toEqual({ f: 12, g: 41 });
+    expect(dayQuotes([], userOnly([prices[1]]), '2026-09-30').prices).toEqual({ f: 10 });
+  });
+
+  it('leaves out an asset with no price on or before the day', () => {
+    const late = [...prices, { assetId: 'h', asOf: '2026-09-22', price: 5 }];
+    expect(dayQuotes(txs, userOnly(late), '2026-09-21').prices).toEqual({ f: 11, g: 41 });
+    expect(dayQuotes(txs, userOnly(late), '2026-09-22').prices).toEqual({ f: 11, g: 41, h: 5 });
+    expect(dayQuotes(txs, userOnly(prices), '2026-09-05').prices).toEqual({});
+  });
+
+  // Both sources, as `rebuildSnapshots` reads them: the newer observation wins, the user's on a tie.
+  it('reads both sources, the newer one winning and the user’s on a same-day tie', () => {
+    const both: PriceRows = {
+      user: [
+        { assetId: 'f', asOf: '2026-09-10', price: 10 },
+        { assetId: 'f', asOf: '2026-09-20', price: 11 },
+      ],
+      archive: [
+        { assetId: 'f', asOf: '2026-09-20', price: 12 },
+        { assetId: 'f', asOf: '2026-09-25', price: 12.5 },
+        { assetId: 'g', asOf: '2026-09-12', price: 40 },
+      ],
+    };
+    expect(dayQuotes(txs, both, '2026-09-20').prices).toEqual({ f: 11, g: 40 });
+    expect(dayQuotes(txs, both, '2026-09-24').prices).toEqual({ f: 11, g: 40 });
+    expect(dayQuotes(txs, both, '2026-09-26').prices).toEqual({ f: 12.5, g: 40 });
+    expect(dayQuotes(txs, both, '2026-09-11').prices).toEqual({ f: 10 });
+  });
+
+  it('names its assets in one order whatever order the rows arrive in', () => {
+    const keys = (p: PriceRow[]) => Object.keys(dayQuotes(txs, userOnly(p), '2026-09-21').prices);
+    expect(keys([...prices].reverse())).toEqual(['f', 'g']);
+    expect(keys(prices)).toEqual(['f', 'g']);
+  });
+
   it('names the latest witness time of any price, whatever the day asked for', () => {
     expect(dayQuotes(txs, userOnly(prices), '2026-09-10').savedAt).toBe('2026-09-27T11:00:00');
     expect(dayQuotes(txs, userOnly(prices), '2026-09-30').savedAt).toBe('2026-09-27T11:00:00');
@@ -782,12 +930,14 @@ describe('dayQuotes — what the user recorded on a day, and each position’s v
       date: '2026-01-01',
       quotes: {},
       previous: {},
+      prices: {},
       savedAt: '2026-09-27T11:00:00',
     });
     expect(dayQuotes([], userOnly([]), '2026-09-30')).toEqual({
       date: '2026-09-30',
       quotes: {},
       previous: {},
+      prices: {},
       savedAt: null,
     });
   });
@@ -820,6 +970,7 @@ describe('dayBody — what GET /view/day answers', () => {
       date: '2026-09-20',
       quotes: { f: 1100 },
       previous: { f: { value: 1000, date: '2026-09-10' } },
+      prices: { f: 11 },
       savedAt: '2026-09-20T09:30:00',
     });
   });
@@ -832,6 +983,7 @@ describe('dayBody — what GET /view/day answers', () => {
       date: '2026-09-25',
       quotes: {},
       previous: { f: { value: 1100, date: '2026-09-20' } },
+      prices: { f: 12 },
       savedAt: '2026-09-20T09:30:00',
     });
   });
@@ -844,6 +996,46 @@ describe('dayBody — what GET /view/day answers', () => {
       archiveRows: [observed('ref-g', '2026-09-24', 55)],
     };
     expect(dayBody(linked, '2026-09-26').previous.g).toEqual({ value: 550, date: '2026-09-24' });
+  });
+
+  it('answers each asset’s price on or before the day, from either source', () => {
+    expect(dayBody(rows, '2026-09-25').prices).toEqual({ f: 11 });
+    expect(dayBody(rows, '2026-09-20').prices).toEqual({ f: 11 });
+    const priced = { ...rows, archiveRows: [observed('inzhur-reit', '2026-09-25', 12.5)] };
+    expect(dayBody(priced, '2026-09-24').prices).toEqual({ f: 11 });
+    expect(dayBody(priced, '2026-09-25').prices).toEqual({ f: 12.5 });
+    // On the day both name, the user's.
+    const tied = { ...rows, archiveRows: [observed('inzhur-reit', '2026-09-20', 12)] };
+    expect(dayBody(tied, '2026-09-20').prices).toEqual({ f: 11 });
+  });
+
+  it('leaves out an asset with no price on or before the day', () => {
+    expect(dayBody(rows, '2026-09-09').prices).toEqual({});
+    const linked = { ...rows, assets: [...factAssets, fund('g', 'ref-g')] };
+    expect(dayBody(linked, '2026-09-25').prices).toEqual({ f: 11 });
+  });
+
+  // No row at all, or none before the day: the archive's price is all there is, and it is found.
+  it('finds a linked asset’s archive price on an empty ledger', () => {
+    const empty = {
+      assets: factAssets,
+      transactions: [],
+      userPrices: [],
+      archiveRows: [observed('INZHUR-REIT', '2026-09-24', 55)],
+      paymentDates: [],
+      today: FACT_DAY,
+    };
+    expect(dayBody(empty, '2026-09-26').prices).toEqual({ f: 55 });
+    expect(dayBody(empty, '2026-09-23').prices).toEqual({});
+  });
+
+  it('finds it for a day before the first row', () => {
+    const early = {
+      ...factRows,
+      userPrices: [],
+      archiveRows: [observed('inzhur-reit', '2026-09-05', 9.5)],
+    };
+    expect(dayBody(early, '2026-09-08').prices).toEqual({ f: 9.5 });
   });
 
   // A form reads every row, and so does this: the day the figures are cut at bounds nothing here.
@@ -1240,6 +1432,68 @@ describe('a gift through the served view', () => {
       const gift = viewBody(rows).transactions.find((t) => t.id === 'g')!;
       expect(gift).toEqual(stored[2]);
       expect(Object.hasOwn(gift, 'amount')).toBe(false);
+    });
+  });
+
+  // Served beside the rows, which stay as stored: the ledger and the form read the figure the build
+  // used, and an editor writing a row back would otherwise store it.
+  describe('the values served beside the rows', () => {
+    const later: Transaction = {
+      id: 'ahead',
+      date: '2026-09-01',
+      type: 'gift',
+      assetId: 'g1',
+      quantity: 10,
+    };
+    const withLater = { ...quoted, transactions: [...stored, later] };
+
+    it('names the gift’s value, the figure the build counted it at', () => {
+      const { giftValues } = viewBody(quoted);
+      expect(giftValues).toEqual({
+        g: servedInput(quoted).transactions.find((t) => t.id === 'g')!.amount,
+      });
+      expect(giftValues.g).toBeCloseTo(407.75, 2);
+    });
+
+    it('names gifts alone, the ledger’s other rows being none', () => {
+      expect(stored.length).toBeGreaterThan(1);
+      expect(Object.keys(viewBody(quoted).giftValues)).toEqual(['g']);
+    });
+
+    it('leaves out a gift no price stands behind', () => {
+      expect(viewBody(unquoted).giftValues).toEqual({});
+    });
+
+    it('names a gift dated after today too, at the latest price on or before its day', () => {
+      const { giftValues } = viewBody(withLater);
+      expect(giftValues.ahead).toBe(118);
+      expect(giftValues.g).toBeCloseTo(407.75, 2);
+    });
+
+    it('takes the archive’s price, the user’s winning a same-day tie', () => {
+      const archived = (row: ArchiveRow) => ({
+        ...rowsOf([price('2025-01-10', 35.17 / 3)]),
+        archiveRows: [row],
+      });
+      expect(viewBody(archived(observed('gift-fund', '2025-06-05', 12))).giftValues.g).toBe(420);
+      const tied = {
+        ...archived(observed('gift-fund', GIFT_DAY, 12)),
+        userPrices: quoted.userPrices,
+      };
+      expect(viewBody(tied).giftValues.g).toBeCloseTo(407.75, 2);
+    });
+
+    it('keeps the rows as stored beside them, a gift dated ahead too', () => {
+      const gifts = viewBody(withLater).transactions.filter((t) => t.type === 'gift');
+      expect(gifts).toEqual([stored[2], later]);
+      for (const gift of gifts) expect(Object.hasOwn(gift, 'amount')).toBe(false);
+    });
+
+    it('names its gifts in one order whatever order the rows arrive in', () => {
+      const keys = (transactions: Transaction[]) =>
+        Object.keys(viewBody({ ...withLater, transactions }).giftValues);
+      expect(keys([...withLater.transactions].reverse())).toEqual(keys(withLater.transactions));
+      expect(keys(withLater.transactions)).toHaveLength(2);
     });
   });
 

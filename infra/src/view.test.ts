@@ -8,8 +8,8 @@ import type { PGlite } from '@electric-sql/pglite';
 import { importParts } from '@quirenote/core/backup/parts';
 import { PERIOD_OPTIONS } from '@quirenote/core/period';
 import { buildSeedSnapshots, SEED_ASSETS, SEED_TRANSACTIONS } from '@quirenote/core/seed';
-import type { Transaction } from '@quirenote/core/types';
-import { rebuildSnapshots, type PriceRow } from '@quirenote/core/valuation';
+import type { Asset, Transaction } from '@quirenote/core/types';
+import { rebuildSnapshots, valuedGifts, type PriceRow } from '@quirenote/core/valuation';
 import { buildView, type View } from '@quirenote/core/view/build';
 import {
   balancesBody,
@@ -301,6 +301,7 @@ describe('a signed-in caller gets every figure in one answer', () => {
       fx: RATE,
       assets,
       transactions,
+      giftValues: {},
       today: dayQuotes(transactions, { user: witnessed, archive }, TODAY),
       deleteCounts: deleteCounts(assets, transactions, user),
       etag: dataTag(SUB, '0'),
@@ -339,9 +340,21 @@ describe('a signed-in caller gets every figure in one answer', () => {
     expect(opened).toBe(0);
   });
 
-  it('opens no archive while every row is dated after today', async () => {
+  // A gift dated after today is priced by what the archive held up to today, so a linked ledger
+  // whose rows all lie ahead still reads it: the week before today.
+  it('opens the archive while every row is dated after today', async () => {
     await tagOf(deps({ now: () => Date.parse('2026-01-01T09:00:00Z') }));
-    expect(opened).toBe(0);
+    expect([opened, ended]).toEqual([1, 1]);
+  });
+
+  it('prices a linked asset from the archive’s week before today while every row is dated after it', async () => {
+    await observe('2025-12-30', ENERGY_REF, 9.9);
+    await observe('2025-12-20', ENERGY_REF, 9.5);
+    const { today } = await bodyOf<ViewBody>(
+      on(ROUTE),
+      deps({ now: () => Date.parse('2026-01-01T09:00:00Z') }),
+    );
+    expect(today.prices).toEqual({ [ENERGY]: 9.9 });
   });
 
   it('asks for the rate of the day the body is built for', async () => {
@@ -595,6 +608,78 @@ describe('the rows and facts the editors read', () => {
     expect(today.previous[REIT]).toEqual({ value: 68702.1, date: '2026-07-27' });
   });
 
+  // The price a gift form multiplies by, from either source: the archive's 27th is newer than
+  // energy's last recorded price, and today itself has none of either.
+  it('names each asset’s price on or before today, from either source', async () => {
+    const { today } = await answer();
+    const recorded = (assetId: string) =>
+      LEDGER.userPrices
+        .filter((p) => p.assetId === assetId)
+        .sort((a, b) => a.asOf.localeCompare(b.asOf))
+        .at(-1)!.price;
+    expect(today.prices[ENERGY]).toBe(10.35);
+    expect(today.prices[REIT]).toBe(recorded(REIT));
+    expect(Object.keys(today.prices).sort()).toEqual(LEDGER.assets.map((a) => a.id).sort());
+  });
+
+  describe('a gift’s value', () => {
+    const gift = (id: string, date: string, assetId: string, quantity: number): Transaction => ({
+      id: `00000000-0000-4000-8000-0000000000${id}`,
+      date,
+      type: 'gift',
+      assetId,
+      quantity,
+    });
+    const gifts = {
+      reit: gift('a1', '2026-07-10', REIT, 35),
+      energy: gift('a2', '2026-07-27', ENERGY, 10),
+      ahead: gift('a3', '2026-08-15', ENERGY, 4),
+      none: gift('a4', '2026-02-02', REIT, 3),
+    };
+    const answerWithGifts = async () => {
+      await writeLedger(db, SUB, {
+        assets: [],
+        transactions: Object.values(gifts),
+        userPrices: [],
+      });
+      return answer();
+    };
+
+    it('answers each gift’s value, the figure the build counts it at', async () => {
+      const { giftValues } = await answerWithGifts();
+      const counted = valuedGifts(Object.values(gifts), {
+        user: LEDGER.userPrices,
+        archive: ARCHIVE.map(([asOf, price]) => ({ assetId: ENERGY, asOf, price })),
+      });
+      const expected = Object.fromEntries(
+        counted.filter((t) => t.amount !== undefined).map((t) => [t.id, t.amount]),
+      );
+      expect(giftValues).toEqual(expected);
+      // The archive's 27th beats the user's 25th, and a gift dated ahead takes the latest before it.
+      expect(giftValues[gifts.energy.id]).toBe(103.5);
+      expect(giftValues[gifts.ahead.id]).toBe(41.4);
+      expect(Object.hasOwn(giftValues, gifts.reit.id)).toBe(true);
+    });
+
+    it('leaves out a gift no price stands behind', async () => {
+      const { giftValues } = await answerWithGifts();
+      expect(Object.hasOwn(giftValues, gifts.none.id)).toBe(false);
+    });
+
+    it('serves the rows as stored, a gift with no amount', async () => {
+      const { transactions } = await answerWithGifts();
+      for (const stored of Object.values(gifts)) {
+        const row = transactions.find((t) => t.id === stored.id)!;
+        expect(row).toEqual(stored);
+        expect(Object.hasOwn(row, 'amount')).toBe(false);
+      }
+    });
+
+    it('answers no value where the ledger holds no gift', async () => {
+      expect((await answer()).giftValues).toEqual({});
+    });
+  });
+
   it('names the latest witness time of the user’s prices, whichever day carries it', async () => {
     await db.query('UPDATE user_price SET observed_at = NULL');
     expect((await answer()).today.savedAt).toBeNull();
@@ -638,10 +723,19 @@ describe('the rows and facts the editors read', () => {
   });
 
   it('lists the body’s keys exactly, as the published example does', async () => {
-    const keys = ['view', 'fx', 'assets', 'transactions', 'today', 'deleteCounts', 'etag'];
+    const keys = [
+      'view',
+      'fx',
+      'assets',
+      'transactions',
+      'giftValues',
+      'today',
+      'deleteCounts',
+      'etag',
+    ];
     const body = await answer();
     expect(Object.keys(body)).toEqual(keys);
-    expect(Object.keys(body.today)).toEqual(['date', 'quotes', 'previous', 'savedAt']);
+    expect(Object.keys(body.today)).toEqual(['date', 'quotes', 'previous', 'prices', 'savedAt']);
     const document = JSON.parse(
       readFileSync(new URL('../../docs/reference/openapi.json', import.meta.url), 'utf8'),
     );
@@ -1058,6 +1152,7 @@ describe('GET /view/day answers a day’s recorded quotes', () => {
       date: '2026-02-02',
       quotes: {},
       previous: {},
+      prices: {},
       savedAt: STAMP,
     });
   });
@@ -1068,6 +1163,7 @@ describe('GET /view/day answers a day’s recorded quotes', () => {
       date: '2026-07-27',
       quotes: {},
       previous: {},
+      prices: {},
       savedAt: null,
     });
   });
@@ -1109,8 +1205,99 @@ describe('GET /view/day answers a day’s recorded quotes', () => {
     expect(day.previous[REIT]).toEqual({ value: 68629.36, date: '2026-07-25' });
   });
 
+  describe('the price on or before the day', () => {
+    // The latest recorded on or before a day, as the user's rows alone give it.
+    const recorded = (assetId: string, date: string) =>
+      LEDGER.userPrices
+        .filter((p) => p.assetId === assetId && p.asOf <= date)
+        .sort((a, b) => a.asOf.localeCompare(b.asOf))
+        .at(-1)!.price;
+
+    it('answers each asset’s, from either source, the newer winning', async () => {
+      // The archive's 26th and 27th are newer than energy's last recorded price, the 25th.
+      expect((await dayOf('2026-07-27')).prices[ENERGY]).toBe(10.35);
+      expect((await dayOf('2026-07-26')).prices[ENERGY]).toBe(10.2);
+      expect((await dayOf('2026-07-25')).prices[ENERGY]).toBe(recorded(ENERGY, '2026-07-25'));
+      // The days after today carry the latest there is.
+      expect((await dayOf('2026-08-15')).prices[ENERGY]).toBe(10.35);
+      const day = await dayOf('2026-07-27');
+      expect(day.prices[REIT]).toBe(recorded(REIT, '2026-07-27'));
+      expect(day.prices[BOND]).toBe(recorded(BOND, '2026-07-27'));
+    });
+
+    it('answers the user’s on a day both sources name', async () => {
+      await db.query(
+        `INSERT INTO user_price (dataset_id, asset_id, as_of, price, observed_at)
+         SELECT dataset_id, $1, '2026-07-27', 11, now() FROM app_user WHERE user_id = $2`,
+        [ENERGY, SUB],
+      );
+      expect((await dayOf('2026-07-27')).prices[ENERGY]).toBe(11);
+      expect((await dayOf('2026-07-28')).prices[ENERGY]).toBe(11);
+    });
+
+    it('leaves out an asset with none on or before the day', async () => {
+      expect((await dayOf('2026-02-02')).prices).toEqual({});
+      // Reit and energy are priced from the third, the first bond from the fifth.
+      expect(Object.keys((await dayOf('2026-02-04')).prices).sort()).toEqual([REIT, ENERGY].sort());
+    });
+
+    // A ledger with no row has no first row to start the archive's read from.
+    describe('of a linked asset on a ledger of its own', () => {
+      const own: Asset = {
+        ...LEDGER.assets.find((a) => a.id === ENERGY)!,
+        id: '00000000-0000-4000-8000-0000000000b1',
+      };
+      const gift = (date: string): Transaction => ({
+        id: '00000000-0000-4000-8000-0000000000b2',
+        date,
+        type: 'gift',
+        assetId: own.id,
+        quantity: 35,
+      });
+      const twinsDay = async (date: string) => {
+        opened = 0;
+        ended = 0;
+        return dayOf(date, TWIN, TWIN_EMAIL);
+      };
+      const writeTwin = async (transactions: Transaction[]) => {
+        await insertUser(db, TWIN, TWIN_EMAIL);
+        await writeLedger(db, TWIN, { assets: [own], transactions, userPrices: [] });
+      };
+
+      it('is found on an empty ledger', async () => {
+        await writeTwin([]);
+        expect((await twinsDay('2026-07-27')).prices).toEqual({ [own.id]: 10.35 });
+        expect([opened, ended]).toEqual([1, 1]);
+        expect((await twinsDay('2026-07-26')).prices).toEqual({ [own.id]: 10.2 });
+      });
+
+      it('is found on an empty ledger for a day after today, from the archive up to today', async () => {
+        await writeTwin([]);
+        expect((await twinsDay('2026-09-01')).prices).toEqual({ [own.id]: 10.35 });
+      });
+
+      it('is found for a day before the first stored row', async () => {
+        await writeTwin([gift('2026-07-27')]);
+        await observe('2026-05-01', ENERGY_REF, 9.5);
+        expect((await twinsDay('2026-05-02')).prices).toEqual({ [own.id]: 9.5 });
+        expect((await twinsDay('2026-04-20')).prices).toEqual({});
+      });
+
+      it('is found for a day before today while every row is dated after today', async () => {
+        await writeTwin([gift('2026-09-15')]);
+        await observe('2026-05-01', ENERGY_REF, 9.5);
+        expect((await twinsDay('2026-05-02')).prices).toEqual({ [own.id]: 9.5 });
+      });
+
+      it('is left out while the archive holds none on or before the day', async () => {
+        await writeTwin([]);
+        expect((await twinsDay('2026-07-25')).prices).toEqual({});
+      });
+    });
+  });
+
   it('lists the body’s keys exactly, as the published example does', async () => {
-    const keys = ['date', 'quotes', 'previous', 'savedAt'];
+    const keys = ['date', 'quotes', 'previous', 'prices', 'savedAt'];
     expect(Object.keys(await dayOf('2026-07-27'))).toEqual(keys);
     const document = JSON.parse(
       readFileSync(new URL('../../docs/reference/openapi.json', import.meta.url), 'utf8'),

@@ -37,7 +37,7 @@ const VALUED = rowsWith(gift(held.id));
 // No quote of the asset on or before the gift's day, so nothing says what it was worth.
 const UNVALUED = rowsWith(gift(unquoted.id), [unquoted]);
 
-const viewOf = (rows: typeof VALUED) =>
+const bodyOf = (rows: typeof VALUED) =>
   viewBody({
     assets: rows.assets,
     transactions: rows.transactions,
@@ -46,7 +46,8 @@ const viewOf = (rows: typeof VALUED) =>
     paymentDates: [],
     today: TODAY,
     fx: undefined,
-  }).view;
+  });
+const viewOf = (rows: typeof VALUED) => bodyOf(rows).view;
 
 let api: FakeApi;
 vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => api.fetch(input, init));
@@ -198,10 +199,17 @@ describe('/, the quotes form', () => {
 });
 
 describe('/transactions', () => {
-  it('names the row «Подарунок», its units told and its amount «—»', async () => {
+  it('names the row «Подарунок», its units told and its value where an amount stands', async () => {
     await open('/transactions', VALUED, '[data-delete-row="g1"]');
     const row = document.querySelector('[data-delete-row="g1"]')!.closest('tbody')!.textContent!;
     expect(row).toContain('Подарунок');
+    expect(row).toContain(f.num(bodyOf(VALUED).giftValues.g1));
+    expect(row).not.toMatch(/—|NaN|undefined/);
+  });
+
+  it('reads «—» for a gift with no price', async () => {
+    await open('/transactions', UNVALUED, '[data-delete-row="g1"]');
+    const row = document.querySelector('[data-delete-row="g1"]')!.closest('tbody')!.textContent!;
     expect(row).toContain('—');
     expect(row).not.toMatch(/NaN|undefined/);
   });

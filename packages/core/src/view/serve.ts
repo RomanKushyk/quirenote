@@ -7,6 +7,7 @@ import type { PeriodOption } from '../period';
 import type { Asset, Transaction } from '../types';
 import {
   carriedValuesOn,
+  pricesOn,
   rebuildSnapshots,
   snapshotsOfPrices,
   valuedGifts,
@@ -52,7 +53,7 @@ export interface Fx {
 }
 
 /** What the user recorded on one day, and each position's value before it: the quotes screen's
- *  prefill, its subline and baseline, and its last-saved stamp. */
+ *  prefill, its subline and baseline, and its last-saved stamp; and the prices a gift is valued at. */
 export interface DayQuotes {
   date: string;
   /** Each asset's recorded ₴ quote that day. A position held none of that day has none. */
@@ -60,6 +61,9 @@ export interface DayQuotes {
   /** Each position held on the day at the latest price strictly before it, either source, under
    *  that price's day: the capital's value of the day until anything is observed on it. */
   previous: Record<string, { value: number; date: string }>;
+  /** Each asset's per-unit price on or before the day, either source, held or not: what a gift
+   *  dated that day is valued at. An asset with none has no entry. */
+  prices: Record<string, number>;
   /** The latest witness time of any price the user recorded, on any day. */
   savedAt: string | null;
 }
@@ -80,6 +84,9 @@ export interface ViewBody {
    *  after the caller's day. */
   assets: Asset[];
   transactions: Transaction[];
+  /** What the build counts each gift at, by transaction: beside the rows, which hold no amount for
+   *  one. A gift with no price on or before its day has no entry. */
+  giftValues: Record<string, number>;
   /** The caller's day as the quotes screen opens on it. */
   today: DayQuotes;
   deleteCounts: Record<string, DeleteCount>;
@@ -163,19 +170,20 @@ export interface InstrumentsBody {
   entries: ArchivedInstrument[];
 }
 
-/** Nothing when no asset is linked or no row is dated on or before today: a span then reads
- *  nothing, and the archive's read refuses one that ends before it starts. */
+/** From the week before the earliest of the first row, today and the `day` asked for, so a gift is
+ *  priced before any row is stored; nothing when no asset is linked. Never from past today: the
+ *  archive's read refuses a span that ends before it starts. */
 export function archiveSpan(
   assets: Asset[],
   transactions: Transaction[],
   today: string,
+  day: string = today,
 ): ArchiveSpan | undefined {
   const refs = linkedRefs(assets);
-  let first: string | undefined;
-  for (const t of transactions)
-    if (t.date <= today && (first === undefined || t.date < first)) first = t.date;
-  if (refs.length === 0 || first === undefined) return undefined;
-  return { refs: refs.sort(), from: addDays(first, -ARCHIVE_LOOKBACK_DAYS), to: today };
+  if (refs.length === 0) return undefined;
+  let first = day < today ? day : today;
+  for (const t of transactions) if (t.date < first) first = t.date;
+  return { refs, from: addDays(first, -ARCHIVE_LOOKBACK_DAYS), to: today };
 }
 
 /** Each linked ref once, folded and sorted. */
@@ -257,6 +265,7 @@ export function dayQuotes(transactions: Transaction[], prices: PriceRows, date: 
     date,
     quotes: days.find((d) => d.date === date)?.quotes ?? {},
     previous: carriedValuesOn(transactions, prices, date),
+    prices: pricesOn(prices, date),
     savedAt,
   };
 }
@@ -280,6 +289,13 @@ export function deleteCounts(
   return Object.fromEntries(counts);
 }
 
+/** Each gift's value by its id, from rows `valuedGifts` has valued. */
+export function giftValues(valued: readonly Transaction[]): Record<string, number> {
+  return Object.fromEntries(
+    valued.flatMap((t) => (t.type === 'gift' && t.amount !== undefined ? [[t.id, t.amount]] : [])),
+  );
+}
+
 /** `buildView` over the rebuilt series, the rate beside it, and the rows the editors read. */
 export function viewBody(input: ServedRows & { fx: Fx | undefined }): ViewBody {
   const served = servedInput(input);
@@ -289,6 +305,7 @@ export function viewBody(input: ServedRows & { fx: Fx | undefined }): ViewBody {
     assets: served.assets,
     // As stored: a gift's value is the build's figure, and an editor would write it back.
     transactions: sortedTransactions(input.transactions),
+    giftValues: giftValues(served.transactions),
     today: dayQuotes(served.transactions, servedPrices(input), input.today),
     deleteCounts: deleteCounts(served.assets, served.transactions, input.userPrices),
   };

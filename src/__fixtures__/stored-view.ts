@@ -5,12 +5,13 @@
 import { todayIso } from '@quirenote/core/dates';
 import type { PeriodOption } from '@quirenote/core/period';
 import type { Asset, Snapshot, Transaction } from '@quirenote/core/types';
-import { pricesOfSnapshots } from '@quirenote/core/valuation';
+import { pricesOfSnapshots, valuedGifts } from '@quirenote/core/valuation';
 import { buildBalanceRow, paginateSnapshots } from '@quirenote/core/view/balances';
 import { buildView, ledgerAsOf } from '@quirenote/core/view/build';
 import type { ViewInput } from '@quirenote/core/view/input';
 import {
   dayQuotes,
+  giftValues,
   servedInput,
   type BalancesBody,
   type DayQuotes,
@@ -43,14 +44,16 @@ function storedInput(tables: AllTables, today: string): ViewInput {
   return { ...served, snapshots: tables.snapshots };
 }
 
-/** The day's read as the server composes it, over the stored quotes as per-unit rows at each day's
- *  own holding: the form's prefill, each held position's baseline, and the latest save time. */
+/** The stored quotes as per-unit rows at each day's own holding. */
+const storedPrices = (tables: AllTables) => ({
+  user: pricesOfSnapshots(tables.transactions, tables.snapshots),
+  archive: [],
+});
+
+/** The day's read as the server composes it, over `storedPrices`: the form's prefill, each held
+ *  position's baseline, each asset's price, and the latest save time. */
 const storedDay = (tables: AllTables, date: string): DayQuotes =>
-  dayQuotes(
-    tables.transactions,
-    { user: pricesOfSnapshots(tables.transactions, tables.snapshots), archive: [] },
-    date,
-  );
+  dayQuotes(tables.transactions, storedPrices(tables), date);
 
 /** What deleting each asset removes: its transactions, and its key from every stored day. */
 function storedDeleteCounts(
@@ -76,6 +79,7 @@ export function viewOf(tables: AllTables, today = todayIso()): ViewBody {
     fx: null,
     assets: input.assets,
     transactions: input.transactions,
+    giftValues: giftValues(valuedGifts(input.transactions, storedPrices(tables))),
     today: storedDay(tables, today),
     deleteCounts: storedDeleteCounts(input.assets, input.transactions, tables.snapshots),
   };

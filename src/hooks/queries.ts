@@ -628,6 +628,20 @@ export function useDayQuotes(date: string, today: DayQuotes): { day: DayQuotes; 
   return { day: carried ? today : (data ?? empty), pending: !carried && data === undefined };
 }
 
+/** Each asset's price on or before `date`, read once `wanted`: the caller's day costs no read.
+ *  Undefined while the read is out, after it fails, and from an API older than the field. A failed
+ *  one throws nothing, where `useDayQuotes` does: the form being typed in stands. */
+export function useDayPrices(
+  date: string,
+  today: DayQuotes,
+  wanted: boolean,
+): DayQuotes['prices'] | undefined {
+  const carried = date === today.date;
+  const allowed = useViewAllowed();
+  const { data } = useQuery({ ...dayQuery(date), enabled: allowed && wanted && !carried });
+  return carried ? today.prices : data?.prices;
+}
+
 /** Today's archived quotes of the linked refs: read when the quotes screen opens with a linked
  *  asset, and again on every `read`, which sends the validator held and answers undefined when it
  *  fails — the held answer stays in `data`. A failed read throws nothing: the press reports it. */
