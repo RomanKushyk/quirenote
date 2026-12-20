@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 // The current row of the sidebar, the rail and the «Ще» sheet is one glass knob inside it, and one
 // traveller carries it to the row chosen on Web Animations (current-item.md § Signed and
-// § Implementation checks). jsdom lays nothing out, so a row's place is stubbed by the link a node
-// stands in, and the animations are recorded rather than played.
+// § Implementation checks). A slide between two sizes cross-fades two knobs of fixed size, so a
+// keyframe holds a place, a scale and an opacity, and nothing the browser must lay out or paint.
+// jsdom lays nothing out, so a row's place is stubbed by the link a node stands in, and the
+// animations are recorded rather than played.
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { Dialog } from 'radix-ui';
 import { StrictMode, useState, useSyncExternalStore } from 'react';
@@ -157,6 +159,7 @@ const classes = (el: Element) => (el.getAttribute('class') ?? '').split(/\s+/).f
 const knobs = (nav: ParentNode) => [...nav.querySelectorAll<HTMLElement>('[data-knob]')];
 const tracks = (nav: ParentNode) => [...nav.querySelectorAll<HTMLElement>('[data-knob-track]')];
 const travellers = (nav: ParentNode) => [...nav.querySelectorAll<HTMLElement>('[data-knob-slide]')];
+const landings = (nav: ParentNode) => [...nav.querySelectorAll<HTMLElement>('[data-knob-land]')];
 const viewport = (nav: HTMLElement) =>
   nav.querySelector<HTMLElement>('[data-radix-scroll-area-viewport]')!;
 
@@ -188,16 +191,45 @@ const TOPS: Record<string, number> = {
 // The address row is 36 at r9 in the panel and the sheet; every other row, and the rail's profile
 // box, is 44 at r12.
 const address = (href: string) => kind !== 'rail' && href === '/profile';
-const boxOf = (href: string): Box => ({
-  left: kind === 'rail' ? 10 : 14,
-  top: TOPS[href] ?? 0,
-  width: kind === 'rail' ? 44 : 232,
-  height: address(href) ? 36 : 44,
-});
-const radiusOf = (href: string) => (address(href) ? '9px' : '12px');
 // The Scroller holds the rows alone in the panel and the rail, with Settings and the profile in the
 // foot outside it, and the whole navigation in the sheet, where it stands above the track.
 const scrolled = (href: string) => kind !== 'sheet' && href !== '/settings' && href !== '/profile';
+// The panel's rows are narrower than the foot's items, so a slide between them changes width; the
+// sheet's items and the rail's boxes are one width each.
+const widthOf = (href: string) => {
+  if (kind === 'rail') return 44;
+  if (kind === 'sheet') return 232;
+  return scrolled(href) ? 206 : 224;
+};
+const boxOf = (href: string): Box => ({
+  left: kind === 'rail' ? 10 : 14,
+  top: TOPS[href] ?? 0,
+  width: widthOf(href),
+  height: address(href) ? 36 : 44,
+});
+const radiusOf = (href: string) => (address(href) ? '9px' : '12px');
+
+/** Where an item's box stands in the track, in the numbers a knob is drawn from. */
+interface Place {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+}
+/** A row's place in its track: its offset, less the scroll it stands in. */
+const placed = (href: string, scroll = 0): Place => {
+  const b = boxOf(href);
+  return {
+    x: b.left,
+    y: b.top - (scrolled(href) ? scroll : 0),
+    width: b.width,
+    height: b.height,
+    radius: parseFloat(radiusOf(href)),
+  };
+};
+const sameSize = (a: Place, b: Place) =>
+  a.width === b.width && a.height === b.height && a.radius === b.radius;
 
 // The nav's scroll box in its track, with the head over it and the foot under it.
 const BAND = { left: 0, top: 110, width: 260, height: 500 };
@@ -262,20 +294,31 @@ function stubLayout(): () => void {
   };
 }
 
-/** The radius a link and what is in it have, which the place reads from whichever it reads: the
- *  shorthand and each corner. */
-function paintRadii() {
-  document.head.querySelectorAll('[data-test-radii]').forEach((style) => style.remove());
-  const rule = (selector: string, r: string) =>
-    `${selector} { border-radius: ${r}; border-top-left-radius: ${r}; border-top-right-radius: ${r}; ` +
-    `border-bottom-right-radius: ${r}; border-bottom-left-radius: ${r}; }`;
+const radiusRule = (selector: string, r: string) =>
+  `${selector} { border-radius: ${r}; border-top-left-radius: ${r}; border-top-right-radius: ${r}; ` +
+  `border-bottom-right-radius: ${r}; border-bottom-left-radius: ${r}; }`;
+/** A style the afterEach takes away. */
+function paint(css: string) {
   const style = document.createElement('style');
   style.setAttribute('data-test-radii', '');
-  style.textContent =
-    rule('a, a *', '12px') +
-    (kind === 'rail' ? '' : rule('a[href="/profile"], a[href="/profile"] *', '9px'));
+  style.textContent = css;
   document.head.append(style);
 }
+
+/** The radius a link and what is in it have, which the place reads from whichever it reads: the
+ *  shorthand and each corner. The hidden knobs rest at the opacity their class gives, which
+ *  Tailwind is not here to give. */
+function paintRadii() {
+  document.head.querySelectorAll('[data-test-radii]').forEach((style) => style.remove());
+  paint(
+    radiusRule('a, a *', '12px') +
+      (kind === 'rail' ? '' : radiusRule('a[href="/profile"], a[href="/profile"] *', '9px')) +
+      '.opacity-0 { opacity: 0; }',
+  );
+}
+
+/** How far the cross-fade has gone, as the browser would answer for the land knob mid-slide. */
+const crossFaded = (opacity: number) => paint(`[data-knob-land] { opacity: ${opacity}; }`);
 
 /* ───────────────────────── the animations, recorded and never played ───────────────────────── */
 
@@ -294,6 +337,9 @@ interface Played {
   target: Element;
   keyframes: Keyframe[];
   options: KeyframeAnimationOptions;
+  /** The target's inline size and radius as `animate` was called, which is when the browser reads
+   *  them: a knob is drawn at them, and no keyframe carries them. */
+  inline: { width: string; height: string; borderRadius: string };
   animation: FakeAnimation;
 }
 let played: Played[] = [];
@@ -337,11 +383,14 @@ const rectOf = (left: number, top: number, width: number, height: number) =>
     y: top,
     toJSON: () => ({}),
   }) as DOMRect;
-// The track stands here on the screen; the traveller stands at `flight`, far off until a test says
-// where it is. A knob or a link answers off the screen, so a place read from a box is plainly wrong.
+// The track stands here on the screen; the slide knob stands at `flight`, far off until a test says
+// where it is. The land knob, a knob or a link answers off the screen, so a place read from their
+// box is plainly wrong.
 const TRACK = { left: 20, top: 100 };
 const FAR = rectOf(7000, 7000, 1, 1);
 let flight = FAR;
+// A theme flip eases the colours of everything, a resting traveller's too (`theme.ts`).
+let themeFlips = false;
 
 function record() {
   vi.spyOn(Element.prototype, 'animate').mockImplementation(function (
@@ -350,33 +399,39 @@ function record() {
     options,
   ) {
     const animation = fakeAnimation();
+    const { width, height, borderRadius } = (this as HTMLElement).style;
     played.push({
       target: this,
       keyframes: keyframes as Keyframe[],
       options: (options ?? {}) as KeyframeAnimationOptions,
+      inline: { width, height, borderRadius },
       animation,
     });
     return animation as unknown as Animation;
   });
   // What the browser lists: the animations a target still holds, not those cancelled or ended.
   vi.spyOn(Element.prototype, 'getAnimations').mockImplementation(function (this: Element) {
-    return played
+    const own = played
       .filter((p) => p.target === this && !p.animation.cancelled && !p.animation.done)
-      .map((p) => p.animation) as unknown as Animation[];
+      .map((p) => p.animation);
+    return (themeFlips ? [fakeAnimation(), ...own] : own) as unknown as Animation[];
   });
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.matches('[data-knob-track]')) return rectOf(TRACK.left, TRACK.top, 300, 700);
     if (this.matches('[data-knob-slide]')) return flight;
-    if (this.matches('[data-knob], a')) return FAR;
+    if (this.matches('[data-knob], [data-knob-land], a')) return FAR;
     return rectOf(0, 0, 0, 0);
   });
 }
 
 const slides = () => played.filter((p) => p.target.hasAttribute('data-knob-slide'));
+const lands = () => played.filter((p) => p.target.hasAttribute('data-knob-land'));
 const hides = () => played.filter((p) => p.target.hasAttribute('data-knob'));
 /** Everything the knob is animated by, whichever element carries it. */
 const knobMotion = () =>
-  played.filter((p) => p.target.matches('[data-knob], [data-knob-slide]')).map((p) => p.keyframes);
+  played
+    .filter((p) => p.target.matches('[data-knob], [data-knob-slide], [data-knob-land]'))
+    .map((p) => p.keyframes);
 /** Time passing: every animation still playing has ended. */
 const settle = () => act(async () => void played.forEach((p) => p.animation.finish()));
 
@@ -393,6 +448,7 @@ beforeEach(() => {
   media.reduced = false;
   played = [];
   flight = FAR;
+  themeFlips = false;
   scrolledBy = 0;
   kind = 'panel';
   useSettings.setState(useSettings.getInitialState(), true);
@@ -454,6 +510,13 @@ const SHEET_USER = USER_ROUTES.filter((to) => !DOCKED.includes(to));
 const SHEET_ADMIN = ['/settings', '/profile'];
 /** A route each navigation holds, away from the first row and from Settings. */
 const HELD: Record<Kind, string> = { panel: '/yield', rail: '/yield', sheet: '/balances' };
+/** Route changes from `HELD` through every kind of move: between rows, into the foot and within it,
+ *  out to a route no row holds, and back in. */
+const SEQUENCE: Record<Kind, string[]> = {
+  panel: ['/yield', '/transactions', '/settings', '/profile', '/nowhere', '/overview'],
+  rail: ['/yield', '/transactions', '/settings', '/profile', '/nowhere', '/overview'],
+  sheet: ['/payouts', '/transactions', '/settings', '/profile', '/nowhere', '/portfolio'],
+};
 
 /** The one knob stands in the one current link of `nav`, and in nothing else. */
 function expectKnobOn(nav: HTMLElement, path: string) {
@@ -479,30 +542,52 @@ describe('the harness answers as a browser would', () => {
     document.body.innerHTML =
       '<div data-knob-track><div data-radix-scroll-area-viewport>' +
       '<a href="/yield"><span data-knob></span></a>' +
+      '<a href="/settings"><span data-knob></span></a>' +
       '<a href="/profile"><span data-knob></span></a></div></div>';
     paintRadii();
-    const [yielded, profile] = knobs(document.body);
+    const [yielded, settings, profile] = knobs(document.body);
     const row = link(document.body, '/yield');
     expect(row.offsetParent).toBe(document.querySelector('[data-knob-track]'));
     expect(yielded!.offsetParent).toBe(row);
     expect(document.querySelector<HTMLElement>('[data-knob-track]')!.offsetParent).toBeNull();
     expect([row.offsetLeft, row.offsetTop, row.offsetWidth, row.offsetHeight]).toEqual([
-      14, 388, 232, 44,
+      14, 388, 206, 44,
     ]);
     expect([yielded!.offsetLeft, yielded!.offsetTop]).toEqual([0, 0]);
-    expect([yielded!.offsetWidth, yielded!.offsetHeight]).toEqual([232, 44]);
-    expect(profile!.offsetHeight).toBe(36);
+    expect([yielded!.offsetWidth, yielded!.offsetHeight]).toEqual([206, 44]);
+    // The foot's items stand outside the Scroller, wider than the rows in it.
+    expect([settings!.offsetWidth, settings!.offsetHeight]).toEqual([224, 44]);
+    expect([profile!.offsetWidth, profile!.offsetHeight]).toEqual([224, 36]);
     expect(getComputedStyle(yielded!).borderRadius).toBe('12px');
     expect(getComputedStyle(profile!).borderRadius).toBe('9px');
   });
 
-  it('reads a box only for the track and the traveller, and lists what still plays', () => {
+  // A slide changes size where the design's boxes do: in the panel between a row and the foot, and
+  // in the foot between Settings and the address row; in the sheet only the latter; in the rail never.
+  it.each(KINDS)(
+    'sizes the rows, Settings and the address row of the %s as the design does',
+    (as) => {
+      kind = as;
+      const [row, settings, mine] = [HELD[as], '/settings', '/profile'].map((to) => placed(to));
+      expect(sameSize(row!, settings!), 'a row and Settings').toBe(as !== 'panel');
+      expect(sameSize(settings!, mine!), 'Settings and the address row').toBe(as === 'rail');
+      expect(sameSize(row!, mine!), 'a row and the address row').toBe(as === 'rail');
+    },
+  );
+
+  it('reads a box only for the track and the slide knob, and lists what still plays', () => {
     document.body.innerHTML =
-      '<div data-knob-track><span data-knob-slide></span><a href="/yield"><span data-knob></span></a></div>';
+      '<div data-knob-track><span data-knob-slide></span><span data-knob-land></span>' +
+      '<a href="/yield"><span data-knob></span></a></div>';
     const track = document.querySelector<HTMLElement>('[data-knob-track]')!;
     const traveller = document.querySelector<HTMLElement>('[data-knob-slide]')!;
+    const land = document.querySelector<HTMLElement>('[data-knob-land]')!;
     expect(track.getBoundingClientRect().left).toBe(TRACK.left);
     expect(traveller.getBoundingClientRect().left).toBe(7000);
+    expect(land.getBoundingClientRect().left).toBe(7000);
+    flight = rectOf(1, 2, 3, 4);
+    expect(traveller.getBoundingClientRect().left).toBe(1);
+    expect(land.getBoundingClientRect().left, 'the land knob stands where the slide is').toBe(7000);
     expect(link(document.body, '/yield').getBoundingClientRect().left).toBe(7000);
     expect(traveller.getAnimations()).toHaveLength(0);
     const first = traveller.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150 });
@@ -513,6 +598,25 @@ describe('the harness answers as a browser would', () => {
     expect(traveller.getAnimations()).toHaveLength(0);
     traveller.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150 }).cancel();
     expect(traveller.getAnimations()).toHaveLength(0);
+  });
+
+  // A knob's size is read when `animate` is called, so a later write must not reach what is recorded.
+  it('records the inline size and radius a target has when it is animated', () => {
+    document.body.innerHTML = '<span data-knob-slide></span>';
+    const traveller = document.querySelector<HTMLElement>('[data-knob-slide]')!;
+    Object.assign(traveller.style, { width: '10px', height: '20px', borderRadius: '3px' });
+    traveller.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150 });
+    traveller.style.width = '99px';
+    expect(played[0]!.inline).toEqual({ width: '10px', height: '20px', borderRadius: '3px' });
+  });
+
+  it('answers a hidden knob as unseen, and the cross-fade a test paints for the land knob', () => {
+    document.body.innerHTML = '<span data-knob-land class="opacity-0"></span>';
+    paintRadii();
+    const land = document.querySelector<HTMLElement>('[data-knob-land]')!;
+    expect(getComputedStyle(land).opacity).toBe('0');
+    crossFaded(0.5);
+    expect(getComputedStyle(land).opacity).toBe('0.5');
   });
 });
 
@@ -625,7 +729,7 @@ describe('the knob stands on the current row', () => {
     const { nav } = await open(HELD[as], as);
     expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
     expect(nav.querySelectorAll('[aria-current]')).toHaveLength(1);
-    for (const el of [...knobs(nav), ...travellers(nav), ...tracks(nav)]) {
+    for (const el of [...knobs(nav), ...travellers(nav), ...landings(nav), ...tracks(nav)]) {
       expect(el.hasAttribute('aria-current')).toBe(false);
       expect(el.hasAttribute('data-current')).toBe(false);
     }
@@ -690,33 +794,95 @@ describe('a folded group keeps the knob on its current row', () => {
 
 /* ─────────────────────────────────── the knob slides to the row chosen ─────────────────────────────────── */
 
-// A row's place in its track: its offset, less the scroll it stands in.
-const placed = (href: string, scroll = 0) => {
-  const b = boxOf(href);
-  return {
-    translate: `${b.left}px ${b.top - (scrolled(href) ? scroll : 0)}px`,
-    width: `${b.width}px`,
-    height: `${b.height}px`,
-  };
+/** A keyframe's `scale` as the two numbers it reads, across and down; one number is both. */
+const scaleOf = (frame: Keyframe): [number, number] => {
+  const [across = NaN, down = across] = String(frame.scale).trim().split(/\s+/).map(Number);
+  return [across, down];
 };
+const PX = /^-?\d+(\.\d+)?px$/;
+/** All a keyframe may hold: a size or a radius in one is laid out or painted, which the compositor
+ *  cannot do. */
+const COMPOSITED = ['opacity', 'scale', 'translate'];
+const nameOf = (p: Played) =>
+  p.target.hasAttribute('data-knob-land') ? 'the land knob' : 'the slide knob';
+
+/** A knob's keyframe: where its corner stands, how far it is scaled from there, how opaque it is. */
+function expectFrame(
+  p: Played,
+  index: 0 | 1,
+  want: { at: Place; scale: [number, number]; opacity: number },
+) {
+  const frame = p.keyframes[index]!;
+  const label = `${nameOf(p)}, keyframe ${index}`;
+  expect(
+    Object.keys(frame).sort(),
+    `${label} holds more or less than the compositor takes`,
+  ).toEqual(COMPOSITED);
+  expect(frame.translate, `${label}: its place`).toBe(`${want.at.x}px ${want.at.y}px`);
+  const [across, down] = scaleOf(frame);
+  expect(across, `${label}: its scale across`).toBeCloseTo(want.scale[0], 3);
+  expect(down, `${label}: its scale down`).toBeCloseTo(want.scale[1], 3);
+  expect(frame.opacity, `${label}: its opacity`).toBe(want.opacity);
+}
+
+/** A knob's size and radius, written inline before it plays, in px. */
+function expectInline(p: Played, size: Place) {
+  const { width, height, borderRadius } = p.inline;
+  for (const value of [width, height, borderRadius]) {
+    expect(value, `${nameOf(p)} is not drawn at a size in px`).toMatch(PX);
+  }
+  expect(parseFloat(width), `${nameOf(p)}: its width`).toBeCloseTo(size.width, 2);
+  expect(parseFloat(height), `${nameOf(p)}: its height`).toBeCloseTo(size.height, 2);
+  expect(parseFloat(borderRadius), `${nameOf(p)}: its radius`).toBeCloseTo(size.radius, 2);
+}
+
+/** One travel of the traveller, `slide` and `land` as played: the slide knob is the old box and ends
+ *  on the new place; where the size or radius differs a land knob is the new box and starts on the
+ *  old place, and the two cross-fade over one place and one ease. */
+function expectTravel(
+  nav: HTMLElement,
+  slide: Played | undefined,
+  land: Played | undefined,
+  from: Place,
+  to: Place,
+) {
+  expect(slide, 'the traveller did not slide').toBeDefined();
+  expect(slide!.target).toBe(travellers(nav)[0]);
+  expect(slide!.keyframes, 'a slide is two keyframes').toHaveLength(2);
+  const changes = !sameSize(from, to);
+  expectFrame(slide!, 0, { at: from, scale: [1, 1], opacity: 1 });
+  expectFrame(slide!, 1, {
+    at: to,
+    scale: [to.width / from.width, to.height / from.height],
+    opacity: changes ? 0 : 1,
+  });
+  expectInline(slide!, from);
+  expect(slide!.options).toMatchObject({ duration: 300, easing: EASE_SOFT });
+  if (!changes) {
+    expect(land, 'the land knob played for a slide of one size').toBeUndefined();
+    return;
+  }
+  expect(land, 'a slide between two sizes plays no land knob').toBeDefined();
+  expect(land!.target).toBe(landings(nav)[0]);
+  expect(land!.keyframes, 'a land is two keyframes').toHaveLength(2);
+  expectFrame(land!, 0, {
+    at: from,
+    scale: [from.width / to.width, from.height / to.height],
+    opacity: 0,
+  });
+  expectFrame(land!, 1, { at: to, scale: [1, 1], opacity: 1 });
+  expectInline(land!, to);
+  expect(land!.options).toMatchObject({ duration: 300, easing: EASE_SOFT });
+}
 
 /** One slide of the traveller from `from` to `to`, and the new row's knob hidden while it passes. */
 function expectSlide(nav: HTMLElement, from: string, to: string, scroll = 0) {
+  const [a, b] = [placed(from, scroll), placed(to, scroll)];
   expect(slides(), 'the traveller did not slide once').toHaveLength(1);
-  const [slide] = slides();
-  expect(slide!.target).toBe(travellers(nav)[0]);
-  expect(slide!.keyframes, 'a slide is two keyframes').toHaveLength(2);
-  expect(slide!.keyframes[0]).toMatchObject({
-    ...placed(from, scroll),
-    borderRadius: radiusOf(from),
-    opacity: 1,
-  });
-  expect(slide!.keyframes[1]).toMatchObject({
-    ...placed(to, scroll),
-    borderRadius: radiusOf(to),
-    opacity: 1,
-  });
-  expect(slide!.options).toMatchObject({ duration: 300, easing: EASE_SOFT });
+  expectTravel(nav, slides()[0], lands()[0], a, b);
+  expect(lands(), 'the land knob plays once between two sizes, and not between one').toHaveLength(
+    sameSize(a, b) ? 0 : 1,
+  );
   expect(hides(), "the new row's knob is not hidden for the slide").toHaveLength(1);
   const [hide] = hides();
   expect(hide!.target.closest('a')).toBe(link(nav, to));
@@ -766,10 +932,13 @@ describe('the knob slides to the row chosen', () => {
   });
 
   // A slide is one change of the path under a mounted track: `main.tsx` mounts under StrictMode.
-  it('slides once under StrictMode', async () => {
-    const { nav } = await open('/overview', 'panel', { strict: true });
-    await tap(nav, '/yield');
-    expectSlide(nav, '/overview', '/yield');
+  it.each([
+    ['one size', '/overview', '/yield'],
+    ['two sizes', '/portfolio', '/settings'],
+  ])('slides once under StrictMode, between %s', async (_label, from, to) => {
+    const { nav } = await open(from, 'panel', { strict: true });
+    await tap(nav, to);
+    expectSlide(nav, from, to);
   });
 
   it('slides on Back as on a tap', async () => {
@@ -794,23 +963,108 @@ describe('the knob slides to the row chosen', () => {
     expectSlide(nav, '/yield', '/attributes');
   });
 
+  // Radius-only is a size change too: a place has no other. A rule after the base one sets Payouts'.
+  it('cross-fades two radii of one size, with a land knob', async () => {
+    const { nav } = await open('/balances', 'sheet');
+    paint(radiusRule('a[href="/payouts"], a[href="/payouts"] *', '20px'));
+    await tap(nav, '/payouts');
+    expectTravel(nav, slides()[0], lands()[0], placed('/balances'), {
+      ...placed('/payouts'),
+      radius: 20,
+    });
+  });
+
+  // The traveller is a cross-fade of two knobs of fixed size, so every size, radius and scale it
+  // is drawn at comes from an item's box, whichever way it goes.
+  it.each([
+    ['a row to Settings', 'panel', '/yield', '/settings'],
+    ['Settings to the address row', 'panel', '/settings', '/profile'],
+    ['the address row to a row', 'panel', '/profile', '/yield'],
+    ['Settings to the address row', 'sheet', '/settings', '/profile'],
+  ] as const)(
+    'draws both knobs as the old box at the start and the new at the end: %s in the %s',
+    async (_label, as, from, to) => {
+      const { nav } = await open(from, as);
+      await tap(nav, to);
+      const [slide, land] = [slides()[0]!, lands()[0]!];
+      expect(land, 'a slide between two sizes plays no land knob').toBeDefined();
+      const ends = [placed(from), placed(to)] as const;
+      for (const index of [0, 1] as const) {
+        for (const knob of [slide, land]) {
+          const [across, down] = scaleOf(knob.keyframes[index]!);
+          const item = ends[index];
+          expect(
+            parseFloat(knob.inline.width) * across,
+            `${nameOf(knob)} is not as wide`,
+          ).toBeCloseTo(item.width, 1);
+          expect(
+            parseFloat(knob.inline.height) * down,
+            `${nameOf(knob)} is not as high`,
+          ).toBeCloseTo(item.height, 1);
+          expect(knob.keyframes[index]!.translate, `${nameOf(knob)} is not on the item`).toBe(
+            `${item.x}px ${item.y}px`,
+          );
+        }
+      }
+      // The knob that is opaque at an end is unscaled there, so its corners are the item's own.
+      expect(slide.keyframes[0]!.opacity).toBe(1);
+      expect(scaleOf(slide.keyframes[0]!)).toEqual([1, 1]);
+      expect(parseFloat(slide.inline.borderRadius)).toBeCloseTo(ends[0].radius, 2);
+      expect(land.keyframes[1]!.opacity).toBe(1);
+      expect(scaleOf(land.keyframes[1]!)).toEqual([1, 1]);
+      expect(parseFloat(land.inline.borderRadius)).toBeCloseTo(ends[1].radius, 2);
+      // And the other is unseen there, whichever box it draws.
+      expect(slide.keyframes[1]!.opacity).toBe(0);
+      expect(land.keyframes[0]!.opacity).toBe(0);
+    },
+  );
+
+  // The compositor takes a place, a scale and an opacity; a size or a radius in a keyframe falls the
+  // slide to the main thread, which freezes while the new screen renders.
+  it.each(KINDS)('animates nothing but translate, scale and opacity in the %s', async (as) => {
+    const { router } = await open(HELD[as], as);
+    for (const to of SEQUENCE[as]) {
+      await go(router, to);
+      await settle();
+    }
+    expect(slides().length, 'the journey slid nowhere').toBeGreaterThan(0);
+    for (const keyframes of knobMotion()) {
+      for (const frame of keyframes) {
+        expect(
+          Object.keys(frame).filter((key) => !COMPOSITED.includes(key)),
+          `a keyframe holds ${JSON.stringify(frame)}`,
+        ).toEqual([]);
+      }
+    }
+    expect(lands().length > 0, 'a land knob where a size changes, and nowhere else').toBe(
+      as !== 'rail',
+    );
+  });
+
+  it('starts a slide from the old row while the theme cross-fades', async () => {
+    const { nav } = await open('/overview');
+    themeFlips = true;
+    await tap(nav, '/settings');
+    expectSlide(nav, '/overview', '/settings');
+  });
+
   it('turns from where the traveller stands when a row is chosen mid-slide', async () => {
     const { nav } = await open('/overview');
     await tap(nav, '/yield');
     const [first] = slides();
-    // The traveller is part of the way, 80 right of the track and 150 below its top.
-    flight = rectOf(TRACK.left + 80, TRACK.top + 150, 200, 40);
+    // The traveller is part of the way, 80 right of the track and 150 below its top, drawn at the
+    // size of a row: no size is under way.
+    flight = rectOf(TRACK.left + 80, TRACK.top + 150, 206, 44);
     await tap(nav, '/attributes');
     expect(slides(), 'the second choice did not slide').toHaveLength(2);
     const second = slides()[1]!;
-    expect(second.keyframes[0]).toMatchObject({
-      translate: '80px 150px',
-      width: '200px',
-      height: '40px',
-      opacity: 1,
-    });
-    expect(second.keyframes[1]).toMatchObject({ ...placed('/attributes'), opacity: 1 });
-    expect(second.options).toMatchObject({ duration: 300, easing: EASE_SOFT });
+    expectTravel(
+      nav,
+      second,
+      undefined,
+      { x: 80, y: 150, width: 206, height: 44, radius: 12 },
+      placed('/attributes'),
+    );
     // The first slide is not left playing under the second.
     expect(first!.animation.cancel, 'the traveller still plays the first slide').toHaveBeenCalled();
     expect(
@@ -819,8 +1073,76 @@ describe('the knob slides to the row chosen', () => {
         .map((a) => a as unknown),
       'the traveller plays more than the second slide',
     ).toEqual([second.animation]);
+    expect(lands(), 'the land knob played a slide of one size').toEqual([]);
     expectKnobOn(nav, '/attributes');
   });
+
+  // The box stood in is the slide knob's, so the turn's size is its rect, not an item's.
+  it('turns a slide of one size to an item of another from the size it stands at', async () => {
+    const { nav } = await open('/overview');
+    await tap(nav, '/yield');
+    flight = rectOf(TRACK.left + 80, TRACK.top + 150, 200, 40);
+    await tap(nav, '/settings');
+    expect(lands(), 'the second slide plays one land knob').toHaveLength(1);
+    expectTravel(
+      nav,
+      slides()[1],
+      lands()[0],
+      { x: 80, y: 150, width: 200, height: 40, radius: 12 },
+      placed('/settings'),
+    );
+  });
+
+  // The traveller's radius is the two knobs' by how far the cross-fade has gone, which is the land
+  // knob's opacity; a knob a test fades is read as the browser would read it.
+  it.each([
+    [0, 12],
+    [0.5, 10.5],
+    [1, 9],
+  ])(
+    'turns a slide between two sizes with the land knob at %s opacity, at a radius of %s px',
+    async (opacity, radius) => {
+      const { nav } = await open('/settings');
+      await tap(nav, '/profile');
+      const [first, firstLand] = [slides()[0]!, lands()[0]!];
+      expect(firstLand, 'a slide between two sizes plays no land knob').toBeDefined();
+      crossFaded(opacity);
+      flight = rectOf(TRACK.left + 80, TRACK.top + 150, 210, 40);
+      await tap(nav, '/yield');
+      expect(slides(), 'the second choice did not slide').toHaveLength(2);
+      expect(lands(), 'the second choice did not land').toHaveLength(2);
+      const [second, secondLand] = [slides()[1]!, lands()[1]!];
+      expectTravel(
+        nav,
+        second,
+        secondLand,
+        { x: 80, y: 150, width: 210, height: 40, radius },
+        placed('/yield'),
+      );
+      // Neither of the first slide's knobs is left playing under the second.
+      expect(
+        first.animation.cancel,
+        'the slide knob still plays the first slide',
+      ).toHaveBeenCalled();
+      expect(
+        firstLand.animation.cancel,
+        'the land knob still plays the first land',
+      ).toHaveBeenCalled();
+      expect(
+        travellers(nav)[0]!
+          .getAnimations()
+          .map((a) => a as unknown),
+        'the slide knob plays more than the second slide',
+      ).toEqual([second.animation]);
+      expect(
+        landings(nav)[0]!
+          .getAnimations()
+          .map((a) => a as unknown),
+        'the land knob plays more than the second land',
+      ).toEqual([secondLand.animation]);
+      expectKnobOn(nav, '/yield');
+    },
+  );
 
   describe.each(['panel', 'rail'] as const)('with the %s scrolled', (as) => {
     // The rows scroll inside the Scroller and Settings stands outside it: a place is the row's
@@ -906,6 +1228,20 @@ describe('the knob slides to the row chosen', () => {
     expect(hide!.animation.cancelled, 'the row is left without its knob').toBe(true);
   });
 
+  // Both knobs of the cross-fade stay put under a scroll as the one did, or the land knob would
+  // finish a slide its row has left.
+  it('ends a slide between two sizes on its row, both knobs, when the rows scroll under it', async () => {
+    const { nav } = await open('/yield');
+    await tap(nav, '/settings');
+    const [slide, land, hide] = [slides()[0]!, lands()[0]!, hides()[0]!];
+    expect(land, 'a slide between two sizes plays no land knob').toBeDefined();
+    for (const p of [slide, land, hide]) expect(p.animation.cancelled).toBe(false);
+    await act(async () => void fireEvent.scroll(viewport(nav)));
+    expect(slide.animation.cancelled, 'the slide knob slides on').toBe(true);
+    expect(land.animation.cancelled, 'the land knob slides on').toBe(true);
+    expect(hide.animation.cancelled, 'the row is left without its knob').toBe(true);
+  });
+
   // A row that changes bands in its group is a new element, which a transition cannot ease.
   it('eases the label and the glyph of the old row and the new over 150 ms, and no other', async () => {
     const style = document.createElement('style');
@@ -945,20 +1281,40 @@ describe('the knob slides to the row chosen', () => {
 
 /* ───────────────────────────────────── a route no row holds ───────────────────────────────────── */
 
+/** The slide knob alone fades in place, at the old item's size, with the land knob still. */
+function expectFade(nav: HTMLElement, from: string) {
+  expect(slides(), 'the traveller fades once').toHaveLength(1);
+  const [fade] = slides();
+  expect(fade!.target).toBe(travellers(nav)[0]);
+  expect(fade!.keyframes).toHaveLength(2);
+  const at = placed(from);
+  expectFrame(fade!, 0, { at, scale: [1, 1], opacity: 1 });
+  expectFrame(fade!, 1, { at, scale: [1, 1], opacity: 0 });
+  expectInline(fade!, at);
+  expect(fade!.options).toMatchObject({ duration: 150 });
+  expect(lands(), 'the land knob played for a fade').toEqual([]);
+}
+
 describe('the knob where no row holds the route', () => {
   it.each(KINDS)('fades out in place over 150 ms in the %s', async (as) => {
     const from = HELD[as];
     const { router, nav } = await open(from, as);
     await go(router, '/nowhere');
-    expect(slides(), 'the traveller fades once').toHaveLength(1);
-    const [fade] = slides();
-    expect(fade!.target).toBe(travellers(nav)[0]);
-    expect(fade!.keyframes).toHaveLength(2);
-    expect(fade!.keyframes[0]).toMatchObject({ ...placed(from), opacity: 1 });
-    expect(fade!.keyframes[1], 'the fade moved').toMatchObject({ ...placed(from), opacity: 0 });
-    expect(fade!.options).toMatchObject({ duration: 150 });
+    expectFade(nav, from);
     expect(hides(), 'a knob was animated where there is none').toEqual([]);
     expectNoKnob(nav);
+  });
+
+  // The fade is the old item's own box, whichever size that is.
+  it.each([
+    ['a row', 'panel', '/yield'],
+    ['Settings', 'panel', '/settings'],
+    ['the address row', 'panel', '/profile'],
+    ['the address row', 'sheet', '/profile'],
+  ] as const)('fades out from %s in the %s at its own size', async (_label, as, from) => {
+    const { router, nav } = await open(from, as);
+    await go(router, '/nowhere');
+    expectFade(nav, from);
   });
 
   it.each(KINDS)('fades in over 150 ms in the %s, the traveller still', async (as) => {
@@ -966,6 +1322,7 @@ describe('the knob where no row holds the route', () => {
     const { router, nav } = await open('/nowhere', as);
     await go(router, to);
     expect(slides(), 'the traveller moved for a fade in').toEqual([]);
+    expect(lands(), 'the land knob moved for a fade in').toEqual([]);
     expect(hides(), 'the new knob did not fade in once').toHaveLength(1);
     const [fade] = hides();
     expect(fade!.keyframes).toEqual([{ opacity: 0 }, {}]);
@@ -981,16 +1338,13 @@ describe('the knob where no row holds the route', () => {
     expect(link(nav, '/profile')!.closest('[inert]'), 'the row is not held').not.toBeNull();
     await go(router, '/settings');
     expect(slides(), 'the traveller left a row nobody sees').toEqual([]);
+    expect(lands(), 'a land knob came from a row nobody sees').toEqual([]);
     expect(hides()).toHaveLength(1);
     expect(hides()[0]!.keyframes, 'Settings’ knob does not fade in').toEqual([{ opacity: 0 }, {}]);
     await settle();
     played.length = 0;
     await go(router, '/profile');
-    expect(slides()).toHaveLength(1);
-    expect(slides()[0]!.keyframes[1], 'the traveller went to a row nobody sees').toMatchObject({
-      ...placed('/settings'),
-      opacity: 0,
-    });
+    expectFade(nav, '/settings');
   });
 
   it('fades out, fades in, then slides again', async () => {
@@ -1050,6 +1404,7 @@ describe('the knob is placed with no slide', () => {
     expectKnobOn(aside, '/yield');
     expect(knobs(document.body), 'a stray knob is left').toHaveLength(1);
     expect(travellers(document.body)).toHaveLength(1);
+    expect(landings(document.body)).toHaveLength(1);
     expect(knobMotion()).toEqual([]);
   });
 
@@ -1086,12 +1441,6 @@ describe('the knob is placed with no slide', () => {
   });
 
   describe('under reduced motion', () => {
-    const SEQUENCE: Record<Kind, string[]> = {
-      panel: ['/yield', '/transactions', '/settings', '/profile', '/nowhere', '/overview'],
-      rail: ['/yield', '/transactions', '/settings', '/profile', '/nowhere', '/overview'],
-      sheet: ['/payouts', '/transactions', '/settings', '/profile', '/nowhere', '/portfolio'],
-    };
-
     it.each(KINDS)('places the knob on every route change in the %s, with no fade', async (as) => {
       media.reduced = true;
       const { router, nav } = await open(HELD[as], as);
@@ -1104,9 +1453,11 @@ describe('the knob is placed with no slide', () => {
       expectKnobOn(nav, '/settings');
       await back(router);
       expect(knobMotion()).toEqual([]);
+      expect(slides(), 'the slide knob played').toEqual([]);
+      expect(lands(), 'the land knob played').toEqual([]);
     });
 
-    it('slides again when motion is allowed again', async () => {
+    it('slides again when motion is allowed again, between two sizes as between one', async () => {
       media.reduced = true;
       const { nav } = await open('/overview');
       await tap(nav, '/yield');
@@ -1114,6 +1465,10 @@ describe('the knob is placed with no slide', () => {
       media.reduced = false;
       await tap(nav, '/attributes');
       expectSlide(nav, '/yield', '/attributes');
+      await settle();
+      played.length = 0;
+      await tap(nav, '/settings');
+      expectSlide(nav, '/attributes', '/settings');
     });
   });
 });
@@ -1154,9 +1509,43 @@ describe('the knob and its track are drawn as signed', () => {
       const [traveller] = travellers(track!);
       expect(traveller!.tagName).toBe('SPAN');
       expect(traveller!.getAttribute('aria-hidden')).toBe('true');
-      expect(classes(traveller!)).toEqual(expect.arrayContaining(['glass-knob-tint', 'opacity-0']));
+      expect(classes(traveller!)).toEqual(
+        expect.arrayContaining(['glass-knob-tint', 'opacity-0', 'origin-top-left']),
+      );
+      expect(classes(traveller!), 'only the land knob adds its light').not.toContain(
+        'mix-blend-plus-lighter',
+      );
       expect(traveller!.closest('a'), 'the traveller is in a link').toBeNull();
       expect(travellers(document.body)).toHaveLength(1);
+    },
+  );
+
+  // The land knob is the traveller's other half, the new item's size: it fades in over the slide
+  // knob, and adds its light so the glass does not dip where the two cross.
+  it.each(KINDS)(
+    'draws one hidden land knob beside the traveller in the %s, never a link or a current mark',
+    async (as) => {
+      const { nav } = await open(HELD[as], as);
+      const [track] = tracks(nav);
+      expect(landings(track!), 'not one land knob in the track').toHaveLength(1);
+      expect(landings(document.body)).toHaveLength(1);
+      const [land] = landings(track!);
+      const [traveller] = travellers(track!);
+      expect(land!.tagName).toBe('SPAN');
+      expect(land!.getAttribute('aria-hidden')).toBe('true');
+      expect(classes(land!)).toEqual(
+        expect.arrayContaining([
+          'glass-knob-tint',
+          'opacity-0',
+          'origin-top-left',
+          'mix-blend-plus-lighter',
+        ]),
+      );
+      expect(land!.parentElement, 'the land knob is cut or laid apart from the slide').toBe(
+        traveller!.parentElement,
+      );
+      expect(land!.closest('a'), 'the land knob is in a link').toBeNull();
+      expect(land!.hasAttribute('aria-current')).toBe(false);
     },
   );
 

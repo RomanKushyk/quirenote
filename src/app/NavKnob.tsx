@@ -8,6 +8,7 @@ import { EASE_SOFT } from './screen-entry';
 // way from one row to the next crosses the nav's scroll box, so one traveller under every row plays it.
 
 const MATERIAL = 'pointer-events-none absolute glass-knob-tint forced-colors:bg-[Highlight]';
+const TRAVELLER = `${MATERIAL} top-0 left-0 origin-top-left opacity-0`;
 
 /** In the current item, which is positioned, isolated and rounded. The knob's forcing is its own:
  *  the item's `none` would keep the glass's shadow and sheen on `Highlight`. */
@@ -33,7 +34,7 @@ interface Box {
   y: number;
   width: number;
   height: number;
-  radius: string;
+  radius: number;
 }
 type Colours = Map<string, string[]>;
 interface Before {
@@ -56,14 +57,23 @@ function boxOf(knob: HTMLElement, track: HTMLElement): Box {
   }
   for (let at = knob.parentElement; at && at !== track; at = at.parentElement) y -= at.scrollTop;
   const { offsetWidth: width, offsetHeight: height } = knob;
-  return { x, y, width, height, radius: getComputedStyle(knob).borderRadius };
+  return { x, y, width, height, radius: radiusOf(knob) };
 }
 
-const frame = ({ x, y, width, height, radius }: Box, opacity: number): Keyframe => ({
-  translate: `${x}px ${y}px`,
-  width: `${width}px`,
-  height: `${height}px`,
-  borderRadius: radius,
+const radiusOf = (knob: HTMLElement) => parseFloat(getComputedStyle(knob).borderRadius);
+
+/** Draws `knob` at the size of `box`, which it keeps while it plays. */
+function size(knob: HTMLElement, { width, height, radius }: Box) {
+  knob.style.width = `${width}px`;
+  knob.style.height = `${height}px`;
+  knob.style.borderRadius = `${radius}px`;
+}
+
+/** A knob drawn at the size of `drawn`, standing on `at`. Only what the compositor can play: a size
+ *  or a radius here stops the slide for as long as the new screen renders. */
+const frame = (drawn: Box, at: Box, opacity: number): Keyframe => ({
+  translate: `${at.x}px ${at.y}px`,
+  scale: `${at.width / drawn.width} ${at.height / drawn.height}`,
   opacity,
 });
 
@@ -90,31 +100,38 @@ const links = (track: HTMLElement) =>
 class Traveller extends Component<{ pathname: string }> {
   layer = createRef<HTMLDivElement>();
   traveller = createRef<HTMLSpanElement>();
+  /** The traveller at the new item's size, which takes over from it where the two sizes differ. */
+  land = createRef<HTMLSpanElement>();
   playing: Animation[] = [];
 
   getSnapshotBeforeUpdate(previous: { pathname: string }): Before | null {
     const track = this.layer.current?.parentElement;
     const traveller = this.traveller.current;
+    const land = this.land.current;
     if (
       previous.pathname === this.props.pathname ||
       !track ||
       !traveller ||
+      !land ||
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
     )
       return null;
     const knob = knobIn(track);
-    const moving = traveller.getAnimations().length > 0;
+    // Its own slide alone: a theme flip eases the resting traveller's colours too.
+    const moving = traveller.getAnimations().some((a) => this.playing.includes(a));
     let from = knob && boxOf(knob, track);
     // A choice during a slide turns the knob from where it stands.
     if (from && moving) {
       const at = traveller.getBoundingClientRect();
       const origin = track.getBoundingClientRect();
+      const radius = radiusOf(traveller);
+      const landed = Number(getComputedStyle(land).opacity);
       from = {
         x: at.left - origin.left,
         y: at.top - origin.top,
         width: at.width,
         height: at.height,
-        radius: getComputedStyle(traveller).borderRadius,
+        radius: radius + (radiusOf(land) - radius) * landed,
       };
     }
     return {
@@ -131,7 +148,8 @@ class Traveller extends Component<{ pathname: string }> {
     const layer = this.layer.current;
     const track = layer?.parentElement;
     const traveller = this.traveller.current;
-    if (!before || !track || !layer || !traveller) return;
+    const land = this.land.current;
+    if (!before || !track || !layer || !traveller || !land) return;
     this.settle();
     const { from } = before;
     const knob = knobIn(track);
@@ -145,14 +163,21 @@ class Traveller extends Component<{ pathname: string }> {
       const under = at && !toFoot ? track.offsetHeight - at.y - at.height : 0;
       layer.style.clipPath = at ? `inset(${at.y}px 0px ${under}px)` : '';
     }
+    if (from) size(traveller, from);
     if (from && knob) {
       const slide = { duration: SLIDE_MS, easing: EASE_SOFT };
+      const to = boxOf(knob, track);
+      const resized =
+        from.width !== to.width || from.height !== to.height || from.radius !== to.radius;
+      size(land, to);
       this.playing = [
-        traveller.animate([frame(from, 1), frame(boxOf(knob, track), 1)], slide),
+        traveller.animate([frame(from, from, 1), frame(from, to, resized ? 0 : 1)], slide),
         knob.animate(UNSEEN, slide),
       ];
+      // Each is unscaled where it is the one seen, so neither end is stretched.
+      if (resized) this.playing.push(land.animate([frame(to, from, 0), frame(to, to, 1)], slide));
     } else if (from) {
-      this.playing = [traveller.animate([frame(from, 1), frame(from, 0)], FADE)];
+      this.playing = [traveller.animate([frame(from, from, 1), frame(from, from, 0)], FADE)];
     } else if (knob) {
       this.playing = [knob.animate([{ opacity: 0 }, {}], FADE)];
     }
@@ -174,11 +199,13 @@ class Traveller extends Component<{ pathname: string }> {
   render() {
     return (
       <div ref={this.layer} className="pointer-events-none absolute inset-0 -z-10">
+        <span ref={this.traveller} data-knob-slide aria-hidden className={TRAVELLER} />
+        {/* `plus-lighter`, or the glass thins where the two cross: half over half is not whole. */}
         <span
-          ref={this.traveller}
-          data-knob-slide
+          ref={this.land}
+          data-knob-land
           aria-hidden
-          className={`${MATERIAL} top-0 left-0 opacity-0`}
+          className={`${TRAVELLER} mix-blend-plus-lighter`}
         />
       </div>
     );

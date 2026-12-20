@@ -3307,7 +3307,13 @@ navigation, and state in consistent ways"
 knob the segmented control slides. The rows scroll in a box that Settings stands outside, so a knob
 drawn over them would trail their scroll and one drawn among them would be cut on its way to Settings;
 Motion draws a tab's underline in the tab and animates between the two places
-([layout animations](https://motion.dev/docs/react-layout-animations)). A green highlight on a reminder or a run of selected text says "up" about
+([layout animations](https://motion.dev/docs/react-layout-animations)). The slide animates `translate`,
+`scale` and `opacity` alone, so it runs on the compositor while the new screen renders; Chrome's guide
+says to "definitely avoid animating `width` or `height`"
+([expand and collapse](https://developer.chrome.com/blog/performant-expand-and-collapse)). Scale alone
+would stretch the corners, so between two sizes a knob at each size cross-fades, blended with
+`plus-lighter` as a View Transition blends its pair
+([css-view-transitions-1](https://drafts.csswg.org/css-view-transitions-1/)). A green highlight on a reminder or a run of selected text says "up" about
 something that has no direction.
 The hand means a link: CSS UI 4 defines `pointer` as "a pointer that indicates a link"
 ([css-ui-4](https://www.w3.org/TR/css-ui-4/)); Microsoft's guidelines say "The hand pointer must

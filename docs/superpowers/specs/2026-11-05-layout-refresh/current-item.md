@@ -141,6 +141,7 @@ In the sidebar, the rail and the «Ще» sheet, as built:
 
 - **At rest** the knob is a child of the current row (`ItemKnob`, `src/app/NavKnob.tsx`). It scrolls, clips, folds, resizes and goes to 97 % with the row, so nothing is measured while it stands.
 - **During a slide or a fade out** one traveller under every row plays the way, and the row's own knob is hidden for the same 300 ms, so one knob is seen at any moment. Both run on Web Animations, which a theme change does not touch, so neither carries `data-owns-motion`.
+- Between two items of different size the traveller is two knobs, one at each item's size and radius. Both ride one box by `translate` and `scale`, and the old one fades out as the new one fades in, so each is unscaled where it is the one seen. The slide animates no size and no radius, which Chrome plays only on the main thread: there the knob froze while the new screen rendered (#932).
 - The traveller is cut where the rows are cut, and open to the foot when one end stands there or a slide was turned on its way. If the rows scroll during a slide, the slide ends on its row.
 - A row nobody sees, as the address row is while the relay has not answered, counts as no row: the knob fades.
 - A row that changes bands in its group is a new element, so its label's and glyph's 150 ms is played the same way.
