@@ -269,13 +269,13 @@ describe('the rail, as drawn', () => {
   // O3 (rail-and-account-foot.md § Signed): 44 × 44 at r12, the hit areas touching.
   it('sizes its items 44 x 44 at r12', () => {
     const radius = railLines(/rounded-\[12px\]/);
-    // FOUR SITES: the box that paints an item, and the route link, the sign-out button and the
-    // sign-in link that ring it — one box shared, so the focusables cannot draw it three ways.
+    // FIVE SITES: the box that paints an item, and the route link, the support link, the sign-out
+    // button and the sign-in link that ring it — one box shared, so the focusables cannot draw it three ways.
     // The rail has no menu: the sidebar's one button is the aside's (§ Wave 46).
     expect(
       radius.length,
-      'the item radius is not on exactly the box, the two links and the button',
-    ).toBe(4);
+      'the item radius is not on exactly the box, the three links and the button',
+    ).toBe(5);
     const boxes = radius.filter((l) => /\bsize-11\b/.test(l));
     expect(boxes.length, 'the item box is not the one 44 × 44').toBe(1);
     expect(RAIL, 'an item still draws at the old 40 × 36').not.toMatch(/h-\[36px\]/);
@@ -425,10 +425,10 @@ describe('the rail, as drawn', () => {
   });
 
   // THE FIT POINT, from what the rail draws (rail-and-account-foot.md § Signed, O3, brand.md's plate,
-  // § Wave 29 and § Wave 46, and current-item.md § Signed): a user's rail is 681 tall and its card
-  // stands 8 from the top and the bottom, so every item shows from a 697 px window; below that the
+  // § Wave 29 and § Wave 46, current-item.md and donate.md § Signed): a user's rail is 725 tall and its
+  // card stands 8 from the top and the bottom, so every item shows from a 741 px window; below that the
   // band scrolls inside the card.
-  it('fits a 697 px window whole', () => {
+  it('fits a 741 px window whole', () => {
     expect(RAIL, 'the rail is not padded 8 / 0').toMatch(
       /grid-rows-\[auto_minmax\(0,1fr\)_auto\] py-2"/,
     );
@@ -441,9 +441,10 @@ describe('the rail, as drawn', () => {
     const pad = 8 + 8;
     const head = 40 + 12;
     const rule = 2 + 1 + 2;
-    // The currency box, the 4 under it, then Settings, the profile and the account.
-    const foot = 32 + 4 + 3 * 44;
-    expect(pad + head + items * 44 + rule + foot).toBe(681);
+    // The currency box, the 4 under it, then Settings, the support link, the profile and the account.
+    expect(RAIL.match(/<RailDonate\b/g) ?? [], 'the foot draws no support link').toHaveLength(1);
+    const foot = 32 + 4 + 4 * 44;
+    expect(pad + head + items * 44 + rule + foot).toBe(725);
     const card = constant(SIDEBAR, 'CARD_RAIL');
     expect(card, 'the card is not 8 from the top').toMatch(
       /mt-\[max\(8px,env\(safe-area-inset-top\)\)\]/,
@@ -451,7 +452,7 @@ describe('the rail, as drawn', () => {
     expect(card, 'the card does not leave 8 below it').toMatch(
       /-max\(8px,env\(safe-area-inset-bottom\)\)\)\]/,
     );
-    expect(pad + head + items * 44 + rule + foot + 8 + 8).toBe(697);
+    expect(pad + head + items * 44 + rule + foot + 8 + 8).toBe(741);
     // THREE GAPS: the 12 under the plate, the 12 under the super-admin's strip (which has no
     // currency box) and the 4 under the currency box. Any other margin or gap is a term this sum
     // leaves out.

@@ -3,6 +3,7 @@ import {
   ArrowDownUp,
   CalendarDays,
   CircleUser,
+  Heart,
   LogIn,
   LogOut,
   type LucideIcon,
@@ -17,6 +18,7 @@ import { useRole } from '../hooks/queries';
 import { useSignOut } from '../hooks/useSignOut';
 import { AccountFold, ANALYTICS, Mark } from './Sidebar';
 import { CornerBadge } from './CornerBadge';
+import { JarLink } from './JarLink';
 import { ItemKnob, KnobTrack } from './NavKnob';
 import { usePendingBadge, usersName } from './pending-count';
 import { Scroller } from '../components/ui/Scroller';
@@ -175,8 +177,22 @@ function RailAccount({ rows, leaving, leave }: SignOut) {
   );
 }
 
+/** The panel's support row in the rail's recipe, held as the currency box is (donate.md). The label is
+ *  in the link, unseen, since the note of the new tab follows it there. */
+function RailDonate({ held }: { held: boolean }) {
+  const t = useT();
+  return (
+    <Tooltip label={t.nav.donate}>
+      <JarLink className={`relative mx-auto block w-11 rounded-[12px] ${held ? 'invisible' : ''}`}>
+        <RailBox Icon={Heart} />
+        <span className="sr-only">{t.nav.donate}</span>
+      </JarLink>
+    </Tooltip>
+  );
+}
+
 /**
- * The profile, after Settings, in a fold of its own on the account's rows: held, empty and inert,
+ * The profile, after the support link, in a fold of its own on the account's rows: held, empty and inert,
  * at the signed-in height until the relay answers. Signed out it is not drawn, and «Увійти» alone
  * stands in the foot (O3, rail-and-account-foot.md § Signed). Named as the panel's link, with the
  * address alone in its tooltip.
@@ -275,7 +291,7 @@ export function SidebarRail() {
       </div>
 
       {/* THE PANEL'S ORDER: the currency above Settings, as its track sits above
-          Settings in the panel, then the profile and the account last
+          Settings in the panel, then the support link, the profile and the account last
           (`docs/superpowers/specs/2026-11-05-layout-refresh/rail-and-account-foot.md`
           § Signed). On the rail's own surface, with no band of its own. */}
       <div>
@@ -293,6 +309,7 @@ export function SidebarRail() {
           </div>
         )}
         <RailItem to="/settings" label={t.nav.settings} Icon={Settings} />
+        {!admin && <RailDonate held={role !== 'user'} />}
         <RailProfile rows={signOut.rows} />
         <RailAccount {...signOut} />
       </div>

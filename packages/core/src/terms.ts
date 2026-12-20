@@ -3,4 +3,4 @@
 // (*Legal documents*). A LEAF, as `archive.ts` is.
 
 /** The effective date `/terms` prints, `YYYY-MM-DD`; a change to the terms is a new date. */
-export const TERMS_VERSION = '2026-10-29';
+export const TERMS_VERSION = '2026-12-20';

@@ -50,6 +50,11 @@ describe('the About copy holds the same page in both languages', () => {
         ['about.sections.maker.title', 'string'],
         ['about.sections.sources.title', 'string'],
         ['about.sections.contact.title', 'string'],
+        ['about.support.title', 'string'],
+        ['about.support.body.0', 'string'],
+        ['about.support.body.1', 'string'],
+        ['about.support.link', 'string'],
+        ['about.support.note', 'string'],
         ['about.documents', 'string'],
         ['about.version', 'function'],
       ]),
@@ -81,6 +86,81 @@ describe('the About copy holds the same page in both languages', () => {
   it('is named as signed: «Про Quirenote» for the link and the title, in English About and About Quirenote', () => {
     expect([uk.about.link, uk.about.title]).toEqual(['Про Quirenote', 'Про Quirenote']);
     expect([en.about.link, en.about.title]).toEqual(['About', 'About Quirenote']);
+  });
+});
+
+// The support section (donate.md § Signed), which sits beside the sections and not among them: its
+// two paragraphs, its link and the sentence beside the link.
+const SUPPORT = [
+  {
+    language: 'uk',
+    dict: uk,
+    // A Cyrillic letter is no `\b` boundary, so a short word is bounded by what is not a letter.
+    voluntary: /добровільн/i,
+    nothing: /нічого/i,
+    rights: /(?<![а-яіїєґ])прав(?![а-яіїєґ])/i,
+    features: /функці/i,
+    priority: /пріоритет/i,
+    // «Пожертва» sets a purpose in advance, «благодійний» claims a status, «донат» is contested.
+    status: /пожертв|благодійн|донат/i,
+  },
+  {
+    language: 'en',
+    dict: en,
+    voluntary: /voluntary/i,
+    nothing: /nothing/i,
+    rights: /\brights?\b/i,
+    features: /\bfeatures?\b/i,
+    priority: /\bpriority\b/i,
+    status: /charit|fundrais/i,
+  },
+] as const;
+
+describe('the support section says what support is and is not', () => {
+  it.each(LANGUAGES)('%s: has a title, two paragraphs, a link and a note', (_language, dict) => {
+    const { title, body, link, note } = dict.about.support;
+    expect(body).toHaveLength(2);
+    for (const text of [title, ...body, link, note]) expect(typeof text).toBe('string');
+  });
+
+  it.each(SUPPORT)(
+    '$language: says the support is voluntary and buys nothing, naming rights, features and priority',
+    ({ dict, voluntary, nothing, rights, features, priority }) => {
+      const body = said(dict.about.support.body);
+      expect(body).toMatch(voluntary);
+      expect(body).toMatch(nothing);
+      expect(body).toMatch(rights);
+      expect(body).toMatch(features);
+      expect(body).toMatch(priority);
+    },
+  );
+
+  it.each(SUPPORT)('$language: claims no status and names no sum', ({ dict, status }) => {
+    const { title, body, link, note } = dict.about.support;
+    const section = [title, said(body), link, note].join('\n');
+    expect(section).not.toMatch(status);
+    expect(section).not.toMatch(/\d|[₴$€]|грн|\buah\b|\busd\b/i);
+  });
+
+  it.each(LANGUAGES)('%s: names the bank in the link and in the note beside it', (_l, dict) => {
+    expect(dict.about.support.link).toContain('monobank');
+    expect(dict.about.support.note).toContain('monobank');
+  });
+
+  it('is worded as signed: the label, the heading, the link and the note', () => {
+    expect([uk.nav.donate, uk.about.support.title]).toEqual([
+      'Підтримати проєкт',
+      'Підтримати проєкт',
+    ]);
+    expect([uk.about.support.link, uk.about.support.note]).toEqual([
+      'Підтримати проєкт у monobank',
+      'Картка monobank не потрібна.',
+    ]);
+    expect([en.nav.donate, en.about.support.title]).toEqual(['Donate', 'Support the project']);
+    expect([en.about.support.link, en.about.support.note]).toEqual([
+      'Donate through monobank',
+      'You do not need a monobank card.',
+    ]);
   });
 });
 

@@ -89,7 +89,7 @@
                   "termsVersion": {
                     "type": "string",
                     "enum": [
-                      "2026-10-29"
+                      "2026-12-20"
                     ]
                   },
                   "language": {
@@ -5918,7 +5918,7 @@
                   "termsVersion": {
                     "type": "string",
                     "enum": [
-                      "2026-10-29"
+                      "2026-12-20"
                     ]
                   }
                 }

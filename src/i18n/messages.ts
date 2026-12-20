@@ -43,6 +43,7 @@ export const en = {
     portfolio: 'Portfolio',
     allocation: 'Allocation',
     settings: 'Settings',
+    donate: 'Donate',
     // The super-admin's group and its one route, and the role its band names.
     groupAdmin: 'Administration',
     archive: 'Price archive',
@@ -1470,6 +1471,15 @@ export const en = {
         'If you have a question or something does not work, write to [support@quirenote.com](mailto:support@quirenote.com).',
       ),
     },
+    support: {
+      title: 'Support the project',
+      body: [
+        'Quirenote is free, and I make it on my own. If you find it useful, you can help keep it running and improving.',
+        'Donations are voluntary and buy nothing: they give no rights, extra features or priority.',
+      ],
+      link: 'Donate through monobank',
+      note: 'You do not need a monobank card.',
+    },
     documents: 'Documents',
     version: (version: string) => `Version ${version}`,
   },
@@ -1488,6 +1498,7 @@ export const en = {
         'Who provides the service',
         'Quirenote is provided by Roman Kushyk, a private individual in Ukraine (“we”). Write to support@quirenote.com.',
         'The service is free, and we do not provide it as a business. So these terms are not a public contract and not a public offer (Civil Code, Articles 633 and 641): we may refuse to give an account.',
+        'Donations are voluntary and are not payment for the service: they give no right, feature or priority. The service is free with or without them.',
       ),
       service: section(
         'What Quirenote is',
@@ -1867,6 +1878,7 @@ export const uk: Dict = {
     portfolio: 'Портфель', // ✎
     allocation: 'Розподіл', // ✎
     settings: 'Налаштування', // ✎
+    donate: 'Підтримати проєкт',
     groupAdmin: 'Адміністрування',
     archive: 'Архів цін',
     users: 'Користувачі',
@@ -3141,6 +3153,15 @@ export const uk: Dict = {
         'Якщо маєте питання чи щось не працює, пишіть на [support@quirenote.com](mailto:support@quirenote.com).',
       ),
     },
+    support: {
+      title: 'Підтримати проєкт',
+      body: [
+        'Quirenote безоплатний, і я роблю його сам. Якщо він вам корисний, можете допомогти утримувати й розвивати його.',
+        'Підтримка добровільна, і натомість ви не отримуєте нічого: ні прав, ні додаткових функцій, ні пріоритету.',
+      ],
+      link: 'Підтримати проєкт у monobank',
+      note: 'Картка monobank не потрібна.',
+    },
     documents: 'Документи',
     version: (version: string) => `Версія ${version}`,
   },
@@ -3157,6 +3178,7 @@ export const uk: Dict = {
         'Хто надає сервіс',
         'Quirenote надає Роман Кушик, фізична особа, Україна (далі — «ми»). Пишіть на support@quirenote.com.',
         'Сервіс безоплатний, і ми надаємо його не як підприємницьку діяльність. Тому ці умови — не публічний договір і не публічна оферта (статті 633 і 641 Цивільного кодексу): ми можемо відмовити в обліковому записі.',
+        'Підтримка проєкту грошима добровільна й не є платою за сервіс: вона не дає жодних прав, функцій чи пріоритету. Сервіс безоплатний незалежно від неї.',
       ),
       service: section(
         'Що таке Quirenote',

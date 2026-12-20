@@ -1,3 +1,4 @@
+import { TERMS_VERSION } from '@quirenote/core/terms';
 import { describe, expect, it } from 'vitest';
 
 import { en, uk } from '../../i18n/messages';
@@ -157,6 +158,57 @@ describe('the terms hold for an account that never applied', () => {
       /Обліковий запис дають за заявкою|Accounts are given by application|розглядаємо кожну заявку|review every application/,
     );
   });
+});
+
+// Wave 50 (donate.md § Signed): the first section ends on a paragraph of its own, which says that
+// support is voluntary and no payment, and gives no right, feature or priority. The date the page
+// prints is the version, so a changed term is a new one.
+describe('the terms say what a donation is and is not', () => {
+  it('carry the date of the day they changed', () => {
+    expect(TERMS_VERSION).toBe('2026-12-20');
+  });
+
+  it.each([
+    {
+      language: 'en',
+      dict: en,
+      voluntary: /voluntary/,
+      payment: /not payment for the service/,
+      rights: /\bright\b/,
+      features: /\bfeature\b/,
+      priority: /\bpriority\b/,
+      free: /free/,
+      status: /charit|fundrais/i,
+    },
+    {
+      language: 'uk',
+      dict: uk,
+      voluntary: /добровільн/,
+      payment: /не є платою за сервіс/,
+      rights: /(?<![а-яіїєґ])прав(?![а-яіїєґ])/,
+      features: /функці/,
+      priority: /пріоритет/,
+      free: /безоплатн/,
+      status: /пожертв|благодійн|донат/i,
+    },
+  ])(
+    '$language: the operator section ends on a paragraph that says so',
+    ({ dict, voluntary, payment, rights, features, priority, free, status }) => {
+      const body = at(dict, 'terms.sections.operator.body') as unknown[];
+      expect(body).toHaveLength(3);
+      // A paragraph of its own, after the description and the refusal, which keep their places.
+      expect(body.map((block) => typeof block)).toEqual(['string', 'string', 'string']);
+      const donations = body[2] as string;
+      expect(donations).toMatch(voluntary);
+      expect(donations).toMatch(payment);
+      expect(donations).toMatch(rights);
+      expect(donations).toMatch(features);
+      expect(donations).toMatch(priority);
+      expect(donations).toMatch(free);
+      expect(donations).not.toMatch(status);
+      expect(donations).not.toMatch(/\d/);
+    },
+  );
 });
 
 // What an application now holds (GDPR Art. 13(1)(c); 2297-VI Art. 12(2)): the notice names the

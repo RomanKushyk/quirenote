@@ -172,6 +172,7 @@ The round: [step 3, M1, M2 and M3 on /overview and /balances](renders/w39s3.jpeg
 ### Signed
 
 - **The place (step 3, M3).** The line stands 16 under the end of each screen's content, so at a page's end it stands above the 96 and the bottom safe area that `main` keeps for the returned dock. The states are those at md and up: signed out, the line stands at the top of a screen behind the view, which draws nothing, and at the end of /settings and the not-found screen.
+  - *Amended by wave 50: in the user's shell the support link stands 16 under the content, and the line 28 under that, on /balances too ([donate.md](donate.md#signed)).*
 - **/balances below md** is the one exception. There it loads more rows as the window nears its end, so the line stands 16 under the chart and 16 above the rows. From md up its rows scroll in their own box, and the line keeps its end.
 - **The line** is wave 39's A3: «Конфіденційність» · «Умови» · `v` + the `package.json` version, 12 / 16 in `muted`, each link with its 44 hit area.
   - *Amended by wave 49: «Про Quirenote» stands first, and at 320 the line takes a second line in Ukrainian ([about.md](about.md#signed)).*

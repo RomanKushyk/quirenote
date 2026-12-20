@@ -90,6 +90,7 @@ The rounds, each on the dock at 360 and the sidebar and rail at 1440:
   - The super-admin's dock: 6 of padding at each side of every tab, so a tab is 79 wide and the dock 253. «Користувачі» filled its 67 tab from edge to edge.
   - The super-admin's rail: 12 under the role strip, as over it.
   - The rail, for a user: 4 between the currency box and Settings. **The fit point is 697**: the rail's 681 plus 8 above and 8 below.
+    - *Overturned by wave 50: a user's rail holds one item more, the support link, and fits from 741 ([donate.md](donate.md#signed)).*
 - **Forced colours.** The platform's selected pair, as on the segmented control: the knob in `Highlight`, the label and the glyph in `HighlightText`.
 - **Reduced transparency.** The knob is opaque.
 

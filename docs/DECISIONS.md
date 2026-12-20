@@ -2634,10 +2634,20 @@ an address that holds no account when it writes is deleted by hand once answered
 else waits for the sweep. A deletion in Profile tells the mailbox nothing, so the period runs from
 the mail alone.
 `/about` shares `/privacy`'s frame, without its date, «Зміст» and arrow: what Quirenote is and for
-whom, who makes it, where its figures come from, how to write, the two documents and the version.
+whom, who makes it, where its figures come from, how to write, how to support it, the two documents
+and the version.
 It takes the operator, the address and the own-price rule from the terms, and a test fails if they part.
 Its link stands first wherever the notice's and the terms' stand side by side, one list
 (`LEGAL_LINKS`) drawing them all; the profile's «Ваші дані» names the two documents alone.
+SUPPORT IS ONE QUIET LINK AND BUYS NOTHING. «Підтримати проєкт» opens the owner's monobank jar in a new
+tab, from one constant (`src/app/jar.ts`); the app embeds nothing of the bank's, sends it no request and
+records no donation. In a user's shell it stands after Settings in the panel and the rail, and at each
+screen's end below md, with its word beside it or in the rail's tooltip, and never as a dialog, a toast,
+a banner or a timed prompt; the super-admin's shell has none. `/about` says what support is for, and the
+terms' operator section that it is voluntary, no payment for the service, and gives no right, feature or
+priority. The terms say the service is free with or without it, and never that it stays free. It is
+called neither «пожертва», whose purpose is set in advance and whose donor controls its use (Civil Code,
+Articles 729 and 730), nor anything charitable (donate.md).
 `/terms` shares `/privacy`'s frame. «Умови» stands beside «Конфіденційність» under every signed-out
 card and on the panel's and the «Ще» sheet's links line, and as its own row after the privacy row in the
 profile's «Ваші дані». The operator is a private individual, so the terms are a free contract of
@@ -2714,7 +2724,7 @@ are: a PUT would replace a version already held (RFC 9110 §9.3.4), and "POST mu
 method has side effects" (AIP-136). The sources are in brief #554.
 **Rejected.** An Art. 27 representative: the app targets no EU market (recital 23; EDPB 3/2018,
 Example 10). · The first layer collapsed behind «Детальніше»: collapsed text reads as unseen under
-¶36. · A rail item, glyphs or a popover: glyphs lift the rail's 697 fit point and show no term, and
+¶36. · A rail item, glyphs or a popover: glyphs lift the rail's 741 fit point and show no term, and
 a popover leaves the link two presses away (wave 39's R1–R4). · The line at the end of /balances below
 md: "Infinite scrolling (without a Load More button) can make it impossible to access the footer"
 (NN/g). · The line at the top of every screen: every screen starts lower, and no product puts its

@@ -40,6 +40,7 @@ The rounds:
   - The address and the documents are links in `accent`, underlined at offset 2.
   - The two documents stand one under the other, 6 apart, as «Зміст»'s entries do, with no bullets.
   - #912's support section joins as one more of the same.
+    - *Built by wave 50: the fourth section, before «Документи» ([donate.md](donate.md#signed)).*
 - **The name (step 4, D).** «Про Quirenote» is the link and the title. In English the link is "About" and the title "About Quirenote".
 - **The words (step 4, B).**
 

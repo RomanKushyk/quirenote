@@ -85,10 +85,13 @@ const TABLE = [
  *  sidebar and the theme track's three are segments — controls, which is why group headers stay
  *  glyphless; the account's two label its sign-out and its sign-in entry, whose link
  *  `sidebar-structure.test.ts` pins; the shield marks the super-admin's band, a state and no route;
+ *  the heart and the external-link mark are the support link's, which leaves the app (donate.md);
  *  the X closes the «Ще» sheet. Listed so the import assertion can tell them from a route's icon. */
 const CONTROLS = [
   'ChevronDown',
   'ChevronLeft',
+  'ExternalLink',
+  'Heart',
   'LogIn',
   'LogOut',
   'Monitor',

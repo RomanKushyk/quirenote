@@ -124,7 +124,7 @@ describe('the page', () => {
 
   it('prints the version it records as its date', async () => {
     const { page } = await open('/terms');
-    expect(page.textContent).toContain(uk.terms.updated('29.10.2026'));
+    expect(page.textContent).toContain(uk.terms.updated('20.12.2026'));
   });
 
   it('is the same page signed out, with no app shell and no data request', async () => {

@@ -55,7 +55,7 @@ const LANGUAGES = [
   ['uk', uk],
   ['en', en],
 ] as const;
-const SECTIONS = ['maker', 'sources', 'contact', 'documents'];
+const SECTIONS = ['maker', 'sources', 'contact', 'support', 'documents'];
 /** The links, in the order every place shows them. */
 const LINE = ['/about', '/privacy', '/terms'];
 
@@ -126,6 +126,7 @@ describe('the page', () => {
         t.about.sections.maker.title,
         t.about.sections.sources.title,
         t.about.sections.contact.title,
+        t.about.support.title,
         t.about.documents,
       ];
       sections.forEach((section, i) => {
@@ -158,6 +159,10 @@ describe('the page', () => {
           }
         }
       }
+      const support = box.querySelector('#support')!;
+      for (const text of [t.about.support.link, t.about.support.note]) {
+        expect(support.textContent, '#support').toContain(text);
+      }
     },
   );
 
@@ -168,6 +173,69 @@ describe('the page', () => {
     const address = links[0]!.textContent!;
     expect(links[0]!.getAttribute('href')).toBe(`mailto:${address}`);
     expect(JSON.stringify(uk.terms.sections.operator.body)).toContain(address);
+  });
+
+  it.each(LANGUAGES)('says in %s its two paragraphs, then the link', async (language, t) => {
+    useSettings.setState({ language });
+    const { page } = await open('/about');
+    const section = page.querySelector('#support')!;
+    expect(section, 'no support section').not.toBeNull();
+    const body = t.about.support.body.flat();
+    expect(body).toHaveLength(2);
+    const paragraphs = body.map((text) =>
+      [...section.querySelectorAll('p')].find((p) => p.textContent === plain(text)),
+    );
+    expect(paragraphs.every(Boolean), 'a paragraph of the copy is not drawn').toBe(true);
+    expect(
+      paragraphs[0]!.compareDocumentPosition(paragraphs[1]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const link = section.querySelector('a')!;
+    expect(
+      paragraphs[1]!.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it.each(LANGUAGES)('holds one link in %s, which says it opens a new tab', async (language, t) => {
+    useSettings.setState({ language });
+    const { page } = await open('/about');
+    const links = [...page.querySelectorAll('#support a')];
+    expect(links).toHaveLength(1);
+    expect(links[0]?.textContent).toBe(`${t.about.support.link} ${t.privacy.newTab}`);
+    expect(links[0]?.querySelector('.sr-only')?.textContent?.trim()).toBe(t.privacy.newTab);
+  });
+
+  // Where it goes is pinned in `donate-ways-in.test.tsx`, which finds this link by the jar's address.
+  it('opens in a new tab, keeping the opener and the referrer back', async () => {
+    const { page } = await open('/about');
+    const [link] = [...page.querySelectorAll('#support a')];
+    expect(link?.getAttribute('target')).toBe('_blank');
+    expect(link?.getAttribute('rel')?.split(/\s+/).sort()).toEqual(['noopener', 'noreferrer']);
+  });
+
+  it('is followed by the browser alone: the app asks for nothing', async () => {
+    const asked = vi.spyOn(globalThis, 'fetch');
+    const opened = vi.spyOn(window, 'open');
+    const { page, router } = await open('/about');
+    const [link] = [...page.querySelectorAll('#support a')];
+    expect(link).toBeDefined();
+    const before = asked.mock.calls.length;
+    // What the page's own handlers did to the press by the time it reaches the document, which
+    // then stops jsdom from following the link.
+    let taken: boolean | undefined;
+    document.addEventListener(
+      'click',
+      (event) => {
+        taken = event.defaultPrevented;
+        event.preventDefault();
+      },
+      { once: true },
+    );
+    await act(async () => void fireEvent.click(link!));
+    expect(taken, 'the app took the press itself').toBe(false);
+    expect(opened).not.toHaveBeenCalled();
+    expect(asked.mock.calls).toHaveLength(before);
+    expect(api.seen).toEqual([]);
+    expect(router.state.location.pathname).toBe('/about');
   });
 
   it('lists the two documents under their heading, the privacy notice first', async () => {

@@ -9,6 +9,8 @@ import {
   ChevronLeft,
   CircleDollarSign,
   CircleUser,
+  ExternalLink,
+  Heart,
   LayoutGrid,
   LogIn,
   LogOut,
@@ -35,6 +37,7 @@ import { useT } from '../i18n/useT';
 import type { accountRows } from './account-rows';
 import { LEGAL_LINKS } from './legal-links';
 import { InSheet } from './in-sheet';
+import { JarLink } from './JarLink';
 import { PanelLink } from './panel-link';
 import { usePendingBadge, usersName } from './pending-count';
 import { NAV_TRIGGER_ID, SIDEBAR_COLLAPSE_ID, SIDEBAR_ID } from './nav-ids';
@@ -126,10 +129,13 @@ function NavItem({
   label,
   isActive,
   count,
+  external = false,
 }: {
   Icon: LucideIcon;
   label: string;
   isActive: boolean;
+  /** The mark of a row that leaves the app, at the pill's right edge. */
+  external?: boolean;
   /** A number at the pill's right edge, `aria-hidden`: the link's name carries it. */
   count?: string;
 }) {
@@ -152,6 +158,9 @@ function NavItem({
           >
             {count}
           </span>
+        )}
+        {external && (
+          <ExternalLink size={14} strokeWidth={2} aria-hidden className="flex-none text-sb-icon" />
         )}
       </span>
     </>
@@ -372,7 +381,7 @@ function SidebarPanel({ variant }: { variant: 'panel' | 'sheet' }) {
       <Scroller>{nav}</Scroller>
 
       {/* ── band 3 — the foot, pinned ─────────────────────────────────── */}
-      <PanelFoot className="mt-[14px] px-1" held={held} />
+      <PanelFoot className="mt-[14px] px-1" held={held} panel />
     </KnobTrack>
   );
 }
@@ -382,7 +391,15 @@ function SidebarPanel({ variant }: { variant: 'panel' | 'sheet' }) {
  * (rail-and-account-foot.md § Signed, A2). In the panel `px-1` is `Scroller`'s focus-ring
  * allowance, so the foot's glyphs stand under the nav's; in the sheet it is inside the Scroller.
  */
-function PanelFoot({ className, held }: { className: string; held: boolean }) {
+function PanelFoot({
+  className,
+  held,
+  panel = false,
+}: {
+  className: string;
+  held: boolean;
+  panel?: boolean;
+}) {
   const t = useT();
   // A GLANCE AND A PREFERENCE SIDE BY SIDE, the one place the foot's two tracks
   // differ: `setCurrency` writes the session value only, so reading one KPI in `$` is
@@ -455,6 +472,15 @@ function PanelFoot({ className, held }: { className: string; held: boolean }) {
       <PanelLink to="/settings" className={ROW}>
         {({ isActive }) => <NavItem Icon={Settings} label={t.nav.settings} isActive={isActive} />}
       </PanelLink>
+
+      {/* A user's one way to support the project, in Settings' recipe and held as the tracks are
+            (donate.md). It is no route, so it never takes the knob, and the «Ще» sheet has no room
+            for it at 360 × 740: below md it stands at each screen's end. */}
+      {panel && !admin && (
+        <JarLink className={`${ROW({ isActive: false })} ${held ? 'invisible' : ''}`}>
+          <NavItem Icon={Heart} label={t.nav.donate} isActive={false} external />
+        </JarLink>
+      )}
 
       <AccountRows />
 

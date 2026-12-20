@@ -311,6 +311,12 @@ export function useRole(): MeData['role'] | undefined {
   return useQuery(meQuery).data?.role;
 }
 
+/** The role as the shell already holds it, asking for nothing: a `useRole` mounted on the screen that
+ *  reports a failed `GET /me` would send it again. */
+export function useHeldRole(): MeData['role'] | undefined {
+  return useQuery({ ...meQuery, enabled: false }).data?.role;
+}
+
 export type RoleGate = MeData['role'] | 'pending' | 'signedOut';
 
 /** Where the screens stand with the caller's role: `pending` while `GET /me` is out, `signedOut` for

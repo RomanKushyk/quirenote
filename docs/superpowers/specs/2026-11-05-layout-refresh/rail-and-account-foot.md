@@ -53,6 +53,7 @@ The count at «3» and «99+» on the super-admin's rail with its role strip, in
     - *Overturned by wave 46: the menu is gone, and the strip stands 12 under the plate ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
 - **The expanded panel's foot (A2, as shipped).**
   - Settings, a hairline, then the address as the profile link: a 36 px row at r9, the profile glyph 18 in `sb-icon`, the address 12 px in `sb-item`.
+    - *Amended by wave 50: the support row stands between Settings and the hairline ([donate.md](donate.md#signed)).*
   - Then «Вийти» as a full 44 px r12 row in Settings' recipe, last (the owner's ruling).
   - Signed out: «Ви не ввійшли» as a 36 px status row in `muted`, then «Увійти» as the row.
   - While `/me` is unread, the slot is held empty at the signed-in rows' height, so nothing moves when the answer lands.
