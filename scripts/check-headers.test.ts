@@ -55,7 +55,7 @@ describe('the expected headers come from the file Amplify reads', () => {
     expect(PATHS).toEqual(['/', '/sign-in', '/auth/callback']);
     for (const path of PATHS) {
       const got = expected(SOURCE, path);
-      expect(got['strict-transport-security']).toBe('max-age=604800; includeSubDomains');
+      expect(got['strict-transport-security']).toBe('max-age=31536000; includeSubDomains');
       expect(got['x-content-type-options']).toBe('nosniff');
       expect(got['x-frame-options']).toBe('DENY');
       expect(got['cross-origin-opener-policy']).toBe('same-origin');

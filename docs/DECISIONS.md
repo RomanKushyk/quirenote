@@ -2953,7 +2953,7 @@ jobs that assume a role. Both deploy workflows install, test, lint and build in 
 with no token, upload what the deploy needs as an artifact kept one day, and deploy from a job
 that checks out, downloads, assumes the role and runs no dependency code; the
 frontend's header read-back is a third job, holding no token either. The split denies the token,
-not the payload: a compromised build step still ships its bundle. HSTS climbs hstspreload.org's ramp with
+not the payload: a compromised build step still ships its bundle. HSTS is a year with
 `includeSubDomains` and no `preload`; the Permissions-Policy is OWASP's list with both publickey
 features and `clipboard-write` at `(self)`, the last for the profile's copy, which Chromium refuses
 on the page itself under `()`; `/auth/callback` alone takes `no-referrer`. THE CONTENT-SECURITY-POLICY IS
@@ -3029,9 +3029,10 @@ does not, so the loader is what the header can name, and a module it imports nee
 write `<style>` elements with no nonce. Vite inlines a small font as `data:`, which `font-src 'self'`
 refuses. A violation report keeps the query string, so a report from the callback would carry
 the OAuth code. OWASP's
-Secure Headers list is the base, and three of its entries break this app: `Clear-Site-Data`'s
+Secure Headers list is the base, and some of its values break this app: `Clear-Site-Data`'s
 `"storage"` deletes what the app keeps, `publickey-credentials-get=()` refuses passkey sign-in, and
-its HSTS value skips hstspreload.org's ramp. The callback's
+`clipboard-write=()` refuses the profile's copy. Its HSTS value is two years; a year is enough, since per MDN "each subsequent response will push the
+expiration farther into the future". The callback's
 URL holds the OAuth code, and RFC 9700 §4.2.4 gives `no-referrer` as the example for that page.
 Dev's basic-auth pair is already standing configuration, an Amplify branch setting, so a second
 copy as a secret adds a place to re-set on rotation and nothing an operator types per run.

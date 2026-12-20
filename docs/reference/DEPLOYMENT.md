@@ -151,7 +151,7 @@ Every header the file sets, and why:
 
 | Header | Why |
 |---|---|
-| `Strict-Transport-Security` | `includeSubDomains`, with `max-age` on a step of hstspreload.org's ramp rather than OWASP's final value. No `preload`: hstspreload.org advises against it and undoing it takes months |
+| `Strict-Transport-Security` | `includeSubDomains` with a `max-age` of a year, which every response renews, rather than OWASP's two. No `preload`: hstspreload.org advises against it and undoing it takes months |
 | `X-Content-Type-Options` | |
 | `X-Frame-Options` | nothing frames the app |
 | `Cross-Origin-Opener-Policy` | `same-origin` is safe because Google sign-in is a full-page redirect, not a popup |
