@@ -1,4 +1,5 @@
 import { canonicalAddress } from '@quirenote/core/address';
+import { SETTINGS_DEFAULTS } from '@quirenote/core/settings';
 import type { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 
 import { addressRefusal } from './apply';
@@ -15,6 +16,8 @@ export interface SignInDeps {
   authenticate: (options: PublicKeyCredentialRequestOptionsJSON) => Promise<unknown>;
   /** Whether Cognito lists a passkey for the account just signed in; undefined when it cannot say. */
   hasPasskey: () => Promise<boolean | undefined>;
+  /** Whether that account's setting still takes the offer; rejects when the account cannot say. */
+  takesPasskeyOffer: () => Promise<boolean>;
 }
 
 export type SignInRefusal =
@@ -229,8 +232,12 @@ export async function signInWithPassword(
   if (typeof proof === 'string') return refused(proof);
   const { answer, userId } = proof;
   // The relay asks Cognito with the access token this answer sealed, so only once it has landed;
-  // an answer it cannot give offers nothing, and the offer comes back on the next sign-in.
-  if (answer.kind === 'tokens') return signedIn((await deps.hasPasskey()) === false);
+  // an answer it cannot give offers nothing, and the offer comes back on the next sign-in. The
+  // account's setting is read beside it, and one that cannot be read is its default, on.
+  if (answer.kind === 'tokens') {
+    const takes = deps.takesPasskeyOffer().catch(() => SETTINGS_DEFAULTS.passkeyOffer);
+    return signedIn((await deps.hasPasskey()) === false && (await takes));
+  }
   if (answer.kind === 'refused') return refused(STEP[answer.reason]);
   // A temporary password: the first sign-in, where the account sets its own.
   if (answer.kind === 'challenge' && answer.challenge.challenge === 'NEW_PASSWORD_REQUIRED') {

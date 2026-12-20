@@ -22,6 +22,7 @@ const DEFAULTS: AccountSettings = {
   collapsedNavGroups: [],
   sidebarCollapsed: false,
   period: 'all',
+  passkeyOffer: true,
 };
 
 /** One value each field takes that is not its default, and one it refuses. */
@@ -36,10 +37,11 @@ const FIELDS: [name: keyof AccountSettings, ok: unknown, refused: unknown[]][] =
   ['collapsedNavGroups', ['analytics'], ['a', {}, [1], [null]]],
   ['sidebarCollapsed', true, ['true', 1, 'yes']],
   ['period', '3m', ['1y', 'ALL', 3, ['all']]],
+  ['passkeyOffer', false, ['false', 0, 'yes']],
 ];
 
 describe('the account’s settings', () => {
-  it('are these ten fields and no per-device one', () => {
+  it('are these fields and no per-device one', () => {
     expect([...SETTING_NAMES]).toEqual([
       'defaultCurrency',
       'language',
@@ -51,6 +53,7 @@ describe('the account’s settings', () => {
       'collapsedNavGroups',
       'sidebarCollapsed',
       'period',
+      'passkeyOffer',
     ]);
     expect(Object.keys(SETTINGS_DEFAULTS)).toEqual([...SETTING_NAMES]);
     expect(SETTINGS_DEFAULTS).toEqual(DEFAULTS);
@@ -85,6 +88,13 @@ describe('sanitiseSettings, the rule for each field', () => {
     expect(
       sanitiseSettings({ dismissedReminders: ['a', 5, null, 'b'], collapsedNavGroups: ['x', {}] }),
     ).toEqual({ ...DEFAULTS, dismissedReminders: ['a', 'b'], collapsedNavGroups: ['x'] });
+  });
+
+  // The offer is on until an account turns it off, so a column written before it existed reads on.
+  it('reads the offer as on where the account never named it', () => {
+    expect(SETTINGS_DEFAULTS.passkeyOffer).toBe(true);
+    expect(sanitiseSettings({}).passkeyOffer).toBe(true);
+    expect(sanitiseSettings({ period: '3m' }).passkeyOffer).toBe(true);
   });
 
   it('takes the known fields and drops the rest, a per-device one included', () => {
@@ -132,6 +142,12 @@ describe('settingsOf, the column as it reads', () => {
 
   it('reads a stored field it cannot accept as its default, the rest as stored', () => {
     expect(settingsOf('{"period":"1y","language":"en"}')).toEqual({ ...DEFAULTS, language: 'en' });
+  });
+
+  it('reads the offer off where it is stored off, and on where it is absent or malformed', () => {
+    expect(settingsOf('{"passkeyOffer":false}')).toEqual({ ...DEFAULTS, passkeyOffer: false });
+    expect(settingsOf('{"period":"3m"}').passkeyOffer).toBe(true);
+    expect(settingsOf('{"passkeyOffer":"false"}').passkeyOffer).toBe(true);
   });
 });
 
@@ -200,6 +216,15 @@ describe('patchSettings merges the fields it names', () => {
     });
     expect(text(result)).toBe(
       '{"defaultCurrency":"USD","language":"en","sidebarCollapsed":true,"period":"1m"}',
+    );
+  });
+
+  it('writes the offer last, after the period, and keeps it through a patch of another field', () => {
+    const result = patchSettings(null, { passkeyOffer: false, period: '3m' });
+    expect(text(result)).toBe('{"period":"3m","passkeyOffer":false}');
+    expect(settings(result)).toEqual({ ...DEFAULTS, period: '3m', passkeyOffer: false });
+    expect(text(patchSettings(text(result), { language: 'en' }))).toBe(
+      '{"language":"en","period":"3m","passkeyOffer":false}',
     );
   });
 

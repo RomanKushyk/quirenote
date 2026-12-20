@@ -9,7 +9,7 @@
 import type { FundRef, Source } from '@quirenote/core/archive';
 import type { StagedImport } from '@quirenote/core/backup/parts';
 import type { PeriodOption } from '@quirenote/core/period';
-import type { AccountSettings } from '@quirenote/core/settings';
+import { sanitiseSettings, type AccountSettings } from '@quirenote/core/settings';
 import type { Asset, Transaction } from '@quirenote/core/types';
 import type {
   BalancesBody,
@@ -24,7 +24,7 @@ import { isDay as isCalendarDay } from '../auth/relay';
 import { abortImport, exportState, replaceDataset, type ExportedState } from './backup';
 import type { SettingsCopy } from './settings-copy';
 import { ACCEPTANCE } from './terms-acceptance';
-import type { Reply, Transport } from './transport';
+import type { Call, Reply, Transport } from './transport';
 import {
   type CouponReopen,
   addAssetOps,
@@ -365,8 +365,13 @@ export function createRepository(call: Transport, copy: AccountCopy = noCopy) {
     | { unchanged: false; body: unknown; status: number; validator: string | undefined };
 
   /** The body at `path`, or that it is unchanged since `validator`, which the 304 says. */
-  async function get(path: string, validator: string | undefined): Promise<Answer> {
+  async function get(
+    path: string,
+    validator: string | undefined,
+    sent: Pick<Call, 'once' | 'quiet'> = {},
+  ): Promise<Answer> {
     const reply = await begun()({
+      ...sent,
       method: 'GET',
       path,
       ...(validator === undefined ? {} : { headers: { 'if-none-match': validator } }),
@@ -384,8 +389,9 @@ export function createRepository(call: Transport, copy: AccountCopy = noCopy) {
     path: string,
     previous: Revalidated<T> | undefined,
     accept: (body: unknown) => body is T,
+    sent?: Pick<Call, 'once' | 'quiet'>,
   ): Promise<Revalidated<T>> {
-    const answer = await get(path, previous?.validator);
+    const answer = await get(path, previous?.validator, sent);
     if (answer.unchanged) return previous as Revalidated<T>;
     if (!accept(answer.body)) throw misread(answer);
     return answer.validator === undefined
@@ -460,6 +466,14 @@ export function createRepository(call: Transport, copy: AccountCopy = noCopy) {
     /** The caller and its settings, read on every load. Through the copy, whether the API sent them
      *  or said they are unchanged: the settings held are the account's either way. */
     readMe: (previous?: MeData) => copy.read(() => revalidate('/me', previous, isMe)),
+    /** Whether the account still takes the passkey offer, for a password sign-in: the API's own
+     *  answer, never the copy's. Quiet, since the offer stands where the gate refuses the caller. */
+    async readPasskeyOffer(): Promise<boolean> {
+      const me = await copy.read(() =>
+        revalidate('/me', undefined, isMe, { once: true, quiet: true }),
+      );
+      return sanitiseSettings(me.settings).passkeyOffer;
+    },
     /** The profile's fields, asked for by the profile alone. */
     readAccount: (previous?: AccountData) => revalidate('/me/account', previous, isAccount),
     /** The super-admin's diagnosis of the price archive, read on a press only and sent once: each

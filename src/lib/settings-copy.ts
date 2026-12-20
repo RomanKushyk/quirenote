@@ -10,7 +10,7 @@ import { SETTING_NAMES, sanitiseSettings, type AccountSettings } from '@quirenot
  *  here, or behind an earlier write still on the wire. */
 export const SETTINGS_PATCH_DELAY_MS = 500;
 
-/** The store, as far as the copy reads and writes it: the account's ten fields, and the tab's
+/** The store, as far as the copy reads and writes it: the account's fields, and the tab's
  *  currency, which follows the default when the default moves. */
 type Held = AccountSettings & { currency: AccountSettings['defaultCurrency'] };
 export interface CopyStore {

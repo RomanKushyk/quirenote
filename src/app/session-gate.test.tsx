@@ -714,6 +714,25 @@ describe('a sign-in from that /sign-in', { timeout: 60_000 }, () => {
     await waitFor(() => expect(here(router)).toBe('/profile'));
     expect(router.state.historyAction).toBe('REPLACE');
   });
+
+  // The settings copy sends nothing from `/sign-in` and its answer follows at the shell, so only a
+  // write of the offer's own reaches the account and outlives the page that made it.
+  it('leaves the offer turned off on the account past a ticked «Більше не питати»', async () => {
+    const { routes } = await load();
+    api.signedIn = false;
+    hold.password.offerPasskey = true;
+    const router = open(routes, '/profile');
+    await signIn(router);
+    const box = await screen.findByRole('checkbox', { name: 'Більше не питати' });
+    await act(async () => void box.click());
+    await act(
+      async () => void screen.getByRole('button', { name: uk.auth.addPasskey.later }).click(),
+    );
+    await waitFor(() => expect(here(router)).toBe('/profile'));
+    await waitFor(() => expect(document.getElementById('app-sidebar')).not.toBeNull());
+    await waitFor(() => expect(api.settings).toBe('{"passkeyOffer":false}'));
+    expect(api.seen.filter((r) => r.method === 'PATCH')).toHaveLength(1);
+  });
 });
 
 describe('no redirect', { timeout: 60_000 }, () => {

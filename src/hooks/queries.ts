@@ -684,6 +684,15 @@ export function useSettingsCopy(sending = true): void {
   useEffect(() => (sending ? settingsCopy.start() : undefined), [sending]);
 }
 
+/** Whether the account still takes the passkey offer, which a password sign-in asks before it. */
+export const readPasskeyOffer = () => repo.readPasskeyOffer();
+
+/** Turns the account's passkey offer off. SENT AT THE PRESS, not through the settings copy: the copy
+ *  sends nothing from `/sign-in`, and the page is left at once. One that fails says nothing, and the
+ *  offer comes back. */
+export const stopPasskeyOffer = () =>
+  void repo.patchSettings({ passkeyOffer: false }).catch(() => {});
+
 /** The view is cut at the caller's day, so a new day is a new view: read again when the clock finds
  *  one. Mounted once, where the shell is. */
 export function useViewDayRollover(): void {

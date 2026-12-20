@@ -24,6 +24,7 @@ const DEFAULTS: PersistedSettings = {
   collapsedNavGroups: [],
   sidebarCollapsed: false,
   period: 'all',
+  passkeyOffer: true,
 };
 
 // Watched, not replaced: the rule for each account field is core's, which the server runs on a
@@ -567,7 +568,7 @@ describe('the persist invariant itself — every field, not just the newest', ()
       /^\s{2}'?([\w]+)'?[?]?:/gm,
     );
     const defaultsBlock = block('const PERSISTED_DEFAULTS: PersistedSettings =');
-    // The account's ten come from core's defaults, so only the fields the store keeps itself are
+    // The account's fields come from core's defaults, so only the fields the store keeps itself are
     // written out beside the spread.
     expect(defaultsBlock).toMatch(/\.\.\.SETTINGS_DEFAULTS\b/);
     const defaults = [

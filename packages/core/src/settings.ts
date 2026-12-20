@@ -19,6 +19,7 @@ export interface AccountSettings {
   collapsedNavGroups: string[];
   sidebarCollapsed: boolean;
   period: PeriodOption;
+  passkeyOffer: boolean;
 }
 
 /** `accepts` is the field's rule. `salvage` is what a READ keeps of a value the rule refuses, where
@@ -60,6 +61,8 @@ const RULES: { [K in keyof AccountSettings]: Rule<AccountSettings[K]> } = {
   sidebarCollapsed: { fallback: false, accepts: isBoolean },
   // A whitelist, unlike the nav groups: an unknown period would reach `resolveWindow`.
   period: { fallback: 'all', accepts: oneOf(PERIOD_OPTIONS) },
+  // Off once «Більше не питати» is ticked on the offer; no screen turns it on again (*Auth model*).
+  passkeyOffer: { fallback: true, accepts: isBoolean },
 };
 
 export const SETTING_NAMES = Object.keys(RULES) as (keyof AccountSettings)[];

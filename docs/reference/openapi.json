@@ -5457,6 +5457,10 @@
                       null
                     ],
                     "nullable": true
+                  },
+                  "passkeyOffer": {
+                    "type": "boolean",
+                    "nullable": true
                   }
                 }
               }
@@ -5485,7 +5489,8 @@
                       "dismissedReminders": [],
                       "collapsedNavGroups": [],
                       "sidebarCollapsed": false,
-                      "period": "3m"
+                      "period": "3m",
+                      "passkeyOffer": true
                     }
                   }
                 }
@@ -5679,7 +5684,8 @@
                         "dismissedReminders": [],
                         "collapsedNavGroups": [],
                         "sidebarCollapsed": false,
-                        "period": "all"
+                        "period": "all",
+                        "passkeyOffer": true
                       }
                     }
                   }

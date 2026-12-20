@@ -80,7 +80,8 @@ with that device: THE THEME, whose `system`
 defers to the OS's colour scheme. The
 rest are a person's choices, and THEY FOLLOW THE ACCOUNT: the default
 currency, the language, the period, both suggestion switches, the reminder switch and its lead, the
-dismissed reminders with the skipped coupons among them, the collapsed nav groups and the rail. The
+dismissed reminders with the skipped coupons among them, the collapsed nav groups, the rail and whether
+a password sign-in offers a passkey. The
 rate a conversion uses is none of them: it is the server's row, which `/view` serves as `fx`
 (*External sources*), and the store holds none. A `dataset` or `usdRate` key a profile still holds,
 from a build that kept one, is read past, and the store's next write leaves it out. `currency` is the tab's and persists nowhere. THE THEME IS THE PREFERENCE
@@ -101,7 +102,10 @@ answered before the write landed and would put back what the person has just cho
 fails leaves the copy, and the next answer restores the account's; a write that lands is not read
 back, since the copy holds what it sent. A LIST CHANGED BEFORE THE ACCOUNT
 HAS ANSWERED IS NOT SENT: it goes whole, and would carry the rest of a list that may be the last
-account's, so the answer replaces it. A signed-out page has no token and sends nothing. The end of an
+account's, so the answer replaces it. A signed-out page has no token and sends nothing. THE PASSKEY
+OFFER'S SETTING IS READ FROM THE ACCOUNT'S ANSWER AND NEVER FROM THE COPY, which may be another
+account's when a sign-in asks, and is written straight to `PATCH /me/settings` at the press: the copy
+sends nothing from `/sign-in`, and leaving the page would drop what it held. The end of an
 account, by a sign-out or by a session that turns out to be another account's, leaves the copy and
 drops a change not yet sent, so the next account's first answer overwrites the copy, and the copy
 never fills an account. AN ANSWER CAN MOVE A SETTING UNDER A SCREEN THAT IS MOUNTED, so the lead time
@@ -112,7 +116,7 @@ TEXT COLUMN ON `app_user`, its fields as JSON and NULL reading as their defaults
 FIELDS IT NAMES onto those stored and leaves the rest as they are, `PATCH /me/settings` being that
 write and `GET /me` the read (*Cloud target*); and the sanitiser of those fields, `migrateSettings`'
 rule for each, is core's (`settings.ts`), so both sides run it: the server on a write and on the
-read `GET /me` serves, and the app's `migrateSettings` for the account's ten. The backup's `settings` member is the default currency alone, with no per-device field and no
+read `GET /me` serves, and the app's `migrateSettings` for the account's fields. The backup's `settings` member is the default currency alone, with no per-device field and no
 rate: a restore the person opts into sets it as any other change of it does.
 The JSON backup envelope is format 20: it names no dataset, no database version and no rate, an asset's
 colour key is its ordinal slot, `c1` to `c8`, and it refuses a newer, an
@@ -1496,7 +1500,7 @@ gate, and READ FROM `GET /me`, which every load sends before `/view`: there is n
 and `/view` carries none. They are a singleton under the caller, AIP-156's `users/{user}/config` and Microsoft
 Graph's `/me/mailboxSettings`, so they take a path of their own under `/me`, and nothing writes through
 `/me` itself. The body is a JSON merge patch
-(RFC 7396) of the ten fields *Persistence today* names, sent as `application/merge-patch+json`: a
+(RFC 7396) of the fields *Persistence today* names, sent as `application/merge-patch+json`: a
 field it names takes its value, `null` resets it to its default, and one it leaves out stays as
 stored (a value its rule refuses among them, which a read serves as the default, or as its strings
 when it is a list holding a non-string), as does a member of the stored object that no field of
@@ -1785,7 +1789,7 @@ preferences without modifying the others." RFC 5789 §2 says "The server MUST ap
 changes atomically" and, where it cannot, "MUST NOT apply any of the changes"; §2.2 answers a
 malformed patch document 400, one in a format the resource does not take 415 with an `Accept-Patch`
 header, and a patch the server understands and cannot process 422. AIP-134's update "should include
-the fully-populated resource", so the 200 answers the ten fields with their defaults filled. DSQL
+the fully-populated resource", so the 200 answers every field with its default filled. DSQL
 reports two transactions that "attempted to modify the same row" as a serialization failure at
 commit, OC000, so a merge made from a read is guarded by the write's own condition on the text it
 read, as the version bump is by the version it read. The column's ceiling is DSQL's "Maximum size of
@@ -1994,8 +1998,13 @@ can't be used again") and the least that meets 6.4.1, and nothing cited asks for
 answers that refusal apart from a weak password, and the app says it in a sentence of its own that
 names the temporary password, since under a history of 1 it can be no other. THEN A PASSKEY IS
 OFFERED, and again after every password sign-in while
-`ListWebAuthnCredentials` lists none; an answer Cognito cannot give offers nothing, and no «not now»
-is remembered. REGISTRATION AND THAT LIST GO THROUGH THE RELAY, `/auth/passkey/list`, `/start` and
+`ListWebAuthnCredentials` lists none and the account has not asked not to; an answer Cognito cannot
+give offers nothing. «НЕ ЗАРАЗ» IS REMEMBERED ONLY WITH «БІЛЬШЕ НЕ ПИТАТИ» TICKED, which turns the
+account's setting off for every browser, as Auth0's `doNotShowAgain` "saves the user's preference to
+not be prompted for passkey enrollment again": repeating a declined prompt with no way to stop it is
+nagging (the DSA's Art. 25(3)(b)). Sign-in reads the setting from `GET /me` beside the list, once the
+tokens have landed. A READ THAT FAILS OR IS REFUSED COUNTS AS ON, and a refusal is not shown in place
+of the offer: the shell asks again and shows it. The first sign-in always offers. REGISTRATION AND THAT LIST GO THROUGH THE RELAY, `/auth/passkey/list`, `/start` and
 `/complete`, which makes each call with the token it sealed: token-authorized operations, which take
 no secret and no IAM grant. No passkey call writes a cookie, so none takes the lock below, and Start
 stays the one fetch before the OS dialog, the most Safari before 17.4 waits through. EACH CALL NAMES

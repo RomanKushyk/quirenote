@@ -108,6 +108,7 @@ const PROPERTIES: Record<keyof AccountSettings, object> = {
   collapsedNavGroups: nullable({ type: 'array', items: { type: 'string' } }),
   sidebarCollapsed: nullable({ type: 'boolean' }),
   period: nullable({ type: 'string', enum: PERIOD_OPTIONS }),
+  passkeyOffer: nullable({ type: 'boolean' }),
 };
 
 export const BODY = {

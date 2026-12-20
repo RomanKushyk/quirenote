@@ -49,6 +49,8 @@ interface SettingsState {
   /** The window every analytics screen reads. Splitting one control across three
    *  routes is only safe because the selection survives the navigation. */
   period: PeriodOption;
+  /** Sign-in reads the account's own answer and never this copy, which only carries the field. */
+  passkeyOffer: boolean;
   setCurrency: (c: 'UAH' | 'USD') => void;
   setSidebarCollapsed: (sidebarCollapsed: boolean) => void;
   /** The preference, and it moves the session with it: a default that does not take
@@ -86,9 +88,10 @@ export interface PersistedSettings {
   collapsedNavGroups: string[];
   sidebarCollapsed: boolean;
   period: PeriodOption;
+  passkeyOffer: boolean;
 }
 
-// The account's ten come from core, the rule for each being the one the server runs on a write.
+// The account's fields come from core, the rule for each being the one the server runs on a write.
 const PERSISTED_DEFAULTS: PersistedSettings = {
   ...SETTINGS_DEFAULTS,
   theme: 'system',
@@ -152,6 +155,7 @@ export const useSettings = create<SettingsState>()(
       collapsedNavGroups: [],
       sidebarCollapsed: false,
       period: 'all',
+      passkeyOffer: true,
       setCurrency: (currency) => set({ currency }),
       setDefaultCurrency: (defaultCurrency) => set({ defaultCurrency, currency: defaultCurrency }),
       // No DOM write — `useTheme` owns the attribute, so there is one writer.
@@ -202,6 +206,7 @@ export const useSettings = create<SettingsState>()(
         collapsedNavGroups: s.collapsedNavGroups,
         sidebarCollapsed: s.sidebarCollapsed,
         period: s.period,
+        passkeyOffer: s.passkeyOffer,
       }),
     },
   ),

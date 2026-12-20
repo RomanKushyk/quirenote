@@ -12,7 +12,7 @@ import { createRepository } from './repository';
 import { SETTINGS_PATCH_DELAY_MS, createSettingsCopy } from './settings-copy';
 import { createTransport } from './transport';
 
-// What the device holds beside the account's ten: the tab's currency glance and the theme.
+// What the device holds beside the account's fields: the tab's currency glance and the theme.
 type Device = AccountSettings & { currency: 'UAH' | 'USD'; theme: 'light' | 'dark' | 'system' };
 
 /** Every account field away from its default, and from `ACCOUNT` below. */
@@ -27,6 +27,7 @@ const COPY: AccountSettings = {
   collapsedNavGroups: ['entry'],
   sidebarCollapsed: true,
   period: '3m',
+  passkeyOffer: false,
 };
 const ACCOUNT: AccountSettings = {
   defaultCurrency: 'UAH',
@@ -39,6 +40,7 @@ const ACCOUNT: AccountSettings = {
   collapsedNavGroups: ['analytics'],
   sidebarCollapsed: false,
   period: '12m',
+  passkeyOffer: true,
 };
 
 const deviceStore = (device: Partial<Device> = {}) =>

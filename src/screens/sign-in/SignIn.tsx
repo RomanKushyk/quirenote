@@ -42,7 +42,9 @@ import {
   type SignedOutCause,
 } from '../../auth/signed-out';
 import { Button } from '../../components/ui/Button';
+import { Checkbox } from '../../components/ui/Checkbox';
 import { Reveal } from '../../components/ui/Reveal';
+import { readPasskeyOffer, stopPasskeyOffer } from '../../hooks/queries';
 import { useFormat } from '../../hooks/useFormat';
 import type { Dict } from '../../i18n/messages';
 import { useT } from '../../i18n/useT';
@@ -123,6 +125,8 @@ export function SignIn() {
   const kept = useRef('');
   const addressRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  // «Більше не питати» on the passkey offer, which «Не зараз» alone reads.
+  const [never, setNever] = useState(false);
   const [changed, setChanged] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -261,13 +265,16 @@ export function SignIn() {
     setGoogleSaid(undefined);
     setNote(undefined);
     setPassword('');
+    setNever(false);
     setStep(next);
   }
+
+  const deps: SignInDeps = { ...signInDeps, takesPasskeyOffer: readPasskeyOffer };
 
   /** The sheet's answer turns the step to verifying, until the outcome lands. The credential it
    *  sends spends the session, so the password can no longer answer it. */
   const depsFor = (current: () => boolean): SignInDeps => ({
-    ...signInDeps,
+    ...deps,
     authenticate: async (options) => {
       const answered = await signInDeps.authenticate(options);
       if (current()) {
@@ -340,7 +347,7 @@ export function SignIn() {
   async function signInWith(email: string, typed: string, from: string | HeldSession) {
     const current = begin();
     setBusy(true);
-    const outcome = await signInWithPassword(email, typed, from, signInDeps);
+    const outcome = await signInWithPassword(email, typed, from, deps);
     if (!current()) return;
     if (typeof from === 'string') passwordCheck.spent();
     else if (heldSpent(outcome)) setStep({ name: 'password', email, opened: true });
@@ -387,7 +394,7 @@ export function SignIn() {
     const current = begin();
     setBusy(true);
     const typed = password;
-    const outcome = await setNewPassword(held, typed, signInDeps);
+    const outcome = await setNewPassword(held, typed, deps);
     if (!current()) return;
     setBusy(false);
     if (outcome.kind === 'refused' && outcome.reason === 'expired') {
@@ -435,6 +442,11 @@ export function SignIn() {
   const toTheApp = () => {
     run.current++;
     void navigate(target, { replace: true });
+  };
+
+  const notNow = () => {
+    if (never) stopPasskeyOffer();
+    toTheApp();
   };
 
   const change = () => {
@@ -696,11 +708,16 @@ export function SignIn() {
                 <PasskeyMark />
                 {t.auth.addPasskey.create}
               </Button>
-              <Button variant="ghost" className="w-full" onClick={toTheApp}>
+              <Button variant="ghost" className="w-full" onClick={notNow}>
                 {t.auth.addPasskey.later}
               </Button>
             </div>
-            {/* Under both buttons, so the OS dialog's closing moves neither. */}
+            {/* signed-out.md § Wave 40. Live while the button above is busy, as «Не зараз» is. */}
+            <label className="mt-3 flex min-h-11 items-center gap-2 text-small text-ink md:min-h-0">
+              <Checkbox checked={never} onCheckedChange={setNever} />
+              {t.auth.addPasskey.never}
+            </label>
+            {/* Under them all, so the OS dialog's closing moves none. */}
             {stepError && <StepAlert n={stepError.n}>{sentence(t, stepError.reason)}</StepAlert>}
           </>
         )}

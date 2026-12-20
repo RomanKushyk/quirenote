@@ -17,17 +17,20 @@ export interface Call {
   headers?: Readonly<Record<string, string>>;
   /** One logical write: it goes under one `Idempotency-Key`, the same on every attempt. */
   keyed?: boolean;
-  /** Sent one time, whatever comes back: a call that costs the API a run, which its caller repeats. */
+  /** Sent one time, whatever comes back: a call that costs the API a run, which its caller repeats,
+   *  or one a step waits on and can do without. */
   once?: boolean;
+  /** The gate's refusal is the caller's to answer, and is not shown in place of the route. */
+  quiet?: true;
 }
 
 /** What a call came to. `notModified` is a 304: the caller's `If-None-Match` named what the API
  *  would have sent, and no body comes with it. `conflict` is a 412: the caller re-reads the tag and
  *  decides, since the precondition is doing its work. `answer` is one of the gate's 403s, shown in
- *  place of the route when the route is a user's own and neither a sign-out began nor the account
- *  changed meanwhile. `failed` is any other answer, the status and body as they came, for the caller
- *  that knows its route. `stale` is a `derivation-id` that differs from this build's: reported,
- *  never acted on. */
+ *  place of the route when the route is a user's own, the call is not quiet, and neither a sign-out
+ *  began nor the account changed meanwhile. `failed` is any other answer, the status and body as they
+ *  came, for the caller that knows its route. `stale` is a `derivation-id` that differs from this
+ *  build's: reported, never acted on. */
 export type Reply =
   | {
       kind: 'ok';
@@ -166,7 +169,7 @@ export function createTransport({
       const date = answer === 'scheduled' ? dayOf(body) : undefined;
       if (answer === 'scheduled' && date === undefined) return { kind: 'failed', status, body };
       const mine = DATA_ROOTS.some((root) => root === call.path.split(/[/?]/)[1]);
-      if (mine && !moved()) {
+      if (mine && !call.quiet && !moved()) {
         const email = session.address();
         // Only a `true` the API said offers a cancel: one it may refuse is never offered.
         const cancellable = isObject(body) && body.cancellable === true;

@@ -281,11 +281,12 @@ export function Reauthentication({
     if (!held) dismiss();
   }
 
-  /** No passkey offer follows, so the list it reads is not asked for; the sheet's answer turns the
+  /** No passkey offer follows, so neither of its two reads is made; the sheet's answer turns the
    *  lead into «Перевіряємо…», and the credential it sends spends the session. */
   const depsFor = (current: () => boolean): SignInDeps => ({
     ...signInDeps,
     hasPasskey: async () => undefined,
+    takesPasskeyOffer: async () => false,
     authenticate: async (options) => {
       const answered = await signInDeps.authenticate(options);
       if (current()) {

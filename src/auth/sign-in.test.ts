@@ -1,5 +1,10 @@
+import { createStore } from 'zustand/vanilla';
 import { describe, expect, it, vi } from 'vitest';
 
+import { SETTINGS_DEFAULTS, type AccountSettings } from '@quirenote/core/settings';
+import { createRepository } from '../lib/repository';
+import { createSettingsCopy } from '../lib/settings-copy';
+import { createTransport } from '../lib/transport';
 import vectors from './__fixtures__/srp-vectors.json';
 import {
   type RelayAnswer,
@@ -74,6 +79,7 @@ function world(
   answers: Partial<Record<RelayRoute, RelayAnswer[]>>,
   authenticate?: SignInDeps['authenticate'],
   hasPasskey?: SignInDeps['hasPasskey'],
+  takesPasskeyOffer?: SignInDeps['takesPasskeyOffer'],
 ) {
   const { locks, held } = heldLocks();
   const calls: { route: RelayRoute; body: unknown; locked: boolean }[] = [];
@@ -87,6 +93,7 @@ function world(
     poolName: v.poolName,
     authenticate: authenticate ?? vi.fn(async () => ({ id: 'credential' })),
     hasPasskey: hasPasskey ?? vi.fn(async () => true),
+    takesPasskeyOffer: takesPasskeyOffer ?? vi.fn(async () => true),
   };
   return { deps, calls };
 }
@@ -314,6 +321,7 @@ describe('the password step', () => {
       poolName: v.poolName,
       authenticate: vi.fn(),
       hasPasskey: vi.fn(async () => true),
+      takesPasskeyOffer: vi.fn(async () => true),
     };
 
     expect(await signInWithPassword(EMAIL, PASSWORD, TOKEN, deps)).toEqual({
@@ -400,6 +408,7 @@ describe('the password step', () => {
     });
     expect(deps.session.status()).toBe('unknown');
     expect(deps.hasPasskey).not.toHaveBeenCalled();
+    expect(deps.takesPasskeyOffer).not.toHaveBeenCalled();
   });
 
   // Amplify UI's Authenticator asks the same after a sign-in: `listWebAuthnCredentials`, and a
@@ -423,7 +432,141 @@ describe('the password step', () => {
     }
   });
 
-  // «Не зараз» is remembered nowhere: the offer returns on every password sign-in until one exists.
+  // THE OFFER'S ANSWER, a row each: the list and the account's setting, which `GET /me` carries. Only
+  // an empty list waits for the setting, and a setting the account cannot give counts as on.
+  it.each([
+    [false, 'on', true],
+    [false, 'off', false],
+    [false, 'cannot say', true],
+    [true, 'on', false],
+    [true, 'off', false],
+    [true, 'cannot say', false],
+    [undefined, 'on', false],
+    [undefined, 'off', false],
+    [undefined, 'cannot say', false],
+  ] as const)(
+    'with the list %s and the setting %s, offers a passkey: %s',
+    async (listed, setting, offerPasskey) => {
+      const takesPasskeyOffer = vi.fn(async () => {
+        if (setting === 'cannot say') throw new Error('GET /me was refused');
+        return setting === 'on';
+      });
+      const { deps } = world(
+        { start: [VERIFIER], respond: [TOKENS] },
+        undefined,
+        vi.fn(async () => listed),
+        takesPasskeyOffer,
+      );
+
+      expect(await signInWithPassword(EMAIL, PASSWORD, TOKEN, deps)).toEqual({
+        kind: 'signedIn',
+        offerPasskey,
+      });
+      expect(takesPasskeyOffer).toHaveBeenCalledOnce();
+    },
+  );
+
+  // The read needs the access token the answer sealed, and it runs beside the list, not after it.
+  it('asks for the setting once the tokens have landed, beside the list and not after it', async () => {
+    let list!: (listed: boolean) => void;
+    const hasPasskey = vi.fn(() => new Promise<boolean>((resolve) => (list = resolve)));
+    const statuses: string[] = [];
+    const takesPasskeyOffer = vi.fn(async () => {
+      statuses.push(deps.session.status());
+      return true;
+    });
+    const { deps } = world(
+      { start: [VERIFIER], respond: [TOKENS] },
+      undefined,
+      hasPasskey,
+      takesPasskeyOffer,
+    );
+
+    const outcome = signInWithPassword(EMAIL, PASSWORD, TOKEN, deps);
+    await vi.waitFor(() => expect(hasPasskey).toHaveBeenCalledOnce());
+    // The list has not answered, and the setting is being read already.
+    await vi.waitFor(() => expect(takesPasskeyOffer).toHaveBeenCalledOnce());
+    expect(statuses).toEqual(['signedIn']);
+
+    list(false);
+    expect(await outcome).toEqual({ kind: 'signedIn', offerPasskey: true });
+  });
+
+  it('holds the outcome for the setting while the list is empty', async () => {
+    let answer!: (on: boolean) => void;
+    const takesPasskeyOffer = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const { deps } = world(
+      { start: [VERIFIER], respond: [TOKENS] },
+      undefined,
+      vi.fn(async () => false),
+      takesPasskeyOffer,
+    );
+
+    const settled = vi.fn();
+    const outcome = signInWithPassword(EMAIL, PASSWORD, TOKEN, deps).then(settled);
+    await vi.waitFor(() => expect(takesPasskeyOffer).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).not.toHaveBeenCalled();
+
+    answer(false);
+    await outcome;
+    expect(settled).toHaveBeenCalledWith({ kind: 'signedIn', offerPasskey: false });
+  });
+
+  // A listed passkey needs no setting, and a list nobody answered offers nothing, so neither waits.
+  it.each([true, undefined] as const)(
+    'gives its outcome without waiting for the setting once the list is %s',
+    async (listed) => {
+      const takesPasskeyOffer = vi.fn(() => new Promise<boolean>(() => {}));
+      const { deps } = world(
+        { start: [VERIFIER], respond: [TOKENS] },
+        undefined,
+        vi.fn(async () => listed),
+        takesPasskeyOffer,
+      );
+
+      expect(await signInWithPassword(EMAIL, PASSWORD, TOKEN, deps)).toEqual({
+        kind: 'signedIn',
+        offerPasskey: false,
+      });
+      expect(takesPasskeyOffer).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([true, undefined] as const)(
+    'leaves no unhandled rejection when the setting fails after the list was %s',
+    async (listed) => {
+      const unhandled = vi.fn();
+      process.on('unhandledRejection', unhandled);
+      try {
+        let fail!: (reason: Error) => void;
+        let asked = 0;
+        // Not a `vi.fn`: a mock watches the promise it returns, which hides it from Node.
+        const takesPasskeyOffer = () => {
+          asked += 1;
+          return new Promise<boolean>((_, reject) => (fail = reject));
+        };
+        const { deps } = world(
+          { start: [VERIFIER], respond: [TOKENS] },
+          undefined,
+          vi.fn(async () => listed),
+          takesPasskeyOffer,
+        );
+
+        await signInWithPassword(EMAIL, PASSWORD, TOKEN, deps);
+        expect(asked).toBe(1);
+        fail(new Error('GET /me was refused'));
+        // Node reports a rejection nobody handles once the tick has run out.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off('unhandledRejection', unhandled);
+      }
+    },
+  );
+
+  // «Не зараз» is remembered only by the account's setting: the offer returns on every password
+  // sign-in until a passkey exists or the setting is turned off.
   it('offers again on the next password sign-in of an account that still has none', async () => {
     const { deps } = world(
       { start: [VERIFIER, VERIFIER], respond: [TOKENS, TOKENS] },
@@ -442,6 +585,7 @@ describe('the password step', () => {
     const { deps } = world({ start: [VERIFIER], respond: [refused('notAuthorized')] });
     await signInWithPassword(EMAIL, PASSWORD, TOKEN, deps);
     expect(deps.hasPasskey).not.toHaveBeenCalled();
+    expect(deps.takesPasskeyOffer).not.toHaveBeenCalled();
   });
 
   it('refuses without a request where the host has no pool', async () => {
@@ -453,6 +597,120 @@ describe('the password step', () => {
       reason: 'failed',
     });
     expect(calls).toEqual([]);
+  });
+});
+
+// THE SETTING IS THE ACCOUNT'S, read from `GET /me` through the real repository and settings copy
+// over a stubbed `fetch`. The copy on the device is the last account's until that answer lands, so
+// it cannot say; a read the API refuses or cannot answer counts as on.
+describe('the passkey offer, asked of the account', () => {
+  const reply = (status: number, body: unknown) => async () =>
+    new Response(JSON.stringify(body), { status });
+  const ME = (passkeyOffer: boolean) => ({
+    userId: 'user-1',
+    email: EMAIL,
+    role: 'user',
+    settings: { ...SETTINGS_DEFAULTS, passkeyOffer },
+  });
+
+  /** A sign-in whose passkey list answers `listed`, the offer asked of a repository over `answer`,
+   *  and a device copy holding `copied`. */
+  function overTheApi(
+    answer: () => Promise<Response>,
+    copied: boolean,
+    listed: boolean | undefined,
+  ) {
+    const { deps } = world(
+      { start: [VERIFIER], respond: [TOKENS] },
+      undefined,
+      vi.fn(async () => listed),
+    );
+    const store = createStore<AccountSettings & { currency: 'UAH' | 'USD' }>()(() => ({
+      ...SETTINGS_DEFAULTS,
+      dismissedReminders: [],
+      collapsedNavGroups: [],
+      currency: 'UAH',
+      passkeyOffer: copied,
+    }));
+    const fetch = vi.fn<typeof globalThis.fetch>(answer);
+    const showAnswer = vi.fn();
+    const repo = createRepository(
+      createTransport({
+        hostname: 'dev.quirenote.com',
+        fetch,
+        session: deps.session,
+        showAnswer,
+        derivationId: 'this-build',
+      }),
+      createSettingsCopy({ store, patch: vi.fn(async () => {}) }),
+    );
+    return {
+      deps: { ...deps, takesPasskeyOffer: () => repo.readPasskeyOffer() },
+      fetch,
+      showAnswer,
+      store,
+    };
+  }
+  const signIn = (deps: SignInDeps) => signInWithPassword(EMAIL, PASSWORD, TOKEN, deps);
+  /** One `GET /me`, and no other request, under the ID token the sign-in landed. */
+  const askedOnce = (fetch: ReturnType<typeof overTheApi>['fetch']) => {
+    expect(fetch).toHaveBeenCalledOnce();
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(String(url)).toBe('https://api.dev.quirenote.com/me');
+    expect(init?.method).toBe('GET');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer id');
+  };
+
+  it('offers nothing to an account whose setting is off, though the device’s copy says on', async () => {
+    const { deps, fetch, store } = overTheApi(reply(200, ME(false)), true, false);
+
+    expect(await signIn(deps)).toEqual({ kind: 'signedIn', offerPasskey: false });
+    askedOnce(fetch);
+    // The answer is the account's, so the copy takes it too.
+    expect(store.getState().passkeyOffer).toBe(false);
+  });
+
+  it('offers an account whose setting is on, though a copy another account left says off', async () => {
+    const { deps, fetch, store } = overTheApi(reply(200, ME(true)), false, false);
+
+    expect(await signIn(deps)).toEqual({ kind: 'signedIn', offerPasskey: true });
+    askedOnce(fetch);
+    expect(store.getState().passkeyOffer).toBe(true);
+  });
+
+  it.each([
+    ['refused as pending', reply(403, { error: 'pending' })],
+    ['a server error', reply(500, { error: 'internal' })],
+    [
+      'lost on the way',
+      async (): Promise<Response> => {
+        throw new TypeError('Failed to fetch');
+      },
+    ],
+  ])(
+    'offers a passkey to an empty list when the read is %s, and shows no screen',
+    async (_, answer) => {
+      // A copy that says off is the last account's, which the failed read has not replaced.
+      const { deps, fetch, showAnswer } = overTheApi(answer, false, false);
+
+      expect(await signIn(deps)).toEqual({ kind: 'signedIn', offerPasskey: true });
+      askedOnce(fetch);
+      expect(showAnswer).not.toHaveBeenCalled();
+    },
+  );
+
+  // Nothing waits for the read here, so it is let finish before the screen is looked at.
+  it('offers nothing when the list is unanswered, however the read comes out, and shows no screen', async () => {
+    const { deps, fetch, showAnswer } = overTheApi(
+      reply(403, { error: 'pending' }),
+      true,
+      undefined,
+    );
+
+    expect(await signIn(deps)).toEqual({ kind: 'signedIn', offerPasskey: false });
+    await vi.waitFor(() => askedOnce(fetch));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(showAnswer).not.toHaveBeenCalled();
   });
 });
 
@@ -495,6 +753,7 @@ describe('the password step on a held session', () => {
     expect(await signInWithPassword(EMAIL, PASSWORD, SESSION, deps)).toEqual({ kind: 'stale' });
     expect(calls).toHaveLength(1);
     expect(deps.hasPasskey).not.toHaveBeenCalled();
+    expect(deps.takesPasskeyOffer).not.toHaveBeenCalled();
   });
 
   it('reads a refused verifier after the selection as a wrong password', async () => {
@@ -559,6 +818,8 @@ describe('the first sign-in', () => {
     expect(deps.session.status()).toBe('signedIn');
     // An account minted by approval has never held an access token, so it cannot hold a passkey.
     expect(deps.hasPasskey).not.toHaveBeenCalled();
+    // The first sign-in always offers, so there is no setting to ask.
+    expect(deps.takesPasskeyOffer).not.toHaveBeenCalled();
   });
 
   it.each([

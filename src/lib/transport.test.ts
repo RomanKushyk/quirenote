@@ -310,6 +310,50 @@ describe('a refusal', () => {
     expect(showAnswer).toHaveBeenCalledExactlyOnceWith({ answer: 'pending', email: ADDRESS });
   });
 
+  // A READ THE CALLER ANSWERS ITSELF, as sign-in's does for the offer: the answer goes back to it
+  // and the screen stays where the page is.
+  it.each([
+    [{ error: 'pending' }, 'pending', { answer: 'pending', email: ADDRESS }],
+    [
+      { error: 'scheduled', date: '2026-11-29', cancellable: true },
+      'scheduled',
+      { answer: 'scheduled', email: ADDRESS, date: '2026-11-29', cancellable: true },
+    ],
+  ] as const)(
+    'gives a quiet call the answer %j and shows none, where the same call not quiet shows it',
+    async (body, answer, shown) => {
+      server.use(http.get(`${API}/me`, () => answering(403, body)));
+      const { call, showAnswer } = await transport();
+      const ask = { method: 'GET', path: '/me' } as const;
+
+      expect(await call({ ...ask, quiet: true })).toEqual({ kind: 'answer', answer });
+      expect(showAnswer).not.toHaveBeenCalled();
+
+      expect(await call(ask)).toEqual({ kind: 'answer', answer });
+      expect(showAnswer).toHaveBeenCalledExactlyOnceWith(shown);
+    },
+  );
+
+  it('reads every other answer to a quiet call as it does to any, a 403 no gate gave included', async () => {
+    server.use(
+      http.get(`${API}/view`, () => answering(403, { message: 'Forbidden' })),
+      http.get(`${API}/me`, () => answering(500, { error: 'internal' })),
+    );
+    const { call, showAnswer } = await transport();
+
+    expect(await call({ ...view, quiet: true })).toEqual({
+      kind: 'failed',
+      status: 403,
+      body: { message: 'Forbidden' },
+    });
+    expect(await call({ method: 'GET', path: '/me', quiet: true })).toEqual({
+      kind: 'failed',
+      status: 500,
+      body: { error: 'internal' },
+    });
+    expect(showAnswer).not.toHaveBeenCalled();
+  });
+
   it.each([{ message: 'Forbidden' }, { error: 'blocked' }, 'Forbidden'])(
     'is no answer when a 403 carries %j, which is not the API reading the caller',
     async (body) => {

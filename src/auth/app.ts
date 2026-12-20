@@ -35,7 +35,8 @@ export const passkeyDeps: PasskeyDeps = {
   register: (optionsJSON) => startRegistration({ optionsJSON }),
 };
 
-export const signInDeps: SignInDeps = {
+/** Without the setting's read, which is the user API's: its client is made over this session. */
+export const signInDeps: Omit<SignInDeps, 'takesPasskeyOffer'> = {
   relay,
   session,
   poolName: environment?.userPoolId.split('_')[1],
