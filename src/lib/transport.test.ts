@@ -6,7 +6,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ANSWER_MS, type RelayAnswer, type RelayCall } from '../auth/relay';
-import { createSession, type Locks } from '../auth/session';
+import { createSession, type Locks, type Session } from '../auth/session';
 import { REPO } from '../repo-root';
 import { DATA_ROOTS, createTransport } from './transport';
 
@@ -71,8 +71,25 @@ const write = {
 const answering = (status: number, body?: unknown, headers?: Record<string, string>) =>
   HttpResponse.json(body ?? null, { status, headers });
 
+const tokensOf = (claims: object): RelayAnswer => ({
+  kind: 'tokens',
+  tokens: { idToken: jwt(claims), expiresIn: 3600 },
+});
+const ENDED: RelayAnswer = { kind: 'refused', reason: 'notAuthorized' };
+const OTHER = tokensOf({ sub: 'u2', email: 'other@example.com' });
+
+// THE RELAY ENDS THE SESSION, then another sign-in lands on the page: no sign-out began here and no
+// change of account was counted, so only the account itself tells the two pages apart. The relay
+// answers `ENDED` and then the sign-in, in that order, after the load.
+async function relayEndsThenSignsIn(session: Session) {
+  expect(await session.renew(ID_TOKEN)).toBeUndefined();
+  await session.respond({});
+  expect(session.signOuts()).toBe(0);
+  expect(session.accountChanges()).toBe(0);
+}
+
 describe('a request', () => {
-  it('sends the ID token as a bearer, and no cookie, and reads the body and the tags', async () => {
+  it('sends the ID token as a bearer beside the cookie, the CSRF header and the account, and reads the body and the tags', async () => {
     const seen: Request[] = [];
     server.use(
       http.get(`${API}/view`, ({ request }) => {
@@ -96,12 +113,99 @@ describe('a request', () => {
     });
     expect(seen).toHaveLength(1);
     expect(seen[0].headers.get('authorization')).toBe(`Bearer ${ID_TOKEN}`);
-    expect(seen[0].credentials).toBe('omit');
+    expect(seen[0].credentials).toBe('include');
+    expect(seen[0].headers.get('x-csrf')).toBe('1');
+    expect(seen[0].headers.get('account-id')).toBe('u1');
     // Nothing of the portfolio is left in the browser's HTTP cache, which no sign-out clears.
     expect(seen[0].cache).toBe('no-store');
-    expect(seen[0].headers.get('cookie')).toBeNull();
     expect(seen[0].headers.get('idempotency-key')).toBeNull();
     expect(seen[0].headers.get('content-type')).toBeNull();
+  });
+
+  // The cookie is the browser's to attach, so it is asked for on every verb the API takes.
+  it.each(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const)(
+    'sends a %s with the cookie, the CSRF header and the account beside the bearer',
+    async (method) => {
+      const seen: Request[] = [];
+      server.use(
+        http.all(`${API}/me/settings`, ({ request }) => {
+          seen.push(request.clone());
+          return answering(200, {});
+        }),
+      );
+      const { call } = await transport();
+
+      const body = method === 'GET' || method === 'DELETE' ? undefined : '{}';
+      expect(await call({ method, path: '/me/settings', body })).toMatchObject({ kind: 'ok' });
+      expect(seen).toHaveLength(1);
+      expect(seen[0].method).toBe(method);
+      expect(seen[0].credentials).toBe('include');
+      expect(seen[0].headers.get('x-csrf')).toBe('1');
+      expect(seen[0].headers.get('account-id')).toBe('u1');
+      expect(seen[0].headers.get('authorization')).toBe(`Bearer ${ID_TOKEN}`);
+    },
+  );
+
+  it('lets no header the caller names replace the CSRF header or the account', async () => {
+    const seen: Request[] = [];
+    server.use(
+      http.get(`${API}/view`, ({ request }) => {
+        seen.push(request.clone());
+        return answering(200, {});
+      }),
+    );
+    const { call } = await transport();
+
+    await call({ ...view, headers: { 'X-CSRF': '0', 'Account-Id': 'u2' } });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].headers.get('x-csrf')).toBe('1');
+    expect(seen[0].headers.get('account-id')).toBe('u1');
+  });
+
+  // A call that begins before the load has answered still names the account its first token does.
+  it('names the account of the first token when the call begins before the load has answered', async () => {
+    const seen: Request[] = [];
+    server.use(
+      http.get(`${API}/view`, ({ request }) => {
+        seen.push(request.clone());
+        return answering(200, {});
+      }),
+    );
+    const relay = vi.fn<RelayCall>(async () => TOKENS);
+    const session = createSession({ relay, locks: noLocks });
+    const call = createTransport({
+      hostname: HOST,
+      fetch: (input, init) => fetch(input, init),
+      session,
+      showAnswer: vi.fn(),
+      derivationId: BUILD,
+    });
+
+    expect(await call(view)).toMatchObject({ kind: 'ok' });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].headers.get('account-id')).toBe('u1');
+  });
+
+  // The header names the account the call is for: a token that names none leaves nothing to name.
+  it('sends nothing under a token that names no account', async () => {
+    let sent = 0;
+    server.use(
+      http.get(`${API}/view`, () => {
+        sent += 1;
+        return answering(200, {});
+      }),
+    );
+    const { call, session } = await transport(
+      HOST,
+      { kind: 'signedOut' },
+      tokensOf({ email: ADDRESS }),
+    );
+    await session.signOut();
+    await session.respond({});
+
+    expect(await call(view)).toEqual({ kind: 'failed' });
+    expect(sent).toBe(0);
   });
 
   it.each([
@@ -564,6 +668,29 @@ describe('a refusal', () => {
     expect(showAnswer).not.toHaveBeenCalled();
   });
 
+  it('shows no answer to a request that began before the relay ended the session and another account signed in', async () => {
+    let reached!: () => void;
+    const arrived = new Promise<void>((resolve) => (reached = resolve));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get(`${API}/view`, async () => {
+        reached();
+        await held;
+        return answering(403, { error: 'pending' });
+      }),
+    );
+    const { call, session, showAnswer } = await transport(HOST, ENDED, OTHER);
+
+    const asking = call(view);
+    await arrived;
+    await relayEndsThenSignsIn(session);
+    release();
+
+    expect(await asking).toEqual({ kind: 'answer', answer: 'pending' });
+    expect(showAnswer).not.toHaveBeenCalled();
+  });
+
   it('shows an answer to a request that began after the sign-out, once someone signed in again', async () => {
     server.use(http.get(`${API}/view`, () => answering(403, { error: 'rejected' })));
     const { call, session, showAnswer } = await transport(HOST, { kind: 'signedOut' }, TOKENS);
@@ -701,6 +828,20 @@ describe('a 401 the authorizer gave', () => {
     expect(await call(view)).toMatchObject({ kind: 'ok', status: 200, body: { view: {} } });
     expect(bearers).toEqual([`Bearer ${ID_TOKEN}`, `Bearer ${RENEWED_TOKEN}`]);
     expect(relay).toHaveBeenCalledTimes(2);
+  });
+
+  it('names the same account on the call and on the call sent again past the renewal', async () => {
+    const accounts: (string | null)[] = [];
+    server.use(
+      http.get(`${API}/view`, ({ request }) => {
+        accounts.push(request.headers.get('account-id'));
+        return accounts.length === 1 ? refused() : answering(200, { view: {} });
+      }),
+    );
+    const { call } = await transport(HOST, RENEWED);
+
+    expect(await call(view)).toMatchObject({ kind: 'ok' });
+    expect(accounts).toEqual(['u1', 'u1']);
   });
 
   it.each([
@@ -864,6 +1005,31 @@ describe('a 401 the authorizer gave', () => {
     const { call } = await transport(HOST, other);
 
     expect(await call(view)).toEqual({ kind: 'unauthorized' });
+    expect(sent).toBe(1);
+  });
+
+  it('sends nothing more when another account signed in while it waited to ask for the renewal again', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    let sent = 0;
+    server.use(
+      http.post(`${API}/mutations`, () => {
+        sent += 1;
+        return sent === 1 ? refused() : answering(200, {});
+      }),
+    );
+    const lost: RelayAnswer = { kind: 'refused', reason: 'offline' };
+    const { call, session, relay } = await transport(HOST, lost, ENDED, OTHER);
+
+    const reply = call(write);
+    await vi.advanceTimersByTimeAsync(0);
+    // The renewal went unanswered, and the call is in the wait before it asks again.
+    expect(sent).toBe(1);
+    expect(relay).toHaveBeenCalledTimes(2);
+    await relayEndsThenSignsIn(session);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(await reply).toEqual({ kind: 'unauthorized' });
     expect(sent).toBe(1);
   });
 
@@ -1249,6 +1415,57 @@ describe('the retries', () => {
 
     expect(await reply).toEqual({ kind: 'unauthorized' });
     expect(bearers).toEqual([`Bearer ${ID_TOKEN}`]);
+  });
+
+  it('does not send a write again under another account that signed in once the relay ended the session', async () => {
+    vi.useFakeTimers();
+    drawHalf();
+    const bearers: (string | null)[] = [];
+    server.use(
+      http.post(`${API}/mutations`, ({ request }) => {
+        bearers.push(request.headers.get('authorization'));
+        return answering(429, { message: 'Too Many Requests' });
+      }),
+    );
+    const { call, session } = await transport(HOST, ENDED, OTHER);
+
+    const reply = call(write);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bearers).toEqual([`Bearer ${ID_TOKEN}`]);
+    await relayEndsThenSignsIn(session);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(bearers).toEqual([`Bearer ${ID_TOKEN}`]);
+    expect(await reply).toEqual({ kind: 'unauthorized' });
+  });
+
+  it('sends a write again, under its account and its key, once the same account signed in after the relay ended the session', async () => {
+    vi.useFakeTimers();
+    drawHalf();
+    const sent: { account: string | null; key: string | null }[] = [];
+    server.use(
+      http.post(`${API}/mutations`, ({ request }) => {
+        sent.push({
+          account: request.headers.get('account-id'),
+          key: request.headers.get('idempotency-key'),
+        });
+        return sent.length === 1
+          ? answering(429, { message: 'Too Many Requests' })
+          : answering(200, { etag: '"4"', results: [{ dropped: [] }] }, { etag: '"4"' });
+      }),
+    );
+    const { call, session } = await transport(HOST, ENDED, tokensOf({ sub: 'u1', email: ADDRESS }));
+
+    const reply = call(write);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toHaveLength(1);
+    await relayEndsThenSignsIn(session);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(await reply).toMatchObject({ kind: 'ok', status: 200 });
+    expect(sent.map(({ account }) => account)).toEqual(['u1', 'u1']);
+    expect(sent[0].key).not.toBeNull();
+    expect(sent[1].key).toBe(sent[0].key);
   });
 
   it('counts an attempt no answer reaches in time as a failure of the network', async () => {

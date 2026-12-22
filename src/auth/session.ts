@@ -47,6 +47,9 @@ export interface Session {
    *  sign-out between: the cookie another tab replaced. Counted as the answer lands, so a reader that
    *  saw a different count when it asked holds what is the earlier account's. */
   accountChanges(): number;
+  /** The `sub` of the last signed-in answer, at once and with no refresh; undefined before one and
+   *  once signed out. What a call began under, where `getAccount` may refresh to another's. */
+  account(): string | undefined;
   getIdToken(): Promise<string | undefined>;
   /** A new ID token past `refused`, one the API would not take: one refresh, shared by every call
    *  refused together, and none where another call has replaced it already. Undefined when the
@@ -256,6 +259,7 @@ export function createSession({
     signOuts: () => begun,
     signingOut: () => leaving !== undefined || everywhere !== undefined,
     accountChanges: () => changes,
+    account: () => account,
     getIdToken: async () => (await fresh())?.idToken,
     async renew(refused) {
       const before = held;

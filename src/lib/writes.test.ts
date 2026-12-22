@@ -41,7 +41,7 @@ afterAll(() => server.close());
 const API = 'https://api.dev.quirenote.com';
 const TOKENS: RelayAnswer = {
   kind: 'tokens',
-  tokens: { idToken: 'h.e30.s', expiresIn: 3600 },
+  tokens: { idToken: `h.${btoa('{"sub":"u1"}')}.s`, expiresIn: 3600 },
 };
 const noLocks = { request: (_: string, callback: () => unknown) => callback() } as unknown as Locks;
 

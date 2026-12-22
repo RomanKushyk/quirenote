@@ -22,9 +22,11 @@ const TOKEN = 'the-turnstile-token';
 const PASSWORD = 'Correct-Horse-9!';
 const v = vectors[0]!;
 
+/** Its payload names the account, which every data call carries. */
+const ID_TOKEN = `h.${btoa('{"sub":"u1"}')}.s`;
 const TOKENS: RelayAnswer = {
   kind: 'tokens',
-  tokens: { idToken: 'id', expiresIn: 3600 },
+  tokens: { idToken: ID_TOKEN, expiresIn: 3600 },
 };
 const challenge = (name: string, parameters: Record<string, string> = {}, available?: string[]) =>
   ({
@@ -658,7 +660,7 @@ describe('the passkey offer, asked of the account', () => {
     const [url, init] = fetch.mock.calls[0]!;
     expect(String(url)).toBe('https://api.dev.quirenote.com/me');
     expect(init?.method).toBe('GET');
-    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer id');
+    expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${ID_TOKEN}`);
   };
 
   it('offers nothing to an account whose setting is off, though the device’s copy says on', async () => {

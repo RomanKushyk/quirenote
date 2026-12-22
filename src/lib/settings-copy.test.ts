@@ -477,7 +477,10 @@ describe('the account ends', () => {
 // The settings follow the account from device to device: what one sends, another's next load reads
 // off `GET /me`, the read every load sends beside the view (#600).
 describe('another device', () => {
-  const TOKENS: RelayAnswer = { kind: 'tokens', tokens: { idToken: 'h.e30.s', expiresIn: 3600 } };
+  const TOKENS: RelayAnswer = {
+    kind: 'tokens',
+    tokens: { idToken: `h.${btoa('{"sub":"u1"}')}.s`, expiresIn: 3600 },
+  };
   const noLocks = { request: (_: string, run: () => unknown) => run() } as unknown as Locks;
 
   /** A device signed in to the account: its own store, copy, session and repository. */

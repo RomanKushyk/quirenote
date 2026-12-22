@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { buildSeedBackup } from '@quirenote/core/seed';
 import type { Asset, Transaction } from '@quirenote/core/types';
 
-import { fakeApi } from '../__fixtures__/fake-api';
+import { ME_USER_ID, fakeApi } from '../__fixtures__/fake-api';
 import { SETTINGS_PATCH_DELAY_MS } from './settings-copy';
 import { DRAFT_KEY } from './storage-keys';
 
@@ -66,6 +66,36 @@ describe('the app signed in', () => {
 
     expect(view.assets).toHaveLength(4);
     expect(api.seen.at(-1)?.path).toBe('/view');
+  });
+});
+
+// The API reads the cookie, the static CSRF header and the account this tab shows, which the ID
+// token names; the bearer stays beside them.
+describe('every data call', () => {
+  const claims = api.claims;
+  afterEach(() => {
+    api.claims = claims;
+  });
+
+  it('carries the cookie, the CSRF header and the account, reads and writes alike', async () => {
+    api.claims = { sub: ME_USER_ID };
+    await session.respond({});
+
+    await queryClient.fetchQuery(viewQuery);
+    await queryClient.fetchQuery(meQuery);
+    await repo.clearAll();
+    await repo.patchSettings({ period: '3m' });
+
+    const routes = api.seen.map(({ method, path }) => `${method} ${path}`);
+    expect(routes).toEqual(
+      expect.arrayContaining(['GET /view', 'GET /me', 'POST /mutations', 'PATCH /me/settings']),
+    );
+    for (const { method, path, credentials, headers } of api.seen) {
+      const route = `${method} ${path}`;
+      expect(credentials, route).toBe('include');
+      expect(headers['x-csrf'], route).toBe('1');
+      expect(headers['account-id'], route).toBe(ME_USER_ID);
+    }
   });
 });
 

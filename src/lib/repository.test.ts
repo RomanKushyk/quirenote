@@ -36,7 +36,10 @@ import {
 import { createTransport } from './transport';
 
 const TODAY = '2026-07-28';
-const TOKENS: RelayAnswer = { kind: 'tokens', tokens: { idToken: 'h.e30.s', expiresIn: 3600 } };
+const TOKENS: RelayAnswer = {
+  kind: 'tokens',
+  tokens: { idToken: `h.${btoa('{"sub":"u1"}')}.s`, expiresIn: 3600 },
+};
 const noLocks = { request: (_: string, callback: () => unknown) => callback() } as unknown as Locks;
 
 async function signedIn(): Promise<Session> {

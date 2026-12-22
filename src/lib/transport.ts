@@ -66,6 +66,7 @@ export interface TransportDeps {
     | 'address'
     | 'signOuts'
     | 'accountChanges'
+    | 'account'
     | 'signingOut'
     | 'status'
     | 'unanswered'
@@ -100,7 +101,9 @@ const TOO_OLD = 'insufficient_user_authentication';
 const running = ({ status, body }: Seen) => status === 409 && errorOf(body) === 'request_in_flight';
 
 /** The data routes of the API (`/view`, `/mutations`, `/state`, `/imports`, `/me`), called as
- *  the signed-in user. The ID token rides as a bearer and no cookie does: the relay's is its own. */
+ *  the signed-in user. The ID token rides as a bearer, and beside it what a session on the server is
+ *  checked by: its cookie, the header no other site can add, and the account this tab shows, since
+ *  the cookie is the browser's and another tab's sign-in replaces it (*Auth model*). */
 export function createTransport({
   hostname,
   fetch,
@@ -112,7 +115,12 @@ export function createTransport({
 
   /** Undefined where the network failed or no answer came in `ANSWER_MS`, the answer's body being
    *  part of it. */
-  async function attempt(call: Call, idToken: string, key?: string): Promise<Seen | undefined> {
+  async function attempt(
+    call: Call,
+    idToken: string,
+    account: string,
+    key?: string,
+  ): Promise<Seen | undefined> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ANSWER_MS);
     try {
@@ -122,10 +130,12 @@ export function createTransport({
         headers.set('content-type', 'application/json');
       }
       headers.set('authorization', `Bearer ${idToken}`);
+      headers.set('x-csrf', '1');
+      headers.set('account-id', account);
       if (key !== undefined) headers.set('idempotency-key', key);
       const response = await fetch(`${base}${call.path}`, {
         method: call.method,
-        credentials: 'omit',
+        credentials: 'include',
         // The portfolio is not left in the browser's HTTP cache, which a sign-out cannot clear. The
         // client revalidates what it holds in memory under the validator it keeps.
         cache: 'no-store',
@@ -201,7 +211,13 @@ export function createTransport({
     // Read before anything is awaited: an answer is for the page as it was when the call began.
     const signOuts = session.signOuts();
     const changes = session.accountChanges();
-    const moved = () => session.signOuts() !== signOuts || session.accountChanges() !== changes;
+    // Undefined while the load is still asking: the first token's account is then the call's.
+    let account = session.account();
+    // The account too: a session the relay ended moves neither count, and another may sign in after.
+    const moved = () =>
+      session.signOuts() !== signOuts ||
+      session.accountChanges() !== changes ||
+      (account !== undefined && session.account() !== account);
     if (base === undefined) return { kind: 'failed' };
     // The pair held while a sign-out runs is the account's that is leaving.
     if (session.signingOut()) return { kind: 'unauthorized' };
@@ -209,6 +225,7 @@ export function createTransport({
     let renewed = false;
     for (let retry = 0; ; retry += 1) {
       const idToken = await session.getIdToken();
+      account ??= session.account();
       // A sign-out or an account change since the call began ends it: this token may be another
       // account's, and the call carries the first one's tag.
       if (moved()) return { kind: 'unauthorized' };
@@ -216,7 +233,12 @@ export function createTransport({
       if (idToken === undefined && session.status() !== 'signedIn' && !session.unanswered()) {
         return { kind: 'unauthorized' };
       }
-      const seen = idToken === undefined ? undefined : await attempt(call, idToken, key);
+      let seen: Seen | undefined;
+      if (idToken !== undefined) {
+        // A token that names no account leaves the call nobody to name.
+        if (account === undefined) return { kind: 'failed' };
+        seen = await attempt(call, idToken, account, key);
+      }
       // RFC 6750 §3.1: a token the authorizer refused, before any handler ran, so even a call marked
       // once goes again, one time, under its key and a pair renewed past the refused one.
       const refused = seen?.status === 401 && errorOf(seen.body) !== TOO_OLD;

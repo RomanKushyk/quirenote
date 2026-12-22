@@ -302,6 +302,78 @@ describe('one tab', () => {
     expect(await session.getAccount()).toBeUndefined();
   });
 
+  // THE ACCOUNT A CALL BEGINS UNDER: read at once, where `getAccount` may refresh first and so
+  // answer for a later pair than the one the call began with.
+  it('names the account held from the load to a sign-out, and none before or after', async () => {
+    const session = createSession({
+      relay: scripted(ID_TOKEN(jwt({ sub: 'user-1' })), { kind: 'signedOut' }),
+      locks: webLocks(),
+    });
+    expect(session.account()).toBeUndefined();
+    await session.restore();
+    expect(session.account()).toBe('user-1');
+    await session.signOut();
+    expect(session.account()).toBeUndefined();
+  });
+
+  it('names the account a sign-in landed', async () => {
+    const session = createSession({
+      relay: scripted(ID_TOKEN(jwt({ sub: 'user-3' }))),
+      locks: webLocks(),
+    });
+    expect(session.account()).toBeUndefined();
+    await session.respond(verifier);
+    expect(session.account()).toBe('user-3');
+  });
+
+  it('holds no account for a pair whose token carries none', async () => {
+    const session = createSession({ relay: scripted(TOKENS('opaque')), locks: webLocks() });
+    await session.restore();
+    expect(session.status()).toBe('signedIn');
+    expect(session.account()).toBeUndefined();
+  });
+
+  it('names the other account after a refresh that answered for it', async () => {
+    let now = 0;
+    const session = createSession({
+      relay: scripted(ID_TOKEN(jwt({ sub: 'user-1' })), ID_TOKEN(jwt({ sub: 'user-2' }))),
+      locks: webLocks(),
+      now: () => now,
+    });
+    await session.restore();
+    expect(session.account()).toBe('user-1');
+
+    now = 3_541_000;
+    await session.getIdToken();
+    expect(session.account()).toBe('user-2');
+  });
+
+  it('names none after a refresh the relay refused', async () => {
+    let now = 0;
+    const session = createSession({
+      relay: scripted(ID_TOKEN(jwt({ sub: 'user-1' })), REFUSED('notAuthorized')),
+      locks: webLocks(),
+      now: () => now,
+    });
+    await session.restore();
+
+    now = 3_541_000;
+    await session.getIdToken();
+    expect(session.status()).toBe('signedOut');
+    expect(session.account()).toBeUndefined();
+  });
+
+  it('answers at once, with the pair held, however near its end, and asks the relay nothing', async () => {
+    let now = 0;
+    const relay = scripted(ID_TOKEN(jwt({ sub: 'user-1' })), ID_TOKEN(jwt({ sub: 'user-2' })));
+    const session = createSession({ relay, locks: webLocks(), now: () => now });
+    await session.restore();
+
+    now = 3_541_000;
+    expect(session.account()).toBe('user-1');
+    expect(relay).toHaveBeenCalledTimes(1);
+  });
+
   // A COOKIE ANOTHER TAB REPLACED: this tab learns of it only when its own pair runs out and the
   // refresh answers for the other account. No sign-out happened here, so the count of them is no tell.
   it('counts an account change: a refresh that answers another account than the one held', async () => {

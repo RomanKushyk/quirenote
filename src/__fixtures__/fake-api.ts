@@ -58,6 +58,8 @@ export interface Sent {
   /** The route and its query, without the relay's prefix. */
   path: string;
   headers: Record<string, string>;
+  /** Whether the call asked the browser to send the cookie, as the `Request` carries it. */
+  credentials: RequestCredentials;
   body: string;
 }
 
@@ -153,7 +155,8 @@ export interface FakeApi {
   googleLinked: boolean;
   /** Whether `GET /me/account` says the account holds a password of its own. */
   passwordSet: boolean;
-  /** What the ID token a sign-in hands the page names; none by default. */
+  /** What the ID token a sign-in hands the page names; the account alone by default, since every
+   *  data call names it. */
   claims: Record<string, string | number>;
   /** What the relay's passkey list answers: the list, a Google session's 403, or a fault. */
   passkeys: Passkey[] | 'google' | 'failed';
@@ -211,7 +214,7 @@ export function fakeApi(
     rulings: [],
     googleLinked: false,
     passwordSet: true,
-    claims: {},
+    claims: { sub: ME_USER_ID },
     passkeys: [],
     passkeyLists: 0,
     everywhere: [],
@@ -739,6 +742,7 @@ export function fakeApi(
       method: original.method,
       path: `${path}${url.search}`,
       headers: Object.fromEntries(original.headers),
+      credentials: original.credentials,
       body: await original.text(),
     };
     api.seen.push(request);

@@ -2300,7 +2300,13 @@ The gate admits `user` rather than refusing `super_admin`, OWASP's "deny access 
 added later reads no portfolio until somebody says why it may. The account's own routes stay open to
 it, `/me`, `/me/account`, `/me/settings` and `/me/terms`, and `user-only.test.ts` holds every other
 route on the view and mutations functions to the rule. THE DATA ROUTES HAVE ONE TRANSPORT, `src/lib/transport.ts`, which the
-repository calls. It sends the ID token as a bearer, and no cookie, to the API the page's host names, and hands
+repository calls. It sends the ID token as a bearer to the API the page's host names, and beside it
+what the server's session will be checked by once the API reads it: the session's cookie; `x-csrf`,
+the static header RFC 10017 §6.1.3.3.2 has a BFF require of every request; and `account-id`, the
+account the tab shows, named as the passkey calls name it, because the cookie is the browser's and
+another tab's sign-in replaces it. The relay's other cookies ride along, being the same host's, and
+API Gateway takes 10,240 bytes of request line and headers and no more. `/applications` carries none
+of the three. It hands
 each answer back as a typed reply: the six refusals apart, `scheduled` only with the day it names; a 304 and a 412, a 409 for a write still running,
 a 422 for an invalid op or for a reused key, a 413, a 428 and a 429 each as a kind of its
 own, a 401 for a sign-in too old (`insufficient_user_authentication`) as a 401's kind marked so; any other answer by its status and body. A body goes as the text it was given, under
@@ -2311,9 +2317,11 @@ a refusal only for a route every user may call, which the first segment of its p
 when no sign-out has begun and the account has not changed since the request did: the session counts
 a sign-out when it begins, because its status changes only once the relay answers, and an account
 change when a signed-in answer names another account than the one held with no sign-out between,
-the cookie another tab replaced. A sign-out that begins, or an account change, during a call ends it
+the cookie another tab replaced. A session the relay ended counts as neither, so a call also keeps
+the account it began under, or its first token's while the load is still asking, and compares it with
+the one the page holds. A sign-out that begins, or an account change, during a call ends it
 before its next send, since the next token may be another account's and a write would carry the
-first one's tag. A 412 is never sent again. ANY OTHER 401 IS A TOKEN API GATEWAY'S JWT AUTHORIZER
+first one's tag; the same account signed in again lets it go on. A 412 is never sent again. ANY OTHER 401 IS A TOKEN API GATEWAY'S JWT AUTHORIZER
 REFUSED before a handler ran, which RFC 6750 §3.1 lets the client renew and send again: the
 session asks the relay for a pair past the refused one, one refresh shared by every call refused
 together and none where another call has replaced it already, and the call goes again one time
