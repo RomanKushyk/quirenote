@@ -617,7 +617,7 @@ describe('a session that ends with unsaved quotes', { timeout: 60_000 }, () => {
 // A TOKEN THE API REFUSED WHILE THE RELAY STILL HONOURS THE SESSION: the clock jumped back, or a pair
 // was held past its expiry. One renewal and one resend, never an empty `main`.
 describe('a 401 from the API while the relay honours the session', { timeout: 60_000 }, () => {
-  /** The authorizer refuses the pair the load's refresh gave, on every route; each refresh after it
+  /** The API refuses the pair the load's refresh gave, on every route; each refresh after it
    *  gives another pair, or none once `relayEnds`. `meRefusesAll` refuses every pair at `GET /me`. */
   function refuseLoadPair({ relayEnds = false, meRefusesAll = false } = {}) {
     const stale = `Bearer h.${Buffer.from(JSON.stringify(api.claims)).toString('base64url')}.s`;

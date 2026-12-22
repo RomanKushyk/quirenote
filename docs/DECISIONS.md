@@ -1938,7 +1938,12 @@ need a grant to set another. · An `Idempotency-Key` on a start: it would fold t
 **Decision.** No version in the path: every route is `/<resource>…`, its segments in kebab-case.
 The document generated from the template (`infra/src/openapi.ts`) tags each operation with its
 first path segment alone, and lists each tag once with a description, in the order its operations
-first appear, which is the order Swagger UI shows its groups in. An `operationId` is camelCase,
+first appear, which is the order Swagger UI shows its groups in. EVERY ROUTE BUT THE APPLICATION AND
+THE RELAY'S ANSWERS TWO REFUSALS AHEAD OF ITS OWN, in this order: 403 `csrf` to a request without the
+app's header or from another site, and 401 `not_authorized` to one with no live session of the account
+it names, one answer whichever of those it was. The public routes are a written list
+(`PUBLIC_ROUTES`), and the document publishes every other one as asking for the session's cookie,
+`x-csrf` and `account-id`. An `operationId` is camelCase,
 `-` included. The caller's own singletons are paths under `/me`: `/me/settings`, `/me/terms`,
 `/me/deletion` and `/me/account`, as Microsoft Graph serves `/me/mailboxSettings` beside `/me`.
 A read without a body is a GET; a write takes the method whose semantics it has: POST,
@@ -1958,8 +1963,9 @@ AIP-185, written for APIs with many consumers). Here the only client is the SPA,
 same commit as the API, so a breaking change is a deploy, not a version: Zalando's guidelines forbid
 URL versioning and ask for kebab-case segments. The two deploy in separate workflows, so a renamed
 route answers 404 to one side for the minutes between them, and to a tab still on the old bundle
-until it reloads, and so does a body that loses a member the old bundle requires; that
-window is accepted rather than paid for with a route kept under both names. Grouping by resource is how Stripe and GitHub
+until it reloads, and so does a body that loses a member the old bundle requires or a request that
+gains a header the old bundle does not send, as the gate's refusals of one without `x-csrf` or
+`account-id` do; that window is accepted rather than paid for with a route kept under both names. Grouping by resource is how Stripe and GitHub
 organise their references, and each operation already states its security posture on its own.
 **Rejected.** `/v1` on every route: a promise of coexisting versions nothing would keep. · Tags by
 audience (public, user, admin), OAS 3.2's `kind: audience`: the posture is already each
@@ -1972,16 +1978,17 @@ ignores a handler's CORS headers while the API has its own: each path would need
 or a catch-all, and the API declares neither.
 
 ## Auth model
-**Decision.** Cognito Essentials behind a JWT authorizer, and ONE POOL PER
+**Decision.** Cognito Essentials behind a session the server holds, and ONE POOL PER
 ENVIRONMENT — a shared one would spend a production monthly active user on every dev sign-in and put
 dev identities in the table a real portfolio is keyed by. The passkey relying party is the
 environment's own APEX: an RP ID cannot change afterwards without stranding every credential
 registered against it, and `reference/COGNITO-POOL-PARAMS.md` carries its cost. SIGN-IN GOES THROUGH
-A RELAY ON A CONFIDENTIAL CLIENT — RFC 10017's token-mediating backend, `/auth/*` on the API — which
-holds the only copy of the client secret, so no sign-in skips it. WHERE EACH TOKEN LIVES: the
+A RELAY ON A CONFIDENTIAL CLIENT, `/auth/*` on the API, which
+holds the only copy of the client secret, so no sign-in skips it. WITH THE SESSION THE API ITSELF
+READS, THAT IS RFC 10017's BFF: the relay and the data routes are one host's, so no call is proxied. WHERE EACH TOKEN LIVES: the
 refresh token in a `__Host-Http-` cookie on the API host, HttpOnly, Secure and SameSite=Strict,
-which the relay alone sets and reads; the ID token, which the authorizer checks, comes back in the
-relay's body and is held in the app's memory. THE ACCESS TOKEN STAYS WITH THE RELAY: it registers a
+which the relay alone sets and reads; the ID token comes back in the relay's body and is held in the
+app's memory, to name the account the tab shows. NO TOKEN OPENS A DATA ROUTE. THE ACCESS TOKEN STAYS WITH THE RELAY: it registers a
 passkey, and it also authorizes `DeleteUser` and an address change the pool asks no verification
 for, and RFC 10017 §6.2.2.3 says a backend whose token "features a superset of the scopes requested
 by the frontend" "SHOULD NOT return it to the frontend". It is sealed into one more `__Host-Http-`
@@ -1993,8 +2000,12 @@ issued (AWS, *Ending user sessions with token revocation*).
 A COMPLETED SIGN-IN ALSO OPENS A SESSION ON THE SERVER, beside those tokens: a row of `session`
 (*User schema and deletes*) under an id of 256 random bits, which one more `__Host-Http-` cookie
 holds and the table keeps only the SHA-256 of; the row's access token is sealed under a key HKDF
-draws from the id, so a copy of the table signs nobody in. No data route reads it yet. Every sign-in
-gets a new id, and the session the browser presented ends in the same transaction (ASVS 5.0 7.2.3,
+draws from the id, so a copy of the table signs nobody in. EVERY ROUTE BUT THE APPLICATION AND THE
+RELAY'S READS IT AND NOTHING ELSE, in the one statement that reads the account's row
+(`authorize.ts`), so an ended session is refused by the next call. What a request must bring for that,
+the app's header, a same-site fetch, a cookie shaped as an id and the account its tab shows, is checked
+before the handler connects, so a stranger's request opens no connection. Every sign-in
+gets a new id, and the session the browser presented ends once the new one stands (ASVS 5.0 7.2.3,
 7.2.4). Who signed in is read from the ID token, its use, audience and issuer checked and its
 signature not, since it came from Cognito over TLS (OIDC Core §3.1.3.7); whether through Google is
 the route's word, as Cognito lists a linked account's identities after a password sign-in too. A
@@ -2003,16 +2014,23 @@ set and the browser keeps what it had, so while the cluster cannot be reached no
 first sign-in's new password is sent to Cognito only once the table answers, since Cognito keeps the
 password whatever follows and answers its challenge once. ITS
 TWO LIMITS ARE THE ROW'S: two hours since its last use and 24 since it opened, the cookie kept for
-the longer. `POST /auth/session` answers the account of a live one, when it signed in and whether
+the longer. A DATA CALL IS A USE, whatever it is answered, and moves the idle limit once the last one
+written is five minutes old, so a page load's calls write once; a write that fails costs a log line,
+never the call, and nothing moves the day. `POST /auth/session` answers the account of a live one, when it signed in and whether
 through Google, and 401 otherwise; asking moves neither limit. IT ENDS WHEREVER THE TOKENS DO: a
 sign-out, a refresh Cognito refuses or finds replayed, and a session found over by sign-out
 everywhere end this browser's row, and sign-out everywhere, a disable, a decline and a deletion end
 every row under the account's `sub`, the last three under its address too, which reaches a Google
 profile left unlinked. A row that cannot be ended answers a failure with every cookie kept, so
-asking again ends it. A deletion and a decline end them once more after the identity goes, for a
-sign-in that stored one meanwhile; one Cognito had answered and that stores after this pass keeps its
-row until its limits end it. A refresh with no refresh cookie ends nothing, that session being left to its
-own idle limit.
+asking again ends it. A SIGN-IN RACING ANY OF THESE LEAVES NO SESSION: the rows are ended once more
+after Cognito's own sign-out, for one that stored meanwhile, and a sign-in asks Cognito with its new
+access token once its row is in, so one that stored later finds that token dead, ends its row and
+fails, as one that cannot be stored does. The browser's earlier session is ended after that check, so
+a Cognito that only failed to answer costs it nothing. The relay only logs a second pass that fails: its browser's token is dead by then, and no retry
+would come that far. THE RELAY RENEWS NO TOKENS FOR A SESSION THAT IS OVER: a refresh with no live
+session is answered 401 before Cognito is asked, its cookies cleared, as Keycloak answers "Session not
+active", since new tokens would leave a page signed in to an API that refuses it. A refresh with no
+refresh cookie ends nothing, that session being left to its own idle limit.
 SIGN-IN IS THE APP'S OWN SCREEN, not managed login: a deviation from RFC 10017 §7.3, which says a
 browser app on OAuth or OpenID Connect "MUST use a redirect-based flow", ruled by the owner knowing
 it. It is IDENTIFIER-FIRST because the pool is — Cognito issues no passkey challenge without a
@@ -2085,7 +2103,7 @@ EVERY LOAD — the session is the browser's, not the portfolio's — and once th
 page asks no more; so a sign-out
 is offered only once the relay says someone is signed in. The account's address is the ID token's
 `email`, READ AND NEVER VERIFIED, a label only: the ID token is the client's to read, and the API
-verifies every token it is sent.
+takes none.
 The relay reads the secret from Cognito with `DescribeUserPoolClient` and caches it per execution
 environment, so there is no second copy to drift and no store to pay for; its routes refuse a
 request without the custom header or from another site before anything else. THE TURNSTILE SECRET
@@ -2157,10 +2175,8 @@ would reach no other row, then with `AdminUserGlobalSignOut` on its own pool by 
 `GlobalSignOut` takes; then it revokes and clears this browser's cookies as a sign-out does, and
 names Cognito's logout while Google is on. Any other refusal ends nothing, and a failure before
 Cognito ends them keeps every cookie, so a retry still carries what it ends; after it, this browser is signed out though a revoke
-fails, since every token is dead. NOT EVERYTHING ENDS AT ONCE: Cognito says other requests "might be valid until your user's
-token expires", and the API's authorizer checks the signature and `exp` alone, so an ID token
-already issued is accepted for the rest of its hour, and another device's tab reads until its next
-refresh is refused. A RE-AUTHENTICATION THROUGH GOOGLE NAMES THE TAB'S ACCOUNT to begin, which then
+fails, since every token is dead. EVERY DEVICE IS OUT AT ITS NEXT CALL, its row being gone, though its
+page shows what it last read until it makes one. A RE-AUTHENTICATION THROUGH GOOGLE NAMES THE TAB'S ACCOUNT to begin, which then
 sends `prompt=login` — Cognito "requires users to re-authenticate even if they have an existing
 session" and forwards it to Google — and binds that account to the flow; a code that comes back as
 another account is refused, its tokens revoked and this browser's session kept, and the answer
@@ -2228,34 +2244,34 @@ the row rejected, and rejecting again retries it, past the Saga pattern's point 
 refusing a pending application with `undecided`, as Okta and Mastodon keep approve and unsuspend
 apart, and an account already on with `already_decided`, AIP-216 making a transition from the
 wrong state an error. AN ACCOUNT HOLDER DELETES THEIR OWN ACCOUNT through
-`POST /me/deletion`, behind a sign-in under five minutes old, read from the ID token's `auth_time`
+`POST /me/deletion`, behind a sign-in under five minutes old, read from the session's row
 and refused at five minutes as sign-out everywhere refuses. The backend owns it, as Auth0, Okta and
 Entra keep deletion, `DeleteUser` taking an access token no page holds; a function of its own serves
-it, so the one behind every portfolio write holds no delete. The deletion ends every session first,
+it, so the one behind every portfolio write holds no delete. The deletion ends every other session first,
 its rows and then `AdminUserGlobalSignOut` on the local account and on each Google profile under the address, so no
-other device takes a fresh token while the rows go; an ID token already issued is turned away by
-the row's absence once it is gone. AN OPEN WINDOW'S GATE ASKS THE POOL BEFORE IT PROVISIONS AND
-AGAIN AFTER, `AdminGetUser` by the token's `cognito:username`, matched on its `sub`: Cognito's
-revoked tokens still pass a check of signature and expiry, which is the authorizer's, and a Google
-profile signed in again keeps its username under a new `sub`. A token whose identity is gone, or
+other device writes while the rows go. THE CALLER'S OWN SESSION ENDS LAST, since a deletion that fails
+part way is finished by asking again from the same page, which takes one. A deletion that finished
+and whose answer was lost is not asked again: the next press finds the session over and lands on
+`/sign-in`, and the letter says what happened. AN OPEN WINDOW'S GATE ASKS THE POOL BEFORE IT PROVISIONS AND
+AGAIN AFTER, `AdminGetUser` by the session's pool username, matched on its `sub`: an identity deleted
+by hand leaves its session, and a Google
+profile signed in again keeps its username under a new `sub`. A session whose identity is gone, or
 disabled, as a declined application's local account is before its row goes, is answered
 `no_application`; a write its identity did not outlive is taken back, CWE-367's recheck after the
 use, and so is a write the pool cannot confirm afterwards, whoever made it: fail-safe, the next
 request of a caller who does exist provisions again, where leaving it could strand a row no
 identity can delete. The deletion deletes the rows once more after the identity, so a gate that
 wrote between the two is caught by that pass and one that wrote after it by its own recheck. The
-check runs on the one path that writes for a row-less token, and only while a window is open; ASVS 5.0 7.4.1's
-other answers, a list of terminated tokens or a per-user cutoff, would refuse nothing the row's
-absence does not already refuse elsewhere. THE IDENTITY GOES LAST, after the row: while it stands its holder
+check runs on the one path that writes for a session with no row, and only while a window is open. THE IDENTITY GOES LAST, after the row: while it stands its holder
 can sign in and ask again, and a deletion that stopped between the two is finished by the same
 route. It asks for no terms, erasure waiting on no acceptance. The only active super-admin is
 refused, no path back in existing without one, and `GET /me/account` names them so the page refuses before any press.
-THE SAME PRESS MAY SCHEDULE THE DELETION INSTEAD, behind the same sign-in: every session ends first,
-then the account is held and the route answers 202 with the last day it can be cancelled. A HELD
+THE SAME PRESS MAY SCHEDULE THE DELETION INSTEAD, behind the same sign-in: every other session ends
+first, then the hold and the end of this one are stored together, so a hold that fails can be asked for
+again, and the route answers 202 with the last day it can be cancelled. A HELD
 ACCOUNT IS REFUSED `scheduled` ON EVERY ROUTE, the deletion's included, a 403 that carries the day
 and whether this sign-in may cancel. `DELETE /me/deletion` cancels, and only for a sign-in made
-after the request, read from `auth_time`, which a refresh never resets: an ID token already issued
-is accepted for the rest of its hour, so a tab still holding the older sign-in is told it may not,
+after the request, read from the session's row: one signed in before it is told it may not,
 and is signed out rather than offered a cancel that fails. A sign-in in the request's own second
 counts as before it. The cancel asks for no sign-in fresher than that one, and none waiting answers
 204 as a DELETE of nothing does. THE PAGE THAT PRESSED SIGNS OUT AT ONCE, before any read can meet
@@ -2268,7 +2284,7 @@ answer and the deletion as they are. A press that placed or lifted no hold sends
 asked for again sends its notice again, in the default language once the row that held the account's
 is gone: the ask before may have failed after its last delete, and a repeated letter is better than
 an account that got none. FROM THE END OF THE LAST DAY THE GATE ANSWERS `no_application`, as
-it answers a token whose account is gone, so no gate offers a cancel after the day. Cognito fires
+it answers a session whose account is gone, so no gate offers a cancel after the day. Cognito fires
 no trigger on a deletion, so whoever deletes an identity by hand clears its `app_user` row too, and
 nothing watches for one. AN OPERATOR DELETES AN ACCOUNT ON REQUEST through `DELETE /admin/users/{id}`,
 behind the super-admin gate: an `active` or `rejected` one, never the caller's own, the demo or a
@@ -2300,8 +2316,8 @@ The gate admits `user` rather than refusing `super_admin`, OWASP's "deny access 
 added later reads no portfolio until somebody says why it may. The account's own routes stay open to
 it, `/me`, `/me/account`, `/me/settings` and `/me/terms`, and `user-only.test.ts` holds every other
 route on the view and mutations functions to the rule. THE DATA ROUTES HAVE ONE TRANSPORT, `src/lib/transport.ts`, which the
-repository calls. It sends the ID token as a bearer to the API the page's host names, and beside it
-what the server's session will be checked by once the API reads it: the session's cookie; `x-csrf`,
+repository calls. It sends to the API the page's host names what the server's session is checked by,
+beside an ID token as a bearer that no route reads: the session's cookie; `x-csrf`,
 the static header RFC 10017 §6.1.3.3.2 has a BFF require of every request; and `account-id`, the
 account the tab shows, named as the passkey calls name it, because the cookie is the browser's and
 another tab's sign-in replaces it. The relay's other cookies ride along, being the same host's, and
@@ -2321,9 +2337,9 @@ the cookie another tab replaced. A session the relay ended counts as neither, so
 the account it began under, or its first token's while the load is still asking, and compares it with
 the one the page holds. A sign-out that begins, or an account change, during a call ends it
 before its next send, since the next token may be another account's and a write would carry the
-first one's tag; the same account signed in again lets it go on. A 412 is never sent again. ANY OTHER 401 IS A TOKEN API GATEWAY'S JWT AUTHORIZER
-REFUSED before a handler ran, which RFC 6750 §3.1 lets the client renew and send again: the
-session asks the relay for a pair past the refused one, one refresh shared by every call refused
+first one's tag; the same account signed in again lets it go on. A 412 is never sent again. ANY OTHER 401 IS A SESSION THE API
+FOUND OVER, OR ANOTHER ACCOUNT'S, before the route did anything, so the call may go again: the
+page asks the relay for a pair past the refused one, one refresh shared by every call refused
 together and none where another call has replaced it already, and the call goes again one time
 under the same `Idempotency-Key`, a call marked once included. A relay that refuses ends the
 session, a 401's kind, and the shell lands on `/sign-in` saying so; a renewal the relay could not
@@ -2362,7 +2378,8 @@ whole warning in plain text.
 **Why.** Nothing decided at token-issue time can revoke anything, at any lifetime, so authorization
 belongs to the API, read from that row on every request. A refresh token script can read outlives
 the page that stole it; one in an HttpOnly cookie, exchangeable only with a secret the browser never
-holds, leaves injected script the ID token and nothing longer-lived. The access token is kept off the
+holds, leaves injected script the ID token, which opens nothing. It can still call the API from the
+page while the page is open, which no cookie prevents. The access token is kept off the
 page because nothing in Cognito narrows what its holder may do: `DeleteUser` evaluates no IAM, an
 API sign-in's token carries `aws.cognito.signin.user.admin` and no other scope, and the pool offers
 no trigger on a deletion. `DeleteUser` refuses the ID token (`reference/COGNITO-POOL-PARAMS.md`).
@@ -2397,7 +2414,18 @@ pages, Facebook and Discord have answered it with a console warning, which Faceb
 keep out of development builds. Chrome's and Firefox's own guard is a gate on the first paste into
 DevTools, and Chrome's lifts once the console history holds five entries. Styling with `%c` (MDN)
 reaches no screen reader, so the plain line carries the meaning.
-**Rejected.** A portfolio kept in the browser as a cache keyed by the account's `sub`: nothing
+THE SESSION IS THE API'S TO READ BECAUSE A TOKEN CANNOT BE TAKEN BACK: ASVS 5.0 7.4.1 asks that an ended
+session "disallows any further use", and API Gateway's authorizer checks a token's signature and
+expiry alone, so a signed-out browser's token worked for the rest of its hour. What it costs is
+accepted: a request nobody signed in reaches a function where the gateway would have refused it, which
+spends the account's shared Lambda concurrency, bounded by the routes' throttles and kept small by
+refusing what cannot be a session before the connection. A bounded extension is the Copenhagen Book's
+and Better Auth's `updateAge`: a write on every call would make each read a write.
+**Rejected.** A JWT authorizer kept in front of the session: a second answer to who is calling, which
+refuses a live session whose token lapsed. · A Lambda authorizer reading the session: an invocation and
+a connection more on every call, and its cached answer outlives a sign-out. · A list of revoked tokens
+beside the authorizer: a read on every call that a session row already is, with the token still in the
+page. · A portfolio kept in the browser as a cache keyed by the account's `sub`: nothing
 client-side is confidential (OWASP), so a shared browser would hold the last account's figures
 until something cleared them, and what is not kept needs no clearing. · As the relying party, a Cognito prefix domain — a later move to the custom one strips
 the passkeys registered against it — or the auth host, which would scope every credential to managed
@@ -2408,10 +2436,9 @@ approval this system performs, so a group is a second place for them to live and
 disagree; freshness is the lesser argument, a group riding on tokens that last an hour. · Letting an
 open-registration sign-in approve its own earlier application: convenience, and a way to overturn a
 rejection by signing up again. · A public client, the app signing in with Cognito itself: `InitiateAuth` hands
-the refresh token to whoever calls it, and injected script could run a sign-in of its own. · The full
-BFF, every data call proxied through a function holding the session: each call would spend the
-account's shared Lambda concurrency, and a refusal that must land before any Lambda is invoked could
-only land inside one. · The secret in an SSM SecureString, which CloudFormation cannot create, so a
+the refresh token to whoever calls it, and injected script could run a sign-in of its own. · A proxy
+holding the session in front of the API: two functions for every call, where the one that serves it can
+read the row. · The secret in an SSM SecureString, which CloudFormation cannot create, so a
 hand copy per environment; in Secrets Manager under a key of its own, a fixed monthly charge on the
 standing "no" list; or in an environment variable, where AWS points to Secrets Manager instead. ·
 The Turnstile secret in the function's environment, through a NoEcho parameter as Google's travels:
@@ -2616,7 +2643,7 @@ too and leaves the row, which takes an open registration and an identity deleted
 does not answer, mid-request. A migration that
 drops a table refuses first while it holds a row. A version cut carries every merge since the last
 one, so production meets each window at once: approval, the bootstrap, the gate, which reads the
-terms on every signed-in route, every sign-in, which stores its session, and every decline, disable
+session and the terms on every signed-in route, every sign-in, which stores its session, and every decline, disable
 and sign-out everywhere, which end them, wait there for the cut's migrations; a disable has by then
 written its row, and rejecting again ends the sessions.
 **Why.** Generated DDL carries no `IF NOT EXISTS` and DSQL has no cross-statement rollback, so a
@@ -3112,8 +3139,8 @@ links to external sites". The injected tag names a beacon version Cloudflare mov
 a hash-based CSP cannot list it in advance. The headers ship in the zip because AWS documents a
 manual deploy's `customHttp.yml` as overriding the console's, so a header lives in review and in
 `git log` rather than in a console no deploy can restore; the read-back catches a host that serves
-something else. The ID token the API accepts lives in JavaScript memory, so script injected into
-the app reaches it: RFC 10017 §6.2 names that as the token-mediating backend's residual risk. web.dev's
+something else. Script injected into the app reaches no credential that outlives the page, and can
+still call the API as its user while the page is open: RFC 10017 §6.1 leaves a BFF that risk. web.dev's
 strict CSP is a nonce or a hash with `'strict-dynamic'`, which ignores host sources, and a static
 host has no per-request nonce; the entry tag's name changes with every build while the loader's text
 does not, so the loader is what the header can name, and a module it imports needs no hash. Zod probes

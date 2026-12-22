@@ -101,7 +101,7 @@ both of its hosts, so one ARN per pair serves both environments. The API's gener
 `execute-api` hostname is disabled, so before the record exists a route is reached through the
 stack's `ApiDomainRegionalTarget` output with the custom host kept as the name — `curl --connect-to
 <api host>:443:<ApiDomainRegionalTarget>:443 https://<api host>/view`, the target read from the
-same environment's stack. The answer is the authorizer's `Unauthorized` under the host's own
+same environment's stack. The answer is the route's own 403 `{"error":"csrf"}` under the host's own
 certificate, which is the proof: the name reaches this API. **An app client
 with no managed login BRANDING STYLE serves nonfunctional pages**, branding version 2 not falling
 back to the classic UI — same shape again, which is why the style is declared in the template rather

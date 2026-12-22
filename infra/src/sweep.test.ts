@@ -139,7 +139,7 @@ const stage = async (user: string, n: number, idle: string) => {
 
 /** A user with a live dataset of rows, who then cleared it and has written nothing since. */
 const cleared = async (user: string, email: string, n: number) => {
-  await insertUser(db, user, email);
+  await insertUser(db, user, email, 'active', 'user', { session: false });
   await writeLedger(db, user, ledger(n));
   return clear(user);
 };
@@ -187,7 +187,7 @@ describe('a dataset neither pointer names', () => {
 
 describe('an import staging', () => {
   it('idle seven days and a minute is expired and collected with no write from its owner', async () => {
-    await insertUser(db, ALICE, 'alice@quirenote.com');
+    await insertUser(db, ALICE, 'alice@quirenote.com', 'active', 'user', { session: false });
     await writeLedger(db, ALICE, ledger(10));
     const id = await stage(ALICE, 30, '7 days 1 minute');
     expect(await rowsIn(id)).toBeGreaterThan(0);
@@ -267,7 +267,7 @@ describe('a session past its end', () => {
   const wentAway = () => new Error('the cluster went away');
 
   it('is removed and a live one is kept, whether or not its user has a row', async () => {
-    await insertUser(db, ALICE, 'alice@quirenote.com');
+    await insertUser(db, ALICE, 'alice@quirenote.com', 'active', 'user', { session: false });
     const live = [...(await insertSessions(db, ALICE, 1)), ...(await insertSessions(db, GHOST, 1))];
     await insertSessions(db, ALICE, 2, { expired: true });
     await insertSessions(db, GHOST, 2, { expired: true });

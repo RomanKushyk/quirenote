@@ -17,13 +17,16 @@ import {
   SCHEDULED,
   TERMS,
   authorize,
+  presentedIn,
   superAdminOnly,
 } from './authorize';
 import type { HandlerEvent } from './capture';
 import { connect } from './dsql';
 import {
+  CSRF,
   INTERNAL,
   INVALID,
+  NOT_AUTHORIZED,
   TOO_LARGE,
   type ApiEvent,
   type ApiResult,
@@ -150,7 +153,7 @@ const LISTED = derived({
 const READ = derived({ statusCode: 200, name: 'operation', headers: [], example: OPERATION });
 const NOT_FOUND = json(404, '{"error":"not_found"}');
 
-const GATE = [PENDING, REJECTED, NO_APPLICATION, FORBIDDEN, TERMS, SCHEDULED];
+const GATE = [NOT_AUTHORIZED, CSRF, PENDING, REJECTED, NO_APPLICATION, FORBIDDEN, TERMS, SCHEDULED];
 
 /** What the routes can answer, and the only list of it — `openapi.ts` builds the document from
  *  here, and `archive-operations.test.ts` proves it against what the routes really answer. */
@@ -427,6 +430,9 @@ const sdk: ExecutionClient = {
 };
 
 export async function handler(event: ApiEvent): Promise<ApiResult> {
+  const shown = presentedIn(event);
+  if ('statusCode' in shown) return shown;
+
   const client = await connect().catch((err: unknown) => {
     console.error('archive-operations connect failed', err);
     return undefined;

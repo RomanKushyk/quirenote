@@ -10,6 +10,7 @@ import { TERMS_VERSION } from '@quirenote/core/terms';
 import type { PriceRow } from '@quirenote/core/valuation';
 
 import { MIGRATIONS, statementsOf } from '../migrate';
+import { insertSession } from './signed-in';
 
 export interface LedgerRows {
   assets: Asset[];
@@ -40,14 +41,14 @@ export async function applyUserSchema(db: PGlite): Promise<void> {
 
 /** A row the gate reads; a decided one carries the decision pair `app_user_decided_ck` asks for,
  *  and holds the terms unless `terms` is false, since only the terms gate's own tests want one that
- *  does not. */
+ *  does not. Signed in, with the session `signedIn` presents, unless `session` is false. */
 export async function insertUser(
   db: PGlite,
   userId: string,
   email: string,
   status = 'active',
   role = 'user',
-  { terms = true }: { terms?: boolean } = {},
+  { terms = true, session = true }: { terms?: boolean; session?: boolean } = {},
 ): Promise<void> {
   const decided = status !== 'pending';
   const accepted = decided && terms;
@@ -58,6 +59,7 @@ export async function insertUser(
              ${accepted ? '$5::date, now()' : 'NULL, NULL'})`,
     accepted ? [userId, email, status, role, TERMS_VERSION] : [userId, email, status, role],
   );
+  if (session) await insertSession(db, { userId, email });
 }
 
 const SCHEMA_TYPE = {

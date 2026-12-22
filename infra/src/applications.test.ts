@@ -289,7 +289,7 @@ describe('an address the cluster would refuse never reaches it', () => {
   }
 
   // The cluster's refusal is not repeated back: a constraint name describes the schema, and
-  // this route stands outside the authorizer — the three surfaces that do are in *Auth model*.
+  // anyone may call this route.
   it('returns a fixed error when the cluster refuses, naming no constraint', async () => {
     const refusal = Object.assign(
       new Error(

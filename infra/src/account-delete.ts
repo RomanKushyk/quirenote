@@ -2,7 +2,7 @@
 // asking again goes on from where one stopped (*User schema and deletes*, *Auth model*).
 import { BATCH_ROWS } from './collect';
 import type { SqlClient } from './migrate';
-import { endSessionsOf } from './session';
+import { endSession, endSessionsOf } from './session';
 
 /** The pool's three calls a deletion makes, each of which takes the address as an alias. */
 export type AccountIdentity = {
@@ -70,11 +70,17 @@ const LAST = [
 
 /** Every row the user owns, then its `app_user` row: what a deletion takes, and what an open
  *  window's gate takes back when the identity it provisioned for is gone (`authorize.ts`). With
- *  `email`, the address's sessions too, for a sign-in that stored one while the deletion ran. */
-export async function deleteRows(client: SqlClient, userId: string, email?: string): Promise<void> {
+ *  `email`, the address's sessions too, for a sign-in that stored one while the deletion ran; all
+ *  but `keep`, the session its caller asks again with. */
+export async function deleteRows(
+  client: SqlClient,
+  userId: string,
+  email?: string,
+  keep?: string,
+): Promise<void> {
   // SESSIONS FIRST: until a deploy's migration has made their table, a deletion stops here with no
   // row gone.
-  await endSessionsOf(client, userId, email);
+  await endSessionsOf(client, userId, email, keep);
   for (const sql of BATCHES) {
     while ((await client.query(sql, [userId, BATCH_ROWS])).rows.length > 0);
   }
@@ -163,19 +169,24 @@ export async function keyedBySub(
   return found;
 }
 
-/** Ends every session of the user and under the address, then Cognito's for the address, each Google
- *  profile it finds and each of `also` (ASVS 5.0.0 7.4.2); one already gone counts as ended. */
+/** Ends every session of the user and under the address but `keep`, then Cognito's for the address,
+ *  each Google profile it finds and each of `also` (ASVS 5.0.0 7.4.2); one already gone counts as
+ *  ended. */
 export async function signOutEverywhere(
   client: SqlClient,
   idp: Pick<AccountIdentity, 'adminUserGlobalSignOut' | 'listUsers'>,
   UserPoolId: string,
   { userId, email }: { userId: string; email: string },
   also: string[] = [],
+  keep?: string,
 ): Promise<void> {
-  await endSessionsOf(client, userId, email);
+  await endSessionsOf(client, userId, email, keep);
   for (const Username of new Set([email, ...(await federated(idp, UserPoolId, email)), ...also])) {
     await idp.adminUserGlobalSignOut({ UserPoolId, Username }).catch(ignoringGone);
   }
+  // AND ONCE MORE, for a sign-in Cognito had answered before that and stored after the first pass; one
+  // that stores after this pass finds its token dead (`auth-relay.ts`).
+  await endSessionsOf(client, userId, email, keep);
 }
 
 /** Deletes the account, or answers why it may not, having touched nothing. */
@@ -184,26 +195,27 @@ export async function deleteAccount(
   idp: AccountIdentity,
   UserPoolId: string,
   // `username` is the caller's own pool username, which a profile whose address no longer matches
-  // the row's is reached by alone.
-  account: { userId: string; email: string; username?: string },
+  // the row's is reached by alone; `session`, the one they ask with, ended last.
+  account: { userId: string; email: string; username?: string; session?: string },
 ): Promise<'deleted' | 'demo' | 'sole_super_admin'> {
-  const { userId, email } = account;
+  const { userId, email, session } = account;
   const also = account.username === undefined ? [] : [account.username];
   // A row already gone is a deletion that stopped before its identity: nothing to refuse.
   const [row] = (await client.query<{ role: string }>(ROLE, [userId])).rows;
   if (row?.role === 'demo') return 'demo';
   if (await soleSuperAdmin(client, userId)) return 'sole_super_admin';
 
-  // SESSIONS FIRST (ASVS 5.0.0 7.4.2); an ID token already issued is turned away by the row's
-  // absence once it is gone, and an open window's gate asks the pool before it provisions one.
-  await signOutEverywhere(client, idp, UserPoolId, account, also);
+  // SESSIONS FIRST (ASVS 5.0.0 7.4.2), all but the caller's own: a deletion cut short is finished by
+  // asking again, which takes a session.
+  await signOutEverywhere(client, idp, UserPoolId, account, also, session);
 
-  await deleteRows(client, userId);
+  await deleteRows(client, userId, undefined, session);
 
   // THE IDENTITY LAST: while it stands, its holder can sign in and ask again.
   await deleteIdentities(idp, UserPoolId, email, also);
   // AND THE ROWS ONCE MORE, for an open window's gate that provisioned between the two; one that
   // writes after this pass finds the identity gone and takes its write back (`authorize.ts`).
-  await deleteRows(client, userId, email);
+  await deleteRows(client, userId, email, session);
+  if (session !== undefined) await endSession(client, session);
   return 'deleted';
 }

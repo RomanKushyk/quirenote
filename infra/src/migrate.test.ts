@@ -769,7 +769,9 @@ describe('applyFile', () => {
 
   it('applies `023` over the rows `003` to `022` hold, and leaves every one as it was', async () => {
     for (const file of THROUGH_GIFT) await applyFile(db, file, statementsOf(read(file)));
-    await insertUser(db, u(1), 'owner@quirenote.com');
+    await insertUser(db, u(1), 'owner@quirenote.com', 'active', 'user', {
+      session: false,
+    });
     await writeLedger(db, u(1), ledger(1_000));
     const before = await stored();
     // Rows in every table, or the comparison below would hold for an emptied one too.

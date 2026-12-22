@@ -36,14 +36,19 @@ import {
 } from './bot-check';
 import { connect } from './dsql';
 import {
+  CSRF,
+  CSRF_PARAMETER,
   INSUFFICIENT_USER_AUTHENTICATION,
   INTERNAL,
   INVALID,
+  NOT_AUTHORIZED,
   REAUTHENTICATED_SECONDS,
   type ApiEvent,
   type ApiResult,
   type Declared,
+  cookieIn,
   derived,
+  fromTheApp,
   json,
   respond,
 } from './http';
@@ -51,6 +56,7 @@ import { loggable } from './log';
 import type { SqlClient } from './migrate';
 import { seal, unseal } from './sealed';
 import {
+  SESSION_COOKIE,
   SESSION_SECONDS,
   type SignIn,
   endSession,
@@ -78,14 +84,6 @@ export const PASSKEY_COMPLETE_ROUTE = 'POST /auth/passkey/complete';
 /** WHO IS SIGNED IN HERE, by the session's cookie alone. */
 export const SESSION_ROUTE = 'POST /auth/session';
 
-/** RFC 10017 §6.1.3.3.2: a static custom header forces a preflight, which CORS refuses to every
- *  origin it does not name. Duende BFF's spelling; the value is checked exactly. */
-export const CSRF_HEADER = 'x-csrf';
-const CSRF_VALUE = '1';
-
-/** A browser names the site a fetch came from on every request; the app's is this API's own. */
-const SAME_SITE = new Set(['same-site', 'same-origin']);
-
 /** RFC 10017 §6.1.3.2. `__Host-` makes the browser refuse it without Secure, with a Domain or off
  *  `Path=/`; `Http-` refuses it to `document.cookie`. */
 const COOKIE = '__Host-Http-refresh';
@@ -105,13 +103,13 @@ const originOf = (token: string) => `${ORIGIN}=${token}; Max-Age=${ORIGIN_SECOND
 const ACCESS = '__Host-Http-access';
 const accessOf = (sealed: string, seconds: number) =>
   `${ACCESS}=${sealed}; Max-Age=${seconds}; ${ATTRIBUTES}`;
-/** THE SESSION'S ID, which the table holds only the hash of. Kept for the longer of the row's two
- *  limits; the row alone decides when the session is over (`session.ts`). */
-const SESSION = '__Host-Http-session';
-const sessionOf = (id: string) => `${SESSION}=${id}; Max-Age=${SESSION_SECONDS}; ${ATTRIBUTES}`;
+/** Kept for the longer of the row's two limits; the row alone decides when the session is over
+ *  (`session.ts`). */
+const sessionOf = (id: string) =>
+  `${SESSION_COOKIE}=${id}; Max-Age=${SESSION_SECONDS}; ${ATTRIBUTES}`;
 const CLEARED = `${COOKIE}=; Max-Age=0; ${ATTRIBUTES}`;
 const ACCESS_CLEARED = `${ACCESS}=; Max-Age=0; ${ATTRIBUTES}`;
-const SESSION_CLEARED = `${SESSION}=; Max-Age=0; ${ATTRIBUTES}`;
+const SESSION_CLEARED = `${SESSION_COOKIE}=; Max-Age=0; ${ATTRIBUTES}`;
 /** No refresh cookie to refresh with: it, and the access token sealed beside it. */
 const NONE_TO_REFRESH = [CLEARED, ACCESS_CLEARED] as const;
 /** A session that ended, its row with it. */
@@ -283,15 +281,6 @@ export const PASSKEY_COMPLETE_BODY = {
   },
 };
 
-const ASKING_FOR_THE_HEADER = [
-  {
-    name: CSRF_HEADER,
-    in: 'header',
-    required: true,
-    schema: { type: 'string', enum: [CSRF_VALUE] },
-  },
-];
-
 const TOKENS = derived({
   statusCode: 200,
   name: 'tokens',
@@ -386,7 +375,6 @@ const SESSION_HELD = derived({
   example: { sub: '<uuid>', email: '<address>', authTime: 1793014704, viaGoogle: false },
 });
 
-const NOT_AUTHORIZED = json(401, '{"error":"not_authorized"}');
 /** A re-authentication that came back as another account: its flow is spent, and this browser keeps
  *  the session it had. */
 const ANOTHER_ACCOUNT = derived({
@@ -403,7 +391,6 @@ const INSUFFICIENT_SCOPE = json(403, '{"error":"insufficient_scope"}');
 const INVALID_PASSWORD = json(400, '{"error":"invalid_password"}');
 /** The pool's history refusing the temporary password as the new one, which meets the rule. */
 const REUSED_PASSWORD = json(400, '{"error":"reused_password"}');
-const CSRF = json(403, '{"error":"csrf"}');
 /** RFC 6585 §4, with no `Retry-After`: Cognito never says how long its lockout lasts. */
 const TOO_MANY = json(429, '{"error":"too_many_attempts"}');
 /** The client lists no Google provider: the deploy had no Google credentials. */
@@ -467,8 +454,8 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
 
 /** What a request must carry beyond its body, for the document to publish: every route the relay
  *  answers refuses a call without the header, so every one is derived from that list. */
-export const PARAMETERS: Record<string, typeof ASKING_FOR_THE_HEADER> = Object.fromEntries(
-  Object.keys(RESPONSES).map((route) => [route, ASKING_FOR_THE_HEADER]),
+export const PARAMETERS: Record<string, (typeof CSRF_PARAMETER)[]> = Object.fromEntries(
+  Object.keys(RESPONSES).map((route) => [route, [CSRF_PARAMETER]]),
 );
 
 /** Cognito's refusals the app can act on; the address ones answer alike, so none can be probed. */
@@ -612,10 +599,6 @@ const nameOf = (err: unknown): string | undefined =>
     ? (err as { name: string }).name
     : undefined;
 
-const fromTheApp = (event: ApiEvent): boolean =>
-  event.headers?.[CSRF_HEADER] === CSRF_VALUE &&
-  SAME_SITE.has(event.headers?.['sec-fetch-site'] ?? '');
-
 /** The body as sent, decoded where API Gateway encoded it. */
 const textOf = (event: ApiEvent): string | undefined => {
   if (typeof event.body !== 'string') return undefined;
@@ -668,15 +651,6 @@ const respondOf = (event: ApiEvent) => {
   if (answered === undefined) return undefined;
   if (challenge === 'SELECT_CHALLENGE' && answered.ANSWER !== SELECTABLE) return undefined;
   return { challenge, session, responses: answered };
-};
-
-const cookieIn = (event: ApiEvent, name: string): string | undefined => {
-  const prefix = `${name}=`;
-  const value = event.cookies
-    ?.map((cookie) => cookie.trim())
-    .find((cookie) => cookie.startsWith(prefix))
-    ?.slice(prefix.length);
-  return value ? value : undefined;
 };
 
 /** Every refresh token a request carries, the original first; a token both cookies hold, once. */
@@ -991,7 +965,7 @@ export const createRelay = (
 
   /** Ends the session this browser presents, or says it could not. */
   const endPresented = async (event: ApiEvent): Promise<boolean> => {
-    const id = cookieIn(event, SESSION);
+    const id = cookieIn(event, SESSION_COOKIE);
     if (id === undefined) return true;
     try {
       await withStore((store) => endSession(store, id));
@@ -1001,6 +975,13 @@ export const createRelay = (
       return false;
     }
   };
+
+  /** OWASP ASVS 7.4.1: a session already ended "disallows any further use", and a token's own claims
+   *  cannot say whether a sign-out or another device ended it; Cognito can, and throws when it did. */
+  const stillLive = (ids: Ids, token: string): Promise<unknown> =>
+    lacksPasskeyScope(token)
+      ? idp.userInfo({ domain: ids.domain, token })
+      : idp.getUser({ AccessToken: token });
 
   /** A COMPLETED SIGN-IN: its session stored first, since one that cannot be leaves the browser as it
    *  was, with no cookie of the tokens Cognito just issued and those revoked. */
@@ -1016,9 +997,26 @@ export const createRelay = (
     let session: string;
     try {
       const who = signInOf(tokens, ids, google);
-      session = await withStore((store) =>
-        openSession(store, who, now(), cookieIn(event, SESSION)),
-      );
+      session = await withStore(async (store) => {
+        const id = await openSession(store, who, now());
+        try {
+          // ASKED ONCE THE ROW IS IN: every session of the account may have been ended since Cognito
+          // issued this token, and a row stored after the last pass over them is this one's to end.
+          await stillLive(ids, tokens.access);
+          // THE EARLIER SESSION LAST, so a sign-in that fails leaves the browser the one it had.
+          const earlier = cookieIn(event, SESSION_COOKIE);
+          if (earlier !== undefined) await endSession(store, earlier);
+        } catch (err) {
+          await endSession(store, id).catch((undone: unknown) =>
+            console.error(
+              'auth-relay: ending a refused sign-in’s session failed',
+              loggable(undone),
+            ),
+          );
+          throw err;
+        }
+        return id;
+      });
     } catch (err) {
       console.error('auth-relay: opening the session failed', loggable(err));
       await revoke(ids, tokens.refresh).catch((failed: unknown) =>
@@ -1106,6 +1104,18 @@ export const createRelay = (
     // NOT A REFUSAL: a session has its own idle limit, so the row and its cookie are left to it.
     if (token === undefined) return ended(NONE_TO_REFRESH, await googleOn(ids));
     if (ids === undefined) return INTERNAL;
+    // NOTHING IS RENEWED FOR A SESSION THAT IS OVER: the API takes no call without one, so new tokens
+    // would leave the page signed in and refused. The original stays, for the next sign-in to revoke.
+    const id = cookieIn(event, SESSION_COOKIE);
+    try {
+      const live =
+        id !== undefined &&
+        (await withStore((store) => readSession(store, id, now()))) !== undefined;
+      if (!live) return ended(ENDED, await googleOn(ids));
+    } catch (err) {
+      console.error('auth-relay: reading the session to refresh failed', loggable(err));
+      return INTERNAL;
+    }
     try {
       const { AuthenticationResult } = await withSecret(ids, 'NotAuthorizedException', (s) =>
         idp.getTokensFromRefreshToken({
@@ -1423,11 +1433,7 @@ export const createRelay = (
     const username = claimOf(token, 'username');
     if (typeof username !== 'string') return NOT_AUTHORIZED;
     try {
-      // OWASP ASVS 7.4.1: a session already ended "disallows any further use", and the seal alone
-      // cannot say whether a sign-out or another device ended this one; Cognito can.
-      await (lacksPasskeyScope(token)
-        ? idp.userInfo({ domain: ids.domain, token })
-        : idp.getUser({ AccessToken: token }));
+      await stillLive(ids, token);
     } catch (err) {
       // A DEAD SESSION IS OVER HERE TOO, as a refused refresh ends it: a retry after an answer that
       // was lost then leaves no dead cookie behind.
@@ -1439,7 +1445,7 @@ export const createRelay = (
     // THE ROWS FIRST: once Cognito has signed the account out, this browser's token is dead, and a
     // retry would be answered "over here" with the other sessions still standing.
     try {
-      const presented = cookieIn(event, SESSION);
+      const presented = cookieIn(event, SESSION_COOKIE);
       await withStore(async (store) => {
         await endSessionsOf(store, asked.sub);
         // The cookie goes below, whichever account a racing sign-in left it with.
@@ -1455,6 +1461,11 @@ export const createRelay = (
       console.error('auth-relay: sign-out everywhere failed', err);
       return INTERNAL;
     }
+    // AND THE ROWS ONCE MORE, for a sign-in Cognito had answered before that and stored after the first
+    // pass. Logged alone when it fails: this browser's token is dead, so no retry would come this far.
+    await withStore((store) => endSessionsOf(store, asked.sub)).catch((err: unknown) =>
+      console.error('auth-relay: ending the sessions once more failed', loggable(err)),
+    );
     // EVERY TOKEN OF THIS ACCOUNT IS DEAD NOW, so unlike sign-out a failed revoke keeps no cookie; the
     // revokes are for a cookie of another account's family, which a sign-in racing a refresh leaves.
     for (const err of await revokeEach(ids, carried(event))) {
@@ -1464,7 +1475,7 @@ export const createRelay = (
   };
 
   const session = async (event: ApiEvent): Promise<ApiResult> => {
-    const id = cookieIn(event, SESSION);
+    const id = cookieIn(event, SESSION_COOKIE);
     if (id === undefined) return NOT_AUTHORIZED;
     try {
       const held = await withStore((store) => readSession(store, id, now()));

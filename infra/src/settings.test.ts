@@ -8,6 +8,7 @@ import { SETTING_NAMES, SETTINGS_DEFAULTS, type AccountSettings } from '@quireno
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { userDb } from './__fixtures__/pglite';
+import { crossSite, insertSession, signedIn, signedOut } from './__fixtures__/signed-in';
 import { insertUser, writeLedger } from './__fixtures__/user-ledger';
 import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-user';
 import { connect } from './dsql';
@@ -53,24 +54,18 @@ const deps = (over: Partial<SettingsDeps> = {}): SettingsDeps => ({
   ...over,
 });
 
-const caller = (sub = SUB, email = EMAIL) => ({
-  authorizer: { jwt: { claims: { token_use: 'id', sub, email } } },
-});
-
 type Send = {
   /** The media type; `null` sends none. */
   type?: string | null;
   d?: SettingsDeps;
   sub?: string;
-  email?: string;
 };
 
 const event = (body: unknown, o: Send = {}): ApiEvent => ({
   routeKey: SETTINGS_ROUTE,
-  headers: o.type === null ? {} : { 'content-type': o.type ?? MERGE_PATCH },
+  ...signedIn(o.sub ?? SUB, o.type === null ? {} : { 'content-type': o.type ?? MERGE_PATCH }),
   body: typeof body === 'string' ? body : JSON.stringify(body),
   isBase64Encoded: false,
-  requestContext: caller(o.sub, o.email),
 });
 
 const patch = async (body: unknown, o: Send = {}) => {
@@ -280,9 +275,8 @@ describe('a settings write moves no data_version', () => {
   };
   const write = (ifMatch: string): ApiEvent => ({
     routeKey: 'POST /mutations',
-    headers: { 'idempotency-key': randomUUID(), 'if-match': ifMatch },
+    ...signedIn(SUB, { 'idempotency-key': randomUUID(), 'if-match': ifMatch }),
     body: JSON.stringify({ ops: [{ op: 'transaction.add', transaction: tx }] }),
-    requestContext: caller(),
   });
   const mutate = (e: ApiEvent) =>
     mutationsRoute(
@@ -410,7 +404,8 @@ describe('the gate', () => {
   });
 
   it('tells a caller with no row there is no application', async () => {
-    await refuses('no_application', { sub: TWIN, email: TWIN_EMAIL });
+    await insertSession(db, { userId: TWIN, email: TWIN_EMAIL });
+    await refuses('no_application', { sub: TWIN });
   });
 
   it('asks a caller whose row holds no terms version to accept them', async () => {
@@ -431,7 +426,18 @@ describe('the gate', () => {
 
   it('refuses the demo as a non-caller', async () => {
     await insertUser(db, DEMO_USER_ID, DEMO_USER_EMAIL, 'active', 'demo');
-    await refuses('forbidden', { sub: TWIN, email: DEMO_USER_EMAIL });
+    await insertSession(db, { userId: TWIN, email: DEMO_USER_EMAIL });
+    await refuses('forbidden', { sub: TWIN });
+  });
+
+  it.each([
+    ['with no session', signedOut, 401, 'not_authorized'],
+    ['from another site', crossSite, 403, 'csrf'],
+  ] as const)('refuses a request %s, storing nothing', async (_, from, status, error) => {
+    const e = from(event({ period: '3m' }));
+    const res = record(e, (await settingsRoute(deps(), e)) as ApiResult);
+    expect(answer(res)).toEqual([status, { error }]);
+    expect(await stored()).toBeNull();
   });
 
   // The account's own settings, not a portfolio's: the language and the nav groups the shell keeps.

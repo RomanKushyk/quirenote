@@ -1,41 +1,57 @@
 // The gate every authenticated route reads, and the reason it is a module rather than a Lambda.
 //
-// A CLAIM IS STAMPED ONCE AT ISSUE TIME AND NEVER REVISITED, which is the argument the whole auth
-// model rests on. API Gateway's native authorizer proves the token — signature, issuer, audience,
-// expiry — and can prove nothing that has happened since. So AUTHENTICATION is the authorizer's
-// and AUTHORIZATION is this file's, read from the `app_user` row on every request (*Auth model*).
-// It is the same reason a group in a token cannot carry the role: removing somebody from a
-// super-admin group would change nothing until their token refreshed, and the row is read anyway.
+// A TOKEN IS STAMPED ONCE AND NEVER REVISITED, so nothing decided at its issue can be taken back. Who
+// is calling is the `session` row the browser's cookie names, and what they may do is the `app_user`
+// row, both read in one statement on every request (*Auth model*): a session ended or an account
+// ruled on is refused by the next call. It is why no group in a token carries the role.
 import { canonicalAddress } from '@quirenote/core/address';
 import { deletionWindowOpen } from '@quirenote/core/deletion';
 import { deleteRows } from './account-delete';
 import {
+  CSRF,
   INTERNAL,
+  NOT_AUTHORIZED,
   type ApiEvent,
   type ApiResult,
-  authTimeOf,
   canonicalUuid,
-  claim,
+  cookieIn,
   derived,
+  fromTheApp,
   json,
   respond,
 } from './http';
 import { loggable } from './log';
 import type { SqlClient } from './migrate';
 import { provision } from './provision';
+import {
+  EXTEND_AFTER_SECONDS,
+  SESSION_COOKIE,
+  SESSION_ID,
+  SESSION_IDLE_SECONDS,
+  type SignIn,
+  extendSession,
+  hashOf,
+} from './session';
 
 /** What the row says about the caller. `role` is the row's, never the token's. `settings` is the
  *  account's settings text as the column holds it, NULL when it holds none: one more column on a row
  *  already read (*Persistence today*). */
 export type Caller = { userId: string; email: string; role: string; settings: string | null };
 
-/** Either the caller or the answer that refuses them — never both, and never a bare boolean. */
-export type Gate = { caller: Caller } | { refusal: ApiResult };
+/** Who signed in, as the session's row keeps it, and the id it was presented under. */
+export type Held = Pick<
+  SignIn,
+  'userId' | 'email' | 'username' | 'emailVerified' | 'authenticatedAt'
+> & { id: string };
+
+/** Either the caller or the answer that refuses them — never both, and never a bare boolean. The
+ *  session beside either; none only where none was live. */
+export type Gate = { caller: Caller; session: Held } | { refusal: ApiResult; session?: Held };
 
 // ONE REFUSAL PER SITUATION, AND EACH SAYS WHAT TO DO: a `pending` applicant has to be told to
 // wait, a `rejected` one to stop trying, a caller with no application at all is a different case
 // again, and an account that holds no terms version is asked to accept them. None is a 401, which
-// would say "you are not signed in" — false, and it sends the reader back through a sign-in that
+// says "you are not signed in" — here false, and it sends the reader back through a sign-in that
 // succeeds and changes nothing. `FORBIDDEN` is deliberately NOT a situation: its causes must not be
 // told apart, because telling them apart describes the system to somebody it just turned away.
 export const PENDING = json(403, '{"error":"pending"}');
@@ -60,14 +76,20 @@ const scheduled = (date: string, cancellable: boolean): ApiResult =>
 // `Boolean('false')` is `true`, so everything else must mean closed. Read per call.
 const registrationIsOpen = () => process.env.OPEN_REGISTRATION === 'true';
 
-/** By `user_id` is the ordinary case; by `email` is the one that would otherwise be a unique
- *  violation, since the address may already hold a row under a placeholder — somebody applied,
- *  registration was opened, they signed up. */
-const LOOK = `SELECT user_id, email, status, role, settings, terms_version,
-                     deletion_due::text AS deletion_due,
-                     to_char(deletion_requested_at AT TIME ZONE 'UTC',
+/** THE SESSION AND THE ACCOUNT IN ONE READ: no row is no live session of the named account, and a
+ *  session of no account is one row with the account's half null. By `user_id` is the ordinary case;
+ *  by `email` is the one that would otherwise be a unique violation, since the address may already
+ *  hold a row under a placeholder — somebody applied, registration was opened, they signed up. */
+const LOOK = `SELECT s.email AS session_email, s.username, s.email_verified, s.authenticated_at,
+                     s.last_used_at,
+                     u.user_id, u.email, u.status, u.role, u.settings, u.terms_version,
+                     u.deletion_due::text AS deletion_due,
+                     to_char(u.deletion_requested_at AT TIME ZONE 'UTC',
                              'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS deletion_requested_at
-                FROM app_user WHERE user_id = $1 OR email = $2`;
+                FROM session s
+                LEFT JOIN app_user u ON u.user_id = s.user_id OR u.email = s.email
+               WHERE s.id_hash = $1 AND s.user_id = $2
+                 AND s.expires_at > $3::timestamptz AND s.last_used_at > $4::timestamptz`;
 
 /**
  * SELF-DECIDED, and it is the only truthful shape available: `app_user_decided_ck` exempts
@@ -105,7 +127,7 @@ const connect = (): Promise<ReadUser> => {
   return loading;
 };
 
-/** An enabled user under the token's username with the token's `sub`: a re-created Google profile
+/** An enabled user under the session's username with the session's `sub`: a re-created Google profile
  *  keeps its username, and a declined one is disabled before it goes. Only not-found is an answer. */
 async function poolHolds(UserPoolId: string, Username: string, sub: string): Promise<boolean> {
   const read = await connect();
@@ -130,9 +152,24 @@ type Row = {
   deletion_requested_at?: string | null;
 };
 
-/** Whether the provider asserts it checked the address: what a caller with no row must show. */
-export const assertsVerified = (claims: Record<string, string | string[]> | undefined): boolean =>
-  claim(claims, 'email_verified') === 'true';
+type Look = {
+  session_email: string;
+  username: string;
+  email_verified: boolean;
+  authenticated_at: Date;
+  last_used_at: Date;
+} & (Row | { [K in keyof Row]?: null });
+
+/** WHAT A REQUEST MUST BRING BEFORE ANYTHING IS ASKED FOR IT, so a stranger opens no connection: the
+ *  app's header from the app's site, a cookie that could be a session's id, and the account its tab
+ *  shows, since the cookie is the browser's and another tab's sign-in replaces it. */
+export function presentedIn(event: ApiEvent): { id: string; account: string } | ApiResult {
+  if (!fromTheApp(event)) return CSRF;
+  const id = cookieIn(event, SESSION_COOKIE);
+  const account = canonicalUuid(event.headers?.['account-id']);
+  if (id === undefined || !SESSION_ID.test(id) || account === undefined) return NOT_AUTHORIZED;
+  return { id, account };
+}
 
 /** `terms: 'optional'` is for the routes a caller who holds no version may reach; `held: 'cancel'`
  *  is the cancel's alone, the one route a held account may reach. `now` is milliseconds. */
@@ -144,11 +181,10 @@ export type GateOptions = {
 
 function answer(
   row: Row,
-  sub: string,
+  { userId: sub, authenticatedAt }: Held,
   { terms = 'required', held = 'refused', now = Date.now }: GateOptions,
-  authTime: number | undefined,
-): Gate {
-  // THE DEMO IS NOT AN APPLICATION AND NEVER BECOMES ONE: no token can carry its `sub`, so this
+): { caller: Caller } | { refusal: ApiResult } {
+  // THE DEMO IS NOT AN APPLICATION AND NEVER BECOMES ONE: no session can carry its `sub`, so this
   // is reachable only through the address. Refused as a non-caller rather than as a status.
   if (row.role === 'demo') return { refusal: FORBIDDEN };
   if (row.status === 'pending') return { refusal: PENDING };
@@ -166,8 +202,7 @@ function answer(
   // be. A sign-in in the request's own second counts as before it, which fails safe.
   if (row.deletion_due != null) {
     if (!deletionWindowOpen(row.deletion_due, new Date(now()))) return { refusal: NO_APPLICATION };
-    const cancellable =
-      authTime !== undefined && authTime * 1000 > Date.parse(row.deletion_requested_at ?? '');
+    const cancellable = authenticatedAt * 1000 > Date.parse(row.deletion_requested_at ?? '');
     if (held !== 'cancel' || !cancellable) {
       return { refusal: scheduled(row.deletion_due, cancellable) };
     }
@@ -180,9 +215,33 @@ function answer(
   };
 }
 
-async function look(client: SqlClient, sub: string, email: string): Promise<Row | undefined> {
-  const { rows } = await client.query<Row>(LOOK, [sub, email]);
-  return rows.find((r) => r.user_id === sub) ?? rows.find((r) => r.email === email);
+async function look(
+  client: SqlClient,
+  { id, account }: { id: string; account: string },
+  now: number,
+): Promise<{ session: Held; lastUsedAt: number; row: Row | undefined } | undefined> {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const { rows } = await client.query<Look>(LOOK, [
+    hashOf(id),
+    account,
+    iso(now),
+    iso(now - SESSION_IDLE_SECONDS * 1000),
+  ]);
+  const [first] = rows;
+  if (first === undefined) return undefined;
+  const accounts = rows.filter((r): r is Look & Row => r.user_id != null);
+  return {
+    session: {
+      id,
+      userId: account,
+      email: first.session_email,
+      username: first.username,
+      emailVerified: first.email_verified,
+      authenticatedAt: first.authenticated_at.getTime() / 1000,
+    },
+    lastUsedAt: first.last_used_at.getTime(),
+    row: accounts.find((r) => r.user_id === account) ?? accounts[0],
+  };
 }
 
 export async function authorize(
@@ -190,49 +249,44 @@ export async function authorize(
   event: ApiEvent,
   options: GateOptions = {},
 ): Promise<Gate> {
-  const claims = event.requestContext?.authorizer?.jwt?.claims;
+  // ASKED HERE AS WELL AS BY EVERY HANDLER, which asks before it connects: no route past this gate can
+  // be written without it.
+  const shown = presentedIn(event);
+  if ('statusCode' in shown) return { refusal: shown };
 
-  // AN ID TOKEN, AND THE CHECK IS NOT PEDANTRY: there is no standard way to tell an access token
-  // from an ID token, and API Gateway accepts either here. Only the ID token carries `email`, so
-  // an access token would reach this file and fail for a reason nobody could read.
-  if (claim(claims, 'token_use') !== 'id') return { refusal: FORBIDDEN };
+  const now = (options.now ?? Date.now)();
+  const found = await look(client, shown, now);
+  if (found === undefined) return { refusal: NOT_AUTHORIZED };
+  const { session, lastUsedAt, row } = found;
+  if (lastUsedAt <= now - EXTEND_AFTER_SECONDS * 1000) await extendSession(client, session.id, now);
 
-  // FOLDED, NOT MERELY CHECKED. `answer()` compares with `===`, so an id arriving in another case
-  // would be found by the cluster and then refused by the comparison.
-  const sub = canonicalUuid(claim(claims, 'sub'));
-  if (sub === undefined) return { refusal: FORBIDDEN };
+  // The relay keeps an address the schema refuses as it came, and it matches no row.
+  const email = canonicalAddress(session.email);
+  if (email === undefined) return { refusal: FORBIDDEN, session };
+  if (row !== undefined) return { ...answer(row, session, options), session };
 
-  // Folded here too: the pool stores the case that was typed, so a mixed-case claim would miss
-  // the byte-exact index and read as "no row".
-  const email = canonicalAddress(claim(claims, 'email'));
-  if (email === undefined) return { refusal: FORBIDDEN };
-
-  const found = await look(client, sub, email);
-  if (found !== undefined) return answer(found, sub, options, authTimeOf(event));
-
-  // NO ROW, AND THIS IS WHERE THE DOOR IS. Closed is the default and the only safe state: a valid
-  // token for an identity this system never approved is what a federated sign-in mints on its own.
-  if (!registrationIsOpen()) return { refusal: NO_APPLICATION };
+  // NO ROW, AND THIS IS WHERE THE DOOR IS. Closed is the default and the only safe state: a session
+  // for an identity this system never approved is what a federated sign-in opens on its own.
+  if (!registrationIsOpen()) return { refusal: NO_APPLICATION, session };
 
   // AND THE ADDRESS MUST BE ONE THE PROVIDER ASSERTS IT CHECKED. Without this, an open window
   // plus a careless IdP is a row for a mailbox its holder does not own, and the real owner's
   // later application is then absorbed by `app_user_email_uq`. ONLY ON THIS PATH: an existing row
-  // is not re-litigated, or a pool that stopped asserting the claim would lock everybody out.
-  if (!assertsVerified(claims)) {
+  // is not re-litigated, or a pool that stopped asserting it would lock everybody out.
+  const { userId: sub, username } = session;
+  if (!session.emailVerified) {
     console.warn(`authorize: not creating a row, address not asserted verified (${sub})`);
-    return { refusal: NO_APPLICATION };
+    return { refusal: NO_APPLICATION, session };
   }
 
-  // AND THE IDENTITY MUST STILL BE THE POOL'S: a deleted account's ID token still verifies, and
-  // would provision it again (*Auth model*). By username, which a `sub` is for local users only.
-  const username = claim(claims, 'cognito:username');
-  if (username === undefined) return { refusal: FORBIDDEN };
+  // AND THE IDENTITY MUST STILL BE THE POOL'S: a session can outlive one deleted by hand, and would
+  // provision it again (*Auth model*). By username, which a `sub` is for local users only.
   const UserPoolId = process.env.USER_POOL_ID;
   if (!UserPoolId) {
     console.error('authorize: USER_POOL_ID is not set on this function');
-    return { refusal: INTERNAL };
+    return { refusal: INTERNAL, session };
   }
-  if (!(await poolHolds(UserPoolId, username, sub))) return { refusal: NO_APPLICATION };
+  if (!(await poolHolds(UserPoolId, username, sub))) return { refusal: NO_APPLICATION, session };
 
   // THE ACCOUNT IS PART OF THE ROW, not a later step: `transaction.account_id` is NOT NULL, so a
   // caller admitted here without one is somebody this gate lets in and every write refuses. Both
@@ -246,24 +300,26 @@ export async function authorize(
   }
 
   // ASKED AGAIN AFTER THE WRITE (CWE-367): a deletion's last pass may have run before it landed.
-  // Unanswered, the row goes whoever wrote it: a new caller's next request provisions it again.
+  // Unanswered, the row goes whoever wrote it, and this session stays: a new caller's next request
+  // provisions it again.
   const holds = await poolHolds(UserPoolId, username, sub).catch(async (err: unknown) => {
-    await deleteRows(client, sub).catch((undone: unknown) => {
+    await deleteRows(client, sub, undefined, session.id).catch((undone: unknown) => {
       console.error('authorize: could not take back an unconfirmed row', loggable(undone));
     });
     throw err;
   });
   if (!holds) {
     await deleteRows(client, sub);
-    return { refusal: NO_APPLICATION };
+    return { refusal: NO_APPLICATION, session };
   }
 
-  const created = await look(client, sub, email);
-  if (created === undefined) return { refusal: INTERNAL };
-  return answer(created, sub, options, authTimeOf(event));
+  const again = await look(client, shown, now);
+  if (again === undefined) return { refusal: NOT_AUTHORIZED };
+  if (again.row === undefined) return { refusal: INTERNAL, session };
+  return { ...answer(again.row, session, options), session };
 }
 
-/** `role` is the ROW's — a token claiming super-admin against a `user` row changes nothing. */
+/** `role` is the ROW's, and nothing a caller sends carries one. */
 export function superAdminOnly(gate: Gate): Gate {
   if ('refusal' in gate) return gate;
   return gate.caller.role === 'super_admin' ? gate : { refusal: FORBIDDEN };

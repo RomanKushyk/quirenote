@@ -101,9 +101,9 @@ const TOO_OLD = 'insufficient_user_authentication';
 const running = ({ status, body }: Seen) => status === 409 && errorOf(body) === 'request_in_flight';
 
 /** The data routes of the API (`/view`, `/mutations`, `/state`, `/imports`, `/me`), called as
- *  the signed-in user. The ID token rides as a bearer, and beside it what a session on the server is
- *  checked by: its cookie, the header no other site can add, and the account this tab shows, since
- *  the cookie is the browser's and another tab's sign-in replaces it (*Auth model*). */
+ *  the signed-in user, with what the session on the server is checked by: its cookie, the header no
+ *  other site can add, and the account this tab shows, since the cookie is the browser's and another
+ *  tab's sign-in replaces it. The ID token rides beside them, read by no route (*Auth model*). */
 export function createTransport({
   hostname,
   fetch,
@@ -239,8 +239,8 @@ export function createTransport({
         if (account === undefined) return { kind: 'failed' };
         seen = await attempt(call, idToken, account, key);
       }
-      // RFC 6750 §3.1: a token the authorizer refused, before any handler ran, so even a call marked
-      // once goes again, one time, under its key and a pair renewed past the refused one.
+      // A session the API found over or another account's, before the route did anything, so even a
+      // call marked once goes again, one time, under its key and a pair renewed past the refused one.
       const refused = seen?.status === 401 && errorOf(seen.body) !== TOO_OLD;
       if (refused && idToken !== undefined && !renewed) {
         renewed = true;

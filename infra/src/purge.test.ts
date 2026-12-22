@@ -8,11 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertSessions, u } from './__fixtures__/account-rows';
 import { ADDRESS, watchConsole } from './__fixtures__/console';
 import { userDb } from './__fixtures__/pglite';
+import { insertSession, signedIn } from './__fixtures__/signed-in';
 import { insertUser, writeLedger } from './__fixtures__/user-ledger';
 import type { AccountIdentity } from './account-delete';
 import { authorize } from './authorize';
 import { connect } from './dsql';
-import type { ApiEvent } from './http';
 import type { MailEvent } from './mail';
 import type { SqlClient } from './migrate';
 import type { Notifier } from './notify';
@@ -146,9 +146,9 @@ const assets = async () => (await db.query('SELECT 1 FROM asset')).rows.length;
 
 beforeEach(async () => {
   db = await userDb();
-  await insertUser(db, ALICE, ALICE_EMAIL);
+  await insertUser(db, ALICE, ALICE_EMAIL, 'active', 'user', { session: false });
   await writeLedger(db, ALICE, ledger);
-  await insertUser(db, BOB, BOB_EMAIL);
+  await insertUser(db, BOB, BOB_EMAIL, 'active', 'user', { session: false });
   await hold(ALICE);
   pooled = new Set([ALICE_EMAIL, BOB_EMAIL]);
   keyed = new Map();
@@ -338,25 +338,12 @@ describe('the purge', () => {
     expect(logged).not.toContain(ALICE_EMAIL);
   });
 
-  it('leaves the account answering as deleted, never as held, to a token it signed in with', async () => {
+  // A sign-in Cognito answered before the identity went can store its session after the last pass.
+  it('leaves the account answering as deleted, never as held, to a session that outlived it', async () => {
     await purge(deps(), PLENTY);
-    const e: ApiEvent = {
-      requestContext: {
-        authorizer: {
-          jwt: {
-            claims: {
-              token_use: 'id',
-              sub: ALICE,
-              email: ALICE_EMAIL,
-              email_verified: 'true',
-              auth_time: String(Date.parse('2026-11-01T00:00:00Z') / 1000),
-            },
-          },
-        },
-      },
-    };
-    const gate = await authorize(db as unknown as SqlClient, e, { now: () => AFTER });
-    expect(gate).toEqual({
+    await insertSession(db, { userId: ALICE, email: ALICE_EMAIL });
+    const gate = await authorize(db as unknown as SqlClient, signedIn(ALICE), { now: () => AFTER });
+    expect(gate).toMatchObject({
       refusal: expect.objectContaining({ body: '{"error":"no_application"}' }),
     });
   });

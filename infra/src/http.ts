@@ -4,9 +4,9 @@ import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 
 import { MAX_BODY_BYTES } from '@quirenote/core/ops';
 
-/** EVERY FIELD IS OPTIONAL, because they arrive per route rather than per request: the
- *  unauthenticated application has a body and no claims, the admin routes have claims and a path
- *  parameter and no body. Narrowed by hand — nothing here depends on `@types/aws-lambda`. */
+/** EVERY FIELD IS OPTIONAL, because they arrive per route rather than per request: the application
+ *  has a body and no cookie, the admin routes have a cookie and a path parameter and no body.
+ *  Narrowed by hand — nothing here depends on `@types/aws-lambda`. */
 export type ApiEvent = {
   body?: string;
   isBase64Encoded?: boolean;
@@ -22,9 +22,6 @@ export type ApiEvent = {
    *  apiece. */
   cookies?: string[];
   requestContext?: {
-    /** What the NATIVE JWT authorizer passes through: AWS validates signature, issuer, audience
-     *  and expiry. A claim is text or a list of it, and nothing trusts one to be anything else. */
-    authorizer?: { jwt?: { claims?: Record<string, string | string[]> } };
     /** "The source IP address of the immediate TCP connection making the request to API Gateway
      *  endpoint", which on these DNS-only regional hosts is the caller's own. */
     http?: { sourceIp?: string };
@@ -53,16 +50,13 @@ export const json = (statusCode: number, body: string): ApiResult =>
 // The point of a fixed answer is that it is the same everywhere, never one naming a constraint.
 export const INVALID = json(400, '{"error":"invalid_request"}');
 export const INTERNAL = json(500, '{"error":"internal"}');
+/** No session this API takes; which reason it was is never told. */
+export const NOT_AUTHORIZED = json(401, '{"error":"not_authorized"}');
+/** A request the app did not make: no static header, or another site's page behind it. */
+export const CSRF = json(403, '{"error":"csrf"}');
 /** How recent a sign-in sign-out everywhere and a deletion take, by `auth_time`, which a refresh
  *  never resets: Firebase's server check takes a sign-in only "in the last 5 minutes". */
 export const REAUTHENTICATED_SECONDS = 300;
-/** The sign-in's time, from the ID token's `auth_time`, which the HTTP API hands on as text; a number
- *  is the form the token itself carries. Anything else is no sign-in a route can date. */
-export const authTimeOf = (event: ApiEvent): number | undefined => {
-  const value: unknown = event.requestContext?.authorizer?.jwt?.claims?.auth_time;
-  if (typeof value === 'number') return Number.isInteger(value) ? value : undefined;
-  return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : undefined;
-};
 /** RFC 9470 §3's error code, in the body as every refusal is: a good token whose sign-in "does not
  *  meet the authentication requirements". */
 export const INSUFFICIENT_USER_AUTHENTICATION = json(
@@ -287,13 +281,32 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const canonicalUuid = (supplied: unknown): string | undefined =>
   typeof supplied === 'string' && UUID.test(supplied) ? supplied.toLowerCase() : undefined;
 
-/** A claim's value when it is a single string, and nothing when it is absent or a list. */
-export const claim = (
-  claims: Record<string, string | string[]> | undefined,
-  name: string,
-): string | undefined => {
-  const value = claims?.[name];
-  return typeof value === 'string' && value !== '' ? value : undefined;
+/** RFC 10017 §6.1.3.3.2: a static custom header forces a preflight, which CORS refuses to every
+ *  origin it does not name. Duende BFF's spelling; the value is checked exactly. */
+export const CSRF_HEADER = 'x-csrf';
+const CSRF_VALUE = '1';
+/** The header as the document publishes it, on every route that takes a cookie. */
+export const CSRF_PARAMETER = {
+  name: CSRF_HEADER,
+  in: 'header',
+  required: true,
+  schema: { type: 'string', enum: [CSRF_VALUE] },
+};
+
+/** A browser names the site a fetch came from on every request; the app's is this API's own. */
+const SAME_SITE = new Set(['same-site', 'same-origin']);
+
+export const fromTheApp = (event: ApiEvent): boolean =>
+  event.headers?.[CSRF_HEADER] === CSRF_VALUE &&
+  SAME_SITE.has(event.headers?.['sec-fetch-site'] ?? '');
+
+export const cookieIn = (event: ApiEvent, name: string): string | undefined => {
+  const prefix = `${name}=`;
+  const value = event.cookies
+    ?.map((cookie) => cookie.trim())
+    .find((cookie) => cookie.startsWith(prefix))
+    ?.slice(prefix.length);
+  return value ? value : undefined;
 };
 
 /** Every element of a list header, in either shape it arrives — sent twice, or written as one

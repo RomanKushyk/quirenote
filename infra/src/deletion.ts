@@ -8,7 +8,6 @@ import {
   CognitoIdentityProviderClient,
   ListUsersCommand,
 } from '@aws-sdk/client-cognito-identity-provider';
-import { canonicalAddress } from '@quirenote/core/address';
 import { deletionLastDay } from '@quirenote/core/deletion';
 import { settingsOf } from '@quirenote/core/settings';
 
@@ -24,24 +23,23 @@ import {
   PENDING,
   REJECTED,
   SCHEDULED,
-  assertsVerified,
   authorize,
+  presentedIn,
 } from './authorize';
 import { connect } from './dsql';
 import {
+  CSRF,
   INSUFFICIENT_USER_AUTHENTICATION,
   INTERNAL,
   INVALID,
+  NOT_AUTHORIZED,
   REAUTHENTICATED_SECONDS,
   TOO_LARGE,
   type ApiEvent,
   type ApiResult,
   type Declared,
   type EmptyResult,
-  authTimeOf,
   bodiless,
-  canonicalUuid,
-  claim,
   derived,
   json,
   noContent,
@@ -51,6 +49,7 @@ import {
 import { loggable } from './log';
 import type { SqlClient } from './migrate';
 import { type Notifier, notifier, notify } from './notify';
+import { endSessionWith } from './session';
 
 export const DELETION_ROUTE = 'POST /me/deletion';
 /** RFC 9110 §9.3.5: the scheduled deletion is the resource, and deleting it cancels it. */
@@ -77,6 +76,8 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
     SCHEDULED_FOR,
     INVALID,
     TOO_LARGE,
+    NOT_AUTHORIZED,
+    CSRF,
     INSUFFICIENT_USER_AUTHENTICATION,
     SOLE_SUPER_ADMIN,
     PENDING,
@@ -85,7 +86,17 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
     FORBIDDEN,
     INTERNAL,
   ],
-  [CANCEL_ROUTE]: [CANCELLED, PENDING, REJECTED, NO_APPLICATION, SCHEDULED, FORBIDDEN, INTERNAL],
+  [CANCEL_ROUTE]: [
+    CANCELLED,
+    NOT_AUTHORIZED,
+    CSRF,
+    PENDING,
+    REJECTED,
+    NO_APPLICATION,
+    SCHEDULED,
+    FORBIDDEN,
+    INTERNAL,
+  ],
 };
 
 export const REQUEST_BODY = {
@@ -138,6 +149,8 @@ export async function deleteOwnAccount(deps: DeletionDeps, event: ApiEvent): Pro
     // A held account is refused here as everywhere: one deletion waits already.
     const gate = await authorize(deps.user, event, { terms: 'optional', now: deps.now });
     if ('refusal' in gate && gate.refusal !== NO_APPLICATION) return gate.refusal;
+    const { session } = gate;
+    if (session === undefined) return NOT_AUTHORIZED;
 
     const read = readJson(event);
     if ('statusCode' in read) return read;
@@ -154,8 +167,7 @@ export async function deleteOwnAccount(deps: DeletionDeps, event: ApiEvent): Pro
     const timing = (body as { timing: Timing }).timing;
 
     // `>=`, as the relay's sign-out everywhere draws the same line.
-    const authTime = authTimeOf(event);
-    if (authTime === undefined || deps.now() / 1000 - authTime >= REAUTHENTICATED_SECONDS) {
+    if (deps.now() / 1000 - session.authenticatedAt >= REAUTHENTICATED_SECONDS) {
       return INSUFFICIENT_USER_AUTHENTICATION;
     }
 
@@ -165,27 +177,29 @@ export async function deleteOwnAccount(deps: DeletionDeps, event: ApiEvent): Pro
       return INTERNAL;
     }
 
-    const claims = event.requestContext?.authorizer?.jwt?.claims;
-    const username = claim(claims, 'cognito:username');
-
     if (timing === 'later') {
       // Only an account that holds a row can be held.
       if (!('caller' in gate)) return FORBIDDEN;
       const { userId } = gate.caller;
       if (await soleSuperAdmin(deps.user, userId)) return SOLE_SUPER_ADMIN;
-      // SESSIONS FIRST, as the deletion ends them: a failure holds nothing, and asking again is
-      // asked of a sign-in the gate still admits.
+      // SESSIONS FIRST, as the deletion ends them, and this one with the hold: a failure holds nothing,
+      // and is asked again in a session the gate still admits.
       await signOutEverywhere(
         deps.user,
         deps.identity,
         UserPoolId,
         gate.caller,
-        username ? [username] : [],
+        [session.username],
+        session.id,
       );
       const pressed = new Date(deps.now());
       const requestedAt = pressed.toISOString();
       const hold = [userId, deletionLastDay(pressed), requestedAt];
-      const [held] = (await deps.user.query<{ due: string }>(HOLD, hold)).rows;
+      const [held] = (
+        await endSessionWith(deps.user, session.id, () =>
+          deps.user.query<{ due: string }>(HOLD, hold),
+        )
+      ).rows;
       if (held) {
         const params = { requestedAt, lastDay: held.due };
         await notify(deps.notifier, { kind: 'deletion-scheduled', userId, params });
@@ -194,40 +208,32 @@ export async function deleteOwnAccount(deps: DeletionDeps, event: ApiEvent): Pro
       return respond(SCHEDULED_FOR, {}, JSON.stringify({ status: 'scheduled', date: due }));
     }
 
-    // Without a row, the claims are read as the gate reads them, by its own rule for an address:
-    // every identity under it is about to go.
-    const account =
-      'caller' in gate
-        ? { userId: gate.caller.userId, email: gate.caller.email }
-        : {
-            userId: canonicalUuid(claim(claims, 'sub')),
-            email: assertsVerified(claims) ? canonicalAddress(claim(claims, 'email')) : undefined,
-          };
-    if (account.userId === undefined || account.email === undefined) return FORBIDDEN;
+    // Without a row, the session's address, and only one the provider checked: every identity under
+    // it is about to go.
+    if (!('caller' in gate) && !session.emailVerified) return FORBIDDEN;
+    const { userId, email } = 'caller' in gate ? gate.caller : session;
     // Who the notice goes to, read before the row goes. The gate also gives no caller for a held
-    // account past its last day, whose row still stands; with no row at all the claims' address is
+    // account past its last day, whose row still stands; with no row at all the session's address is
     // what is left, and the default language.
     const recipient =
       'caller' in gate
         ? gate.caller
-        : ((
-            await deps.user.query<{ email: string; settings: string | null }>(RECIPIENT, [
-              account.userId,
-            ])
-          ).rows[0] ?? { email: account.email, settings: null });
+        : ((await deps.user.query<{ email: string; settings: string | null }>(RECIPIENT, [userId]))
+            .rows[0] ?? { email, settings: null });
 
     const done = await deleteAccount(deps.user, deps.identity, UserPoolId, {
-      userId: account.userId,
-      email: account.email,
-      username,
+      userId,
+      email,
+      username: session.username,
+      session: session.id,
     });
     if (done === 'sole_super_admin') return SOLE_SUPER_ADMIN;
-    // The gate refuses the demo before this, no token carrying its `sub`.
+    // The gate refuses the demo before this, no session carrying its `sub`.
     if (done === 'demo') return FORBIDDEN;
     // Sent though nothing was left to delete: the ask before may have failed after its last delete.
     await notify(deps.notifier, {
       kind: 'account-deleted',
-      userId: account.userId,
+      userId,
       to: { address: recipient.email, language: settingsOf(recipient.settings).language },
       params: { deletedAt: new Date(deps.now()).toISOString() },
     });
@@ -272,6 +278,8 @@ const sdk: AccountIdentity = {
 };
 
 export async function handler(event: ApiEvent): Promise<ApiResult | EmptyResult> {
+  const shown = presentedIn(event);
+  if ('statusCode' in shown) return shown;
   // A connection failure answers rather than throws, as the applications endpoint's does.
   const client = await connect().catch((err: unknown) => {
     console.error('deletion connect failed', err);

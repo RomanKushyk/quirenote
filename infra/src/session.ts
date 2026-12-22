@@ -4,6 +4,8 @@
 import { createHash, hkdfSync, randomBytes } from 'node:crypto';
 
 import { BATCH_ROWS } from './collect';
+import { codeOf } from './dsql';
+import { loggable } from './log';
 import type { SqlClient } from './migrate';
 import { RETRY_DELAYS_MS, retryable, sleep } from './provision';
 import { seal } from './sealed';
@@ -11,9 +13,17 @@ import { seal } from './sealed';
 /** A session's two limits (ASVS 5.0.0 7.3.1 and 7.3.2): since its last use, and since it opened. */
 export const SESSION_IDLE_SECONDS = 7200;
 export const SESSION_SECONDS = 86400;
+/** How stale the last use may be before a call writes it, so a page load's calls write once. */
+export const EXTEND_AFTER_SECONDS = 300;
+
+/** THE SESSION'S ID, which the table holds only the hash of. `__Host-` makes the browser refuse it
+ *  without Secure, with a Domain or off `Path=/`; `Http-` refuses it to `document.cookie`. */
+export const SESSION_COOKIE = '__Host-Http-session';
 
 /** ASVS 5.0.0 7.2.3 asks for 128 bits of entropy from a CSPRNG; this is twice that. */
 const ID_BYTES = 32;
+/** An id as `openSession` makes one: anything else is refused before the table is asked. */
+export const SESSION_ID = /^[A-Za-z0-9_-]{43}$/;
 
 export type SignIn = {
   userId: string;
@@ -34,6 +44,10 @@ const INSERT = `INSERT INTO session (id_hash, user_id, email, username, email_ve
                         $9::timestamptz, $10::timestamptz)
                 ON CONFLICT (id_hash) DO NOTHING`;
 const END = `DELETE FROM session WHERE id_hash = $1`;
+// THE CONDITION AGAIN: of the calls a page load makes together, the first moves it and the rest
+// match nothing.
+const EXTEND = `UPDATE session SET last_used_at = $2::timestamptz
+                 WHERE id_hash = $1 AND last_used_at <= $3::timestamptz`;
 const LIVE = `SELECT user_id, email, google, authenticated_at
                 FROM session
                WHERE id_hash = $1 AND expires_at > $2::timestamptz AND last_used_at > $3::timestamptz`;
@@ -41,10 +55,11 @@ const LIVE = `SELECT user_id, email, google, authenticated_at
 // Google profile left unlinked has a `sub` of its own.
 const END_ALL = `DELETE FROM session WHERE id_hash IN (
                    SELECT s.id_hash FROM session s
-                    WHERE s.user_id = $1 OR s.email = $2 LIMIT $3)
+                    WHERE (s.user_id = $1 OR s.email = $2) AND s.id_hash IS DISTINCT FROM $4
+                    LIMIT $3)
                  RETURNING id_hash`;
 
-const hashOf = (id: string) => createHash('sha256').update(id).digest('hex');
+export const hashOf = (id: string): string => createHash('sha256').update(id).digest('hex');
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** What the access token is sealed under: drawn from the id, which the table does not hold. */
@@ -63,14 +78,9 @@ async function retrying<T>(write: () => Promise<T>): Promise<T> {
   }
 }
 
-/** A NEW ID AT EVERY SIGN-IN, the session the browser presented ending in the same transaction
- *  (ASVS 5.0.0 7.2.4): one that cannot be stored leaves the browser the session it had. */
-export async function openSession(
-  client: SqlClient,
-  who: SignIn,
-  now: number,
-  earlier?: string,
-): Promise<string> {
+/** A NEW ID AT EVERY SIGN-IN (ASVS 5.0.0 7.2.4). The session the browser presented is its caller's to
+ *  end, once the sign-in stands. */
+export async function openSession(client: SqlClient, who: SignIn, now: number): Promise<string> {
   const id = randomBytes(ID_BYTES).toString('base64url');
   const row = [
     hashOf(id),
@@ -84,17 +94,7 @@ export async function openSession(
     iso(now),
     iso(now + SESSION_SECONDS * 1000),
   ];
-  await retrying(async () => {
-    try {
-      await client.query('BEGIN');
-      await client.query(INSERT, row);
-      if (earlier !== undefined) await client.query(END, [hashOf(earlier)]);
-      await client.query('COMMIT');
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      throw err;
-    }
-  });
+  await retrying(() => client.query(INSERT, row));
   return id;
 }
 
@@ -125,12 +125,43 @@ export const endSession = (client: SqlClient, id: string): Promise<void> =>
     await client.query(END, [hashOf(id)]);
   });
 
-/** Every session of the user, and every one under `address` when it is given, a batch at a time. */
+/** `write` and the session's end in one transaction, so neither lands without the other. */
+export async function endSessionWith<T>(
+  client: SqlClient,
+  id: string,
+  write: () => Promise<T>,
+): Promise<T> {
+  try {
+    await client.query('BEGIN');
+    const written = await write();
+    await client.query(END, [hashOf(id)]);
+    await client.query('COMMIT');
+    return written;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  }
+}
+
+/** Moves the idle limit, never the day's. It fails no call: a conflict is another call's having moved
+ *  it, and a limit left where it was is asked about again by the next. */
+export async function extendSession(client: SqlClient, id: string, now: number): Promise<void> {
+  try {
+    await client.query(EXTEND, [hashOf(id), iso(now), iso(now - EXTEND_AFTER_SECONDS * 1000)]);
+  } catch (err) {
+    if (codeOf(err) !== '40001') console.error('session: extending it failed', loggable(err));
+  }
+}
+
+/** Every session of the user, and every one under `address` when it is given, a batch at a time.
+ *  `keep` is the id of the one a caller still needs to ask again with. */
 export async function endSessionsOf(
   client: SqlClient,
   userId: string,
   address?: string,
+  keep?: string,
 ): Promise<void> {
-  const batch = () => client.query(END_ALL, [userId, address ?? null, BATCH_ROWS]);
+  const kept = keep === undefined ? null : hashOf(keep);
+  const batch = () => client.query(END_ALL, [userId, address ?? null, BATCH_ROWS, kept]);
   while ((await retrying(batch)).rows.length > 0);
 }

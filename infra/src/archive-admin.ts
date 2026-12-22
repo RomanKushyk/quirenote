@@ -11,11 +11,14 @@ import {
   SCHEDULED,
   TERMS,
   authorize,
+  presentedIn,
   superAdminOnly,
 } from './authorize';
 import { connect } from './dsql';
 import {
+  CSRF,
   INTERNAL,
+  NOT_AUTHORIZED,
   type ApiEvent,
   type ApiResult,
   type Declared,
@@ -74,6 +77,8 @@ const CAPTURE_TIMEOUT = json(504, '{"error":"capture_timeout"}');
 export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
   [DIAGNOSIS_ROUTE]: [
     DIAGNOSED,
+    NOT_AUTHORIZED,
+    CSRF,
     PENDING,
     REJECTED,
     NO_APPLICATION,
@@ -134,6 +139,9 @@ const sdk: CaptureClient = {
 };
 
 export async function handler(event: ApiEvent): Promise<ApiResult> {
+  const shown = presentedIn(event);
+  if ('statusCode' in shown) return shown;
+
   const client = await connect().catch((err: unknown) => {
     console.error('archive-admin connect failed', err);
     return undefined;

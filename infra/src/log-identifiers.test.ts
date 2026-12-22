@@ -129,7 +129,7 @@ describe('no log line in infra/src names an address or a federated username', ()
   it('finds exactly the console calls it guards, in the modules that hold them', () => {
     // EXACT, not a floor: a scanner gone blind makes the count go DOWN. Update it in the commit
     // that adds or removes a call; a new module joins the set by name.
-    expect(calls).toHaveLength(158);
+    expect(calls).toHaveLength(162);
     expect(new Set(calls.map((c) => c.file))).toEqual(
       new Set([
         'accept-terms.ts',
@@ -160,6 +160,7 @@ describe('no log line in infra/src names an address or a federated username', ()
         'pre-signup.ts',
         'purge.ts',
         'rate-ahead.ts',
+        'session.ts',
         'settings.ts',
         'sweep.ts',
         'view.ts',

@@ -382,12 +382,9 @@ Resources:
               - cognito-idp:AdminLinkProviderForUser
             Resource: !GetAtt UserPool.Arn
 
-  # `POST /applications` AND THE RELAY'S NINE ROUTES STAND OUTSIDE THE AUTHORIZER ON PURPOSE:
-  # the first creates the very `app_user` row every other route is checked against, and the relay
-  # is how a token is obtained at all, and where the access token is spent (*Auth model*).
-  # EVERY OTHER ROUTE NAMES THE AUTHORIZER and
-  # `DefaultAuthorizer` is deliberately NOT set — SAM renders an opted-out route against a scheme it never declares, and
-  # `FailOnWarnings` would roll the stack back on a warning nobody can predict before a deploy.
+  # NO AUTHORIZER, AND NO ROUTE SAYS WHETHER IT IS PUBLIC: API Gateway can prove a token and nothing
+  # that has happened since, so each handler reads the session itself (`authorize.ts`, *Auth model*).
+  # The routes a stranger may call are listed in `openapi.ts`, and `session-gate.test.ts` walks the rest.
   PublicApi:
     Type: AWS::Serverless::HttpApi
     Properties:
@@ -406,20 +403,6 @@ Resources:
         servers:
           - url: !If [IsProd, https://api.quirenote.com, https://api.dev.quirenote.com]
         paths: {}
-      # AUTHENTICATION HERE, AUTHORIZATION IN THE HANDLER. This authorizer proves the token and
-      # NOTHING ELSE: it cannot prove anything that has happened since the token was issued, so
-      # `status` and `role` are read from `app_user` on every request, never `cognito:groups`.
-      Auth:
-        Authorizers:
-          CognitoJwt:
-            IdentitySource: $request.header.Authorization
-            JwtConfiguration:
-              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
-              # THE AUDIENCE ADMITS BOTH TOKEN KINDS AND ONLY THE HANDLER CAN TELL THEM APART: API Gateway
-              # matches `aud`, or `client_id` when `aud` is absent, so an ID and an access token both pass.
-              # Only the ID token carries `email`, so `authorize.ts` requires `token_use: id`.
-              audience:
-                - !Ref UserPoolClient
       DefaultRouteSettings:
         ThrottlingRateLimit: 25
         ThrottlingBurstLimit: 50
@@ -650,9 +633,8 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /applications
-            # NO `Auth` BLOCK, AND ABSENCE IS THE DECISION, as on the relay's eleven: this endpoint creates
-            # the row every other route is checked against, so there is nothing to check it with.
-            # `public-api.test.ts` names these twelve as the only routes allowed to be here.
+            # PUBLIC, as the relay's eleven are: this endpoint creates the row every other route is
+            # checked against, so there is nothing to check it with (`PUBLIC_ROUTES`, `openapi.ts`).
 
   ApplicationsLogGroup:
     Type: AWS::Logs::LogGroup
@@ -718,24 +700,18 @@ Resources:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /admin/users
-            Auth:
-              Authorizer: CognitoJwt
         Approve:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /admin/users/{id}/approve
-            Auth:
-              Authorizer: CognitoJwt
         Reject:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /admin/users/{id}/reject
-            Auth:
-              Authorizer: CognitoJwt
         # An account deleted on request, its rows last (`approve.ts`).
         Delete:
           Type: HttpApi
@@ -743,8 +719,6 @@ Resources:
             ApiId: !Ref PublicApi
             Method: DELETE
             Path: /admin/users/{id}
-            Auth:
-              Authorizer: CognitoJwt
         # A rejected account turned back on (`approve.ts`).
         Enable:
           Type: HttpApi
@@ -752,8 +726,6 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /admin/users/{id}/enable
-            Auth:
-              Authorizer: CognitoJwt
 
   ApproveLogGroup:
     Type: AWS::Logs::LogGroup
@@ -792,7 +764,7 @@ Resources:
               Effect: Allow
               Action: dsql:DbConnectAdmin
               Resource: !GetAtt UserCluster.ResourceArn
-            # The gate asks the pool whether a token with no row still has its identity before an
+            # The gate asks the pool whether a session with no row still has its identity before an
             # open window provisions it, and again after (*Auth model*).
             - Sid: ReadTheCallersIdentity
               Effect: Allow
@@ -809,8 +781,6 @@ Resources:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /admin/archive/diagnosis
-            Auth:
-              Authorizer: CognitoJwt
 
   ArchiveAdminLogGroup:
     Type: AWS::Logs::LogGroup
@@ -851,7 +821,7 @@ Resources:
               Effect: Allow
               Action: dsql:DbConnectAdmin
               Resource: !GetAtt UserCluster.ResourceArn
-            # The gate asks the pool whether a token with no row still has its identity before an
+            # The gate asks the pool whether a session with no row still has its identity before an
             # open window provisions it, and again after (*Auth model*).
             - Sid: ReadTheCallersIdentity
               Effect: Allow
@@ -864,24 +834,18 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /admin/archive/operations
-            Auth:
-              Authorizer: CognitoJwt
         List:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /admin/archive/operations
-            Auth:
-              Authorizer: CognitoJwt
         Read:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /admin/archive/operations/{id}
-            Auth:
-              Authorizer: CognitoJwt
 
   ArchiveOperationsLogGroup:
     Type: AWS::Logs::LogGroup
@@ -1240,7 +1204,7 @@ Resources:
               Effect: Allow
               Action: dsql:DbConnectAdmin
               Resource: !GetAtt UserCluster.ResourceArn
-            # The gate asks the pool whether a token with no row still has its identity before an
+            # The gate asks the pool whether a session with no row still has its identity before an
             # open window provisions it, and again after (*Auth model*).
             - Sid: ReadTheCallersIdentity
               Effect: Allow
@@ -1258,48 +1222,36 @@ Resources:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /view
-            Auth:
-              Authorizer: CognitoJwt
         Series:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /view/series
-            Auth:
-              Authorizer: CognitoJwt
         Balances:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /view/balances
-            Auth:
-              Authorizer: CognitoJwt
         Day:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /view/day
-            Auth:
-              Authorizer: CognitoJwt
         Quotes:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /view/quotes
-            Auth:
-              Authorizer: CognitoJwt
         Instruments:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /view/instruments
-            Auth:
-              Authorizer: CognitoJwt
 
   ViewLogGroup:
     Type: AWS::Logs::LogGroup
@@ -1372,7 +1324,7 @@ Resources:
               Effect: Allow
               Action: dsql:DbConnectAdmin
               Resource: !GetAtt UserCluster.ResourceArn
-            # The gate asks the pool whether a token with no row still has its identity before an
+            # The gate asks the pool whether a session with no row still has its identity before an
             # open window provisions it, and again after (*Auth model*); and `GET /me/account` reads
             # the caller's own user for the providers linked to it and its status, and the factors
             # configured on it for a password of its own. Reads, no write; this function is not in
@@ -1390,16 +1342,12 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /mutations
-            Auth:
-              Authorizer: CognitoJwt
         State:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /state
-            Auth:
-              Authorizer: CognitoJwt
         # The staged import (`imports.ts`), shaped as S3's multipart upload: begin, a part by
         # number, commit, abort.
         ImportBegin:
@@ -1408,32 +1356,24 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /imports
-            Auth:
-              Authorizer: CognitoJwt
         ImportPart:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: PUT
             Path: /imports/{id}/parts/{part}
-            Auth:
-              Authorizer: CognitoJwt
         ImportCommit:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /imports/{id}/commit
-            Auth:
-              Authorizer: CognitoJwt
         ImportAbort:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: DELETE
             Path: /imports/{id}
-            Auth:
-              Authorizer: CognitoJwt
         # The account's settings (`settings.ts`): a merge patch, which moves no `data_version`.
         Settings:
           Type: HttpApi
@@ -1441,8 +1381,6 @@ Resources:
             ApiId: !Ref PublicApi
             Method: PATCH
             Path: /me/settings
-            Auth:
-              Authorizer: CognitoJwt
         # The account's own read (`me.ts`), asked for by the screens that show it.
         Me:
           Type: HttpApi
@@ -1450,8 +1388,6 @@ Resources:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /me
-            Auth:
-              Authorizer: CognitoJwt
         # The profile's fields of it alone (`me.ts`), the same reads behind the same gate.
         MeAccount:
           Type: HttpApi
@@ -1459,8 +1395,6 @@ Resources:
             ApiId: !Ref PublicApi
             Method: GET
             Path: /me/account
-            Auth:
-              Authorizer: CognitoJwt
         # The terms accepted on the step (`accept-terms.ts`), the one route the terms gate leaves open.
         Terms:
           Type: HttpApi
@@ -1468,8 +1402,6 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /me/terms
-            Auth:
-              Authorizer: CognitoJwt
 
   MutationsLogGroup:
     Type: AWS::Logs::LogGroup
@@ -1525,16 +1457,12 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /me/deletion
-            Auth:
-              Authorizer: CognitoJwt
         CancelDeletion:
           Type: HttpApi
           Properties:
             ApiId: !Ref PublicApi
             Method: DELETE
             Path: /me/deletion
-            Auth:
-              Authorizer: CognitoJwt
 
   DeleteAccountLogGroup:
     Type: AWS::Logs::LogGroup

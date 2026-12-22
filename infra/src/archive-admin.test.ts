@@ -5,6 +5,7 @@ import { TERMS_VERSION } from '@quirenote/core/terms';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { userDb } from './__fixtures__/pglite';
+import { crossSite, insertSession, signedIn, signedOut } from './__fixtures__/signed-in';
 import {
   type CaptureClient,
   DIAGNOSIS_ROUTE,
@@ -36,15 +37,14 @@ const DIAGNOSED =
   '"before_capture":"0","publishedDays":"71","gaps":0,"emptyDays":null,"emptyDates":null}],' +
   '"sample":[],"instruments":[],"plans":{"observeNbu":["Seq Scan"]}}';
 
-const token = (sub = ADMIN, email = ADMIN_EMAIL): ApiEvent['requestContext'] => ({
-  authorizer: { jwt: { claims: { token_use: 'id', sub, email } } },
-});
+const token = (sub = ADMIN) => signedIn(sub);
+/** Signed in under `email`, whatever row the account has, or none. */
+const as = async (sub: string, email: string) => {
+  await insertSession(db, { userId: sub, email });
+  return signedIn(sub);
+};
 
-// `null` for no claims at all: a default parameter fires on `undefined`, so that would sign in.
-const read = (context: ApiEvent['requestContext'] | null = token()): ApiEvent => ({
-  routeKey: DIAGNOSIS_ROUTE,
-  ...(context === null ? {} : { requestContext: context }),
-});
+const read = (context = token()): ApiEvent => ({ routeKey: DIAGNOSIS_ROUTE, ...context });
 
 type Invoked = Parameters<CaptureClient['invoke']>[0];
 
@@ -81,6 +81,7 @@ let db: PGlite;
 beforeEach(async () => {
   db = await userDb();
   await db.exec(insert(ADMIN, ADMIN_EMAIL, 'active', 'super_admin'));
+  await insertSession(db, { userId: ADMIN, email: ADMIN_EMAIL });
   vi.stubEnv('CAPTURE_FUNCTION_NAME', CAPTURE);
   vi.stubEnv('OPEN_REGISTRATION', 'false');
 });
@@ -115,7 +116,7 @@ describe('the gate refuses before the capture function is invoked', () => {
       'an ordinary active caller',
       async () => {
         await db.exec(insert(OUTSIDER, OUTSIDER_EMAIL, 'active'));
-        return read(token(OUTSIDER, OUTSIDER_EMAIL));
+        return read(await as(OUTSIDER, OUTSIDER_EMAIL));
       },
       '{"error":"forbidden"}',
     ],
@@ -123,7 +124,7 @@ describe('the gate refuses before the capture function is invoked', () => {
       'a caller whose own row is pending',
       async () => {
         await db.exec(insert(OUTSIDER, OUTSIDER_EMAIL, 'pending'));
-        return read(token(OUTSIDER, OUTSIDER_EMAIL));
+        return read(await as(OUTSIDER, OUTSIDER_EMAIL));
       },
       '{"error":"pending"}',
     ],
@@ -131,7 +132,7 @@ describe('the gate refuses before the capture function is invoked', () => {
       'a caller whose own row was rejected',
       async () => {
         await db.exec(insert(OUTSIDER, OUTSIDER_EMAIL, 'rejected'));
-        return read(token(OUTSIDER, OUTSIDER_EMAIL));
+        return read(await as(OUTSIDER, OUTSIDER_EMAIL));
       },
       '{"error":"rejected"}',
     ],
@@ -143,7 +144,7 @@ describe('the gate refuses before the capture function is invoked', () => {
           `UPDATE app_user SET terms_version = NULL, terms_accepted_at = NULL WHERE user_id = $1`,
           [OUTSIDER],
         );
-        return read(token(OUTSIDER, OUTSIDER_EMAIL));
+        return read(await as(OUTSIDER, OUTSIDER_EMAIL));
       },
       '{"error":"terms"}',
     ],
@@ -156,16 +157,15 @@ describe('the gate refuses before the capture function is invoked', () => {
             WHERE user_id = $1`,
           [OUTSIDER],
         );
-        return read(token(OUTSIDER, OUTSIDER_EMAIL));
+        return read(await as(OUTSIDER, OUTSIDER_EMAIL));
       },
       '{"error":"scheduled","date":"2099-12-31","cancellable":false}',
     ],
     [
       'a caller with no application at all',
-      async () => read(token(OUTSIDER, 'nobody@quirenote.com')),
+      async () => read(await as(OUTSIDER, 'nobody@quirenote.com')),
       '{"error":"no_application"}',
     ],
-    ['an unauthenticated request', async () => read(null), '{"error":"forbidden"}'],
   ];
 
   for (const [who, event, body] of refused) {
@@ -176,6 +176,16 @@ describe('the gate refuses before the capture function is invoked', () => {
       expect(invoked).toEqual([]);
     });
   }
+
+  it.each([
+    ['with no session', signedOut, 401, '{"error":"not_authorized"}'],
+    ['from another site', crossSite, 403, '{"error":"csrf"}'],
+  ] as const)('refuses a request %s', async (_, from, status, body) => {
+    const { capture, invoked } = answering(DIAGNOSED);
+    const res = await diagnosis(db, capture, from(read()));
+    expect([res.statusCode, res.body]).toEqual([status, body]);
+    expect(invoked).toEqual([]);
+  });
 });
 
 describe('a failed invocation answers a declared error', () => {

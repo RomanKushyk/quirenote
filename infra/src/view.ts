@@ -31,11 +31,14 @@ import {
   SCHEDULED,
   TERMS,
   authorize,
+  presentedIn,
   userOnly,
 } from './authorize';
 import { connect, connectAsArchiveReader } from './dsql';
 import {
+  CSRF,
   INTERNAL,
+  NOT_AUTHORIZED,
   PRECONDITION_FAILED,
   type ApiEvent,
   type ApiResult,
@@ -206,6 +209,8 @@ const INVALID_DATE = derived({
 /** What the route can answer, and the only list of it — `openapi.ts` builds the document from here,
  *  and `view.test.ts` proves it against what the route really answers. */
 const READ = [
+  NOT_AUTHORIZED,
+  CSRF,
   PENDING,
   REJECTED,
   NO_APPLICATION,
@@ -565,6 +570,9 @@ async function read(
 const officialRate = createOfficialRate();
 
 export async function handler(event: ApiEvent): Promise<ApiResult | EmptyResult> {
+  const shown = presentedIn(event);
+  if ('statusCode' in shown) return shown;
+
   const user = await connect().catch((err: unknown) => {
     console.error('view connect failed', err);
     return undefined;

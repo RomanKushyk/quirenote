@@ -6,6 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { userDb } from './__fixtures__/pglite';
 import {
+  type Presented,
+  crossSite,
+  insertSession,
+  signedIn,
+  signedOut,
+} from './__fixtures__/signed-in';
+import {
   DEADLINE_SECONDS,
   type ExecutionClient,
   OPERATIONS_ROUTE,
@@ -35,27 +42,27 @@ const OUTSIDER_EMAIL = 'outsider@quirenote.com';
 const OBSERVE = { mode: 'observe', source: 'nbu_fv', from: '2026-01-01', to: '2026-01-31' };
 const IMPORT = { mode: 'importFundHistory', refs: ['inzhur-reit', 'inzhur-energy'] };
 
-const token = (sub = ADMIN, email = ADMIN_EMAIL): ApiEvent['requestContext'] => ({
-  authorizer: { jwt: { claims: { token_use: 'id', sub, email } } },
-});
-type Context = ApiEvent['requestContext'] | null;
-// `null` for no claims at all: a default parameter fires on `undefined`, so that would sign in.
-const as = (context: Context) => (context === null ? {} : { requestContext: context });
+const token = (sub = ADMIN) => signedIn(sub);
+/** Signed in under `email`, whatever row the account has, or none. */
+const as = async (sub: string, email: string) => {
+  await insertSession(db, { userId: sub, email });
+  return signedIn(sub);
+};
 
-const start = (body: unknown, context: Context = token()): ApiEvent => ({
+const start = (body: unknown, context = token()): ApiEvent => ({
   routeKey: START_ROUTE,
   body: typeof body === 'string' ? body : JSON.stringify(body),
-  ...as(context),
+  ...context,
 });
-const list = (query?: Record<string, string>, context: Context = token()): ApiEvent => ({
+const list = (query?: Record<string, string>, context = token()): ApiEvent => ({
   routeKey: OPERATIONS_ROUTE,
   ...(query === undefined ? {} : { queryStringParameters: query }),
-  ...as(context),
+  ...context,
 });
-const readOne = (id: string, context: Context = token()): ApiEvent => ({
+const readOne = (id: string, context = token()): ApiEvent => ({
   routeKey: OPERATION_ROUTE,
   pathParameters: { id },
-  ...as(context),
+  ...context,
 });
 
 type Started = Parameters<ExecutionClient['start']>[0];
@@ -96,6 +103,7 @@ let db: PGlite;
 beforeEach(async () => {
   db = await userDb();
   await db.exec(insert(ADMIN, ADMIN_EMAIL, 'active', 'super_admin'));
+  await insertSession(db, { userId: ADMIN, email: ADMIN_EMAIL });
   vi.stubEnv('STATE_MACHINE_ARN', MACHINE);
   vi.stubEnv('OPEN_REGISTRATION', 'false');
 });
@@ -498,12 +506,12 @@ describe('a body the capture would refuse or misread is refused before anything 
 });
 
 describe('the gate refuses before anything is recorded or started', () => {
-  const callers: [string, () => Promise<Context>, string][] = [
+  const callers: [string, () => Promise<Presented>, string][] = [
     [
       'an ordinary active caller',
       async () => {
         await db.exec(insert(OUTSIDER, OUTSIDER_EMAIL, 'active'));
-        return token(OUTSIDER, OUTSIDER_EMAIL);
+        return await as(OUTSIDER, OUTSIDER_EMAIL);
       },
       '{"error":"forbidden"}',
     ],
@@ -511,7 +519,7 @@ describe('the gate refuses before anything is recorded or started', () => {
       'a caller whose own row is pending',
       async () => {
         await db.exec(insert(OUTSIDER, OUTSIDER_EMAIL, 'pending'));
-        return token(OUTSIDER, OUTSIDER_EMAIL);
+        return await as(OUTSIDER, OUTSIDER_EMAIL);
       },
       '{"error":"pending"}',
     ],
@@ -519,7 +527,7 @@ describe('the gate refuses before anything is recorded or started', () => {
       'a caller whose own row was rejected',
       async () => {
         await db.exec(insert(OUTSIDER, OUTSIDER_EMAIL, 'rejected'));
-        return token(OUTSIDER, OUTSIDER_EMAIL);
+        return await as(OUTSIDER, OUTSIDER_EMAIL);
       },
       '{"error":"rejected"}',
     ],
@@ -531,7 +539,7 @@ describe('the gate refuses before anything is recorded or started', () => {
           `UPDATE app_user SET terms_version = NULL, terms_accepted_at = NULL WHERE user_id = $1`,
           [OUTSIDER],
         );
-        return token(OUTSIDER, OUTSIDER_EMAIL);
+        return await as(OUTSIDER, OUTSIDER_EMAIL);
       },
       '{"error":"terms"}',
     ],
@@ -544,18 +552,17 @@ describe('the gate refuses before anything is recorded or started', () => {
             WHERE user_id = $1`,
           [OUTSIDER],
         );
-        return token(OUTSIDER, OUTSIDER_EMAIL);
+        return await as(OUTSIDER, OUTSIDER_EMAIL);
       },
       '{"error":"scheduled","date":"2099-12-31","cancellable":false}',
     ],
     [
       'a caller with no application at all',
-      async () => token(OUTSIDER, 'nobody@quirenote.com'),
+      async () => await as(OUTSIDER, 'nobody@quirenote.com'),
       '{"error":"no_application"}',
     ],
-    ['an unauthenticated request', async () => null, '{"error":"forbidden"}'],
   ];
-  const routes: [string, (context: Context) => ApiEvent][] = [
+  const routes: [string, (context: Presented) => ApiEvent][] = [
     ['a start', (context) => start(OBSERVE, context)],
     ['the list', (context) => list(undefined, context)],
     ['a read', (context) => readOne('00000000-0000-4000-8000-000000000001', context)],
@@ -571,6 +578,18 @@ describe('the gate refuses before anything is recorded or started', () => {
         expect(started).toEqual([]);
       });
     }
+
+  for (const [route, event] of routes)
+    it.each([
+      ['with no session', signedOut, 401, '{"error":"not_authorized"}'],
+      ['from another site', crossSite, 403, '{"error":"csrf"}'],
+    ] as const)(`refuses ${route} %s`, async (_, from, status, body) => {
+      const { sfn, started } = spy();
+      const res = await operations(db, sfn, from(event(token())));
+      expect([res.statusCode, res.body]).toEqual([status, body]);
+      expect(await rows()).toEqual([]);
+      expect(started).toEqual([]);
+    });
 
   for (const [route, event] of routes)
     it(`answers 500 on ${route} when the gate cannot read the cluster`, async () => {

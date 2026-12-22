@@ -566,10 +566,16 @@ describe('the privacy notice lists every key the app writes to browser storage',
     expect(unnamed).toEqual([]);
   });
 
-  // The relay's cookies are written in another workspace, so they are read off its source by name.
+  // The relay's cookies are written in another workspace, so they are read off its source by name; the
+  // session's is named beside the table it opens, which the API's gate reads it from too.
   it('names every cookie the relay sets', () => {
-    const relay = stripTs(readFileSync(join(REPO, 'infra/src/auth-relay.ts'), 'utf8'), 'relay.ts');
-    const cookies = [...relay.matchAll(/'(__Host-Http-[a-z]+)'/g)].map(([, name]) => name);
+    const cookies = ['auth-relay.ts', 'session.ts'].flatMap((file) =>
+      [
+        ...stripTs(readFileSync(join(REPO, 'infra/src', file), 'utf8'), file).matchAll(
+          /'(__Host-Http-[a-z]+)'/g,
+        ),
+      ].map(([, name]) => name),
+    );
     expect(cookies.sort()).toEqual(LISTED.filter((name) => name.startsWith('__Host-')).sort());
     expect(cookies).toContain('__Host-Http-session');
   });

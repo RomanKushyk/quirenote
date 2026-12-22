@@ -37,12 +37,15 @@ import {
   SCHEDULED,
   TERMS,
   authorize,
+  presentedIn,
   superAdminOnly,
 } from './authorize';
 import { connect } from './dsql';
 import {
+  CSRF,
   INTERNAL,
   INVALID,
+  NOT_AUTHORIZED,
   type ApiEvent,
   type ApiResult,
   type Declared,
@@ -121,7 +124,16 @@ const UNDECIDED = json(409, '{"error":"undecided"}');
 // hold. Its own refusal because the repair is outside this API — the account has to go.
 const UNCLAIMED_IDENTITY = json(409, '{"error":"unclaimed_identity"}');
 
-const GATE = [PENDING, REJECTED_APPLICANT, NO_APPLICATION, FORBIDDEN, TERMS, SCHEDULED] as const;
+const GATE = [
+  NOT_AUTHORIZED,
+  CSRF,
+  PENDING,
+  REJECTED_APPLICANT,
+  NO_APPLICATION,
+  FORBIDDEN,
+  TERMS,
+  SCHEDULED,
+] as const;
 
 /** WHAT EACH ROUTE CAN ANSWER, and the only list of it — `openapi.ts` builds the document from
  *  here, and `openapi.test.ts` catches a constant added above and not added to it. They differ
@@ -616,6 +628,9 @@ const sdk: IdentityClient = {
 };
 
 export async function handler(event: ApiEvent): Promise<ApiResult> {
+  const shown = presentedIn(event);
+  if ('statusCode' in shown) return shown;
+
   // A connection failure answers rather than throws, as the applications endpoint's does.
   const client = await connect().catch((err: unknown) => {
     console.error('approve connect failed', err);

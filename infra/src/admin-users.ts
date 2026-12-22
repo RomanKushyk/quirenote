@@ -3,8 +3,10 @@
 import { FORBIDDEN, NO_APPLICATION, PENDING, REJECTED, SCHEDULED, TERMS } from './authorize';
 import { codeOf } from './dsql';
 import {
+  CSRF,
   INTERNAL,
   INVALID,
+  NOT_AUTHORIZED,
   type ApiEvent,
   type ApiResult,
   type Declared,
@@ -44,6 +46,8 @@ const LISTED = derived({
 export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
   [LIST_ROUTE]: [
     LISTED,
+    NOT_AUTHORIZED,
+    CSRF,
     PENDING,
     REJECTED,
     NO_APPLICATION,

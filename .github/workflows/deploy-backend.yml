@@ -241,6 +241,11 @@ jobs:
             if (typeof a.handler !== 'function') throw new Error('handler missing from approve bundle');
             process.env.USER_POOL_ID = 'eu-north-1_EXAMPLE';
             const ADMIN = '9f1e2d3c-0000-4000-8000-00000000ad11';
+            // What the gate asks of every request: the session's cookie, the app's header and site, and
+            // the account the tab shows.
+            const HEADERS = { 'x-csrf': '1', 'sec-fetch-site': 'same-site', 'account-id': ADMIN };
+            const COOKIES = ['__Host-Http-session=' + 'a'.repeat(43)];
+            const SESSION = { session_email: 'owner@quirenote.com', username: ADMIN, email_verified: true, authenticated_at: new Date(), last_used_at: new Date('2999-01-01') };
             const DEMO = '00000000-0000-4000-8000-00000000de70';
             const calls = [];
             const idp = {
@@ -252,13 +257,14 @@ jobs:
               query: async (text) => ({
                 rows: text.includes('applied_at')
                   ? [{ user_id: DEMO, email: 'demo@quirenote.com', status: 'active', role: 'demo', applied_at: new Date(), decided_at: null }]
-                  : [{ user_id: ADMIN, email: 'owner@quirenote.com', status: 'active', role: role, terms_version: '2026-10-29' }],
+                  : [{ ...SESSION, user_id: ADMIN, email: 'owner@quirenote.com', status: 'active', role: role, terms_version: '2026-10-29' }],
               }),
             });
             const event = {
               routeKey: 'POST /admin/users/{id}/approve',
               pathParameters: { id: DEMO },
-              requestContext: { authorizer: { jwt: { claims: { token_use: 'id', sub: ADMIN, email: 'owner@quirenote.com' } } } },
+              cookies: COOKIES,
+              headers: HEADERS,
             };
             const listing = { ...event, routeKey: 'GET /admin/users', pathParameters: {} };
             Promise.all([
@@ -282,12 +288,18 @@ jobs:
             if (typeof d.handler !== 'function') throw new Error('handler missing from archive-admin bundle');
             process.env.CAPTURE_FUNCTION_NAME = 'quirenote-backend-CaptureFunction-EXAMPLE';
             const ADMIN = '9f1e2d3c-0000-4000-8000-00000000ad11';
+            // What the gate asks of every request: the session's cookie, the app's header and site, and
+            // the account the tab shows.
+            const HEADERS = { 'x-csrf': '1', 'sec-fetch-site': 'same-site', 'account-id': ADMIN };
+            const COOKIES = ['__Host-Http-session=' + 'a'.repeat(43)];
+            const SESSION = { session_email: 'owner@quirenote.com', username: ADMIN, email_verified: true, authenticated_at: new Date(), last_used_at: new Date('2999-01-01') };
             const sent = [];
             const capture = { invoke: async (input) => { sent.push(input); return { Payload: new TextEncoder().encode('{\"mode\":\"diagnose\"}') }; } };
-            const client = (role) => ({ query: async () => ({ rows: [{ user_id: ADMIN, email: 'owner@quirenote.com', status: 'active', role: role, terms_version: '2026-10-29' }] }) });
+            const client = (role) => ({ query: async () => ({ rows: [{ ...SESSION, user_id: ADMIN, email: 'owner@quirenote.com', status: 'active', role: role, terms_version: '2026-10-29' }] }) });
             const event = {
               routeKey: 'GET /admin/archive/diagnosis',
-              requestContext: { authorizer: { jwt: { claims: { token_use: 'id', sub: ADMIN, email: 'owner@quirenote.com' } } } },
+              cookies: COOKIES,
+              headers: HEADERS,
             };
             d.diagnosis(client('user'), capture, event).then((refused) => {
               if (refused.statusCode !== 403 || sent.length) throw new Error('archive-admin bundle invoked the capture for an ordinary user: ' + refused.statusCode);
@@ -304,13 +316,19 @@ jobs:
             const o = require('./archive-operations.js');
             if (typeof o.handler !== 'function') throw new Error('handler missing from archive-operations bundle');
             const ADMIN = '9f1e2d3c-0000-4000-8000-00000000ad11';
+            // What the gate asks of every request: the session's cookie, the app's header and site, and
+            // the account the tab shows.
+            const HEADERS = { 'x-csrf': '1', 'sec-fetch-site': 'same-site', 'account-id': ADMIN };
+            const COOKIES = ['__Host-Http-session=' + 'a'.repeat(43)];
+            const SESSION = { session_email: 'owner@quirenote.com', username: ADMIN, email_verified: true, authenticated_at: new Date(), last_used_at: new Date('2999-01-01') };
             const started = [];
             const sfn = { start: async (input) => { started.push(input); } };
-            const client = (role) => ({ query: async () => ({ rows: [{ user_id: ADMIN, email: 'owner@quirenote.com', status: 'active', role: role, terms_version: '2026-10-29' }] }) });
+            const client = (role) => ({ query: async () => ({ rows: [{ ...SESSION, user_id: ADMIN, email: 'owner@quirenote.com', status: 'active', role: role, terms_version: '2026-10-29' }] }) });
             const event = {
               routeKey: 'POST /admin/archive/operations',
               body: JSON.stringify({ mode: 'importFundHistory', refs: ['inzhur-reit'] }),
-              requestContext: { authorizer: { jwt: { claims: { token_use: 'id', sub: ADMIN, email: 'owner@quirenote.com' } } } },
+              cookies: COOKIES,
+              headers: HEADERS,
             };
             delete process.env.STATE_MACHINE_ARN;
             o.operations(client('user'), sfn, event).then((refused) => {
@@ -478,14 +496,19 @@ jobs:
             if (!/^[0-9a-f]{40}$/.test(id)) throw new Error('no derivation identifier in the view bundle: ' + id);
             const SUB = '9f1e2d3c-0000-4000-8000-0000000000d4';
             const EMAIL = 'owner@quirenote.com';
+            // What the gate asks of every request: the session's cookie, the app's header and site, and
+            // the account the tab shows.
+            const HEADERS = { 'x-csrf': '1', 'sec-fetch-site': 'same-site', 'account-id': SUB };
+            const COOKIES = ['__Host-Http-session=' + 'a'.repeat(43)];
+            const SESSION = { session_email: EMAIL, username: SUB, email_verified: true, authenticated_at: new Date(), last_used_at: new Date('2999-01-01') };
             let opened = 0;
             const deps = (status) => ({
               user: {
                 query: async (text) => ({
                   rows: text.includes('data_version')
                     ? [{ data_version: '0' }]
-                    : text.includes('FROM app_user')
-                      ? [{ user_id: SUB, email: EMAIL, status: status, role: 'user', settings: null, terms_version: '2026-10-29' }]
+                    : /FROM session s\s+LEFT JOIN app_user/.test(text)
+                      ? [{ ...SESSION, user_id: SUB, email: EMAIL, status: status, role: 'user', settings: null, terms_version: '2026-10-29' }]
                       : [],
                 }),
               },
@@ -496,9 +519,9 @@ jobs:
             });
             const event = (headers, routeKey, query) => ({
               routeKey: routeKey || 'GET /view',
-              headers: headers,
+              cookies: COOKIES,
+              headers: { ...HEADERS, ...headers },
               ...(query ? { queryStringParameters: query } : {}),
-              requestContext: { authorizer: { jwt: { claims: { token_use: 'id', sub: SUB, email: EMAIL } } } },
             });
             (async () => {
               const ok = await v.view(deps('active'), event({}));
@@ -545,6 +568,11 @@ jobs:
             if (typeof m.handler !== 'function') throw new Error('handler missing from mutations bundle');
             const SUB = '9f1e2d3c-0000-4000-8000-0000000000d4';
             const EMAIL = 'owner@quirenote.com';
+            // What the gate asks of every request: the session's cookie, the app's header and site, and
+            // the account the tab shows.
+            const HEADERS = { 'x-csrf': '1', 'sec-fetch-site': 'same-site', 'account-id': SUB };
+            const COOKIES = ['__Host-Http-session=' + 'a'.repeat(43)];
+            const SESSION = { session_email: EMAIL, username: SUB, email_verified: true, authenticated_at: new Date(), last_used_at: new Date('2999-01-01') };
             const TOKEN = '00000000-0000-4000-8000-000000000001';
             const sent = [];
             // GRANTING, any other statement answers the row a landed claim reads back, its token
@@ -556,8 +584,8 @@ jobs:
                   return {
                     rows: text.includes('data_version')
                       ? [{ data_version: '0' }]
-                      : text.includes('FROM app_user')
-                        ? [{ user_id: SUB, email: EMAIL, status: status, role: 'user', settings: null, terms_version: '2026-10-29' }]
+                      : /(FROM|JOIN) app_user/.test(text)
+                        ? [{ ...SESSION, user_id: SUB, email: EMAIL, status: status, role: 'user', settings: null, terms_version: '2026-10-29' }]
                         : granting ? [{ token: TOKEN }] : [],
                   };
                 },
@@ -565,13 +593,12 @@ jobs:
               token: () => TOKEN,
               sleep: async () => {},
             });
-            const claims = { authorizer: { jwt: { claims: { token_use: 'id', sub: SUB, email: EMAIL } } } };
-            const read = (headers) => ({ routeKey: 'GET /state', headers: headers, requestContext: claims });
+            const read = (headers) => ({ routeKey: 'GET /state', cookies: COOKIES, headers: { ...HEADERS, ...headers } });
             const write = (headers) => ({
               routeKey: 'POST /mutations',
-              headers: headers,
+              cookies: COOKIES,
+              headers: { ...HEADERS, ...headers },
               body: JSON.stringify({ ops: [{ op: 'dataset.clear' }] }),
-              requestContext: claims,
             });
             (async () => {
               const ok = await m.state(deps('active'), read({}));
@@ -589,7 +616,8 @@ jobs:
                 return { res: res, texts: JSON.stringify(sent.slice(from)) };
               };
               if (typeof m.settings !== 'function') throw new Error('settings missing from mutations bundle');
-              const gated = await sentBy(m.settings, { routeKey: 'PATCH /me/settings', headers: { 'content-type': 'application/json' }, body: '{}', requestContext: claims });
+              const patch = (headers, body) => ({ routeKey: 'PATCH /me/settings', cookies: COOKIES, headers: { ...HEADERS, ...headers }, body: body });
+              const gated = await sentBy(m.settings, patch({ 'content-type': 'application/json' }, '{}'));
               if (gated.res.statusCode !== 415) throw new Error('the gate was not read off a refused settings patch: ' + JSON.stringify(gated.res));
               const key = '00000000-0000-4000-8000-0000000000aa';
               for (const headers of [{ 'idempotency-key': key }, { 'idempotency-key': key, 'if-match': '*' }]) {
@@ -599,7 +627,6 @@ jobs:
               }
               const pending = await m.mutations(deps('pending'), write({}));
               if (pending.statusCode !== 403 || JSON.parse(pending.body).error !== 'pending') throw new Error('a pending caller was admitted');
-              const patch = (headers, body) => ({ routeKey: 'PATCH /me/settings', headers: headers, body: body, requestContext: claims });
               const MERGE = 'application/merge-patch+json';
               const wrongType = await m.settings(deps('active'), patch({ 'content-type': 'application/json' }, '{}'));
               if (wrongType.statusCode !== 415 || wrongType.headers['accept-patch'] !== MERGE) throw new Error('a patch of another type was not refused 415: ' + JSON.stringify(wrongType));
@@ -611,8 +638,8 @@ jobs:
               if (barred.statusCode !== 403 || JSON.parse(barred.body).error !== 'pending') throw new Error('a pending caller patched settings');
               if (sent.some((s) => s.includes('UPDATE app_user SET settings'))) throw new Error('a refused or empty patch wrote the column');
               if (typeof m.me !== 'function') throw new Error('me missing from mutations bundle');
-              const stored = { user: { query: async (text) => ({ rows: text.includes('FROM app_user') ? [{ user_id: SUB, email: EMAIL, status: 'active', role: 'user', settings: JSON.stringify({ period: '3m' }), terms_version: '2026-10-29' }] : [] }) } };
-              const mine = await m.me(stored, { routeKey: 'GET /me', headers: {}, requestContext: claims });
+              const stored = { user: { query: async (text) => ({ rows: /FROM session s\s+LEFT JOIN app_user/.test(text) ? [{ ...SESSION, user_id: SUB, email: EMAIL, status: 'active', role: 'user', settings: JSON.stringify({ period: '3m' }), terms_version: '2026-10-29' }] : [] }) } };
+              const mine = await m.me(stored, { routeKey: 'GET /me', cookies: COOKIES, headers: HEADERS });
               if (mine.statusCode !== 200 || !mine.headers.etag.startsWith('W/')) throw new Error('/me was not served under a weak tag: ' + JSON.stringify(mine));
               const me = JSON.parse(mine.body);
               if (Object.keys(me).join() !== 'userId,email,role,settings') throw new Error('/me keys: ' + Object.keys(me).join());
@@ -629,15 +656,19 @@ jobs:
             process.env.MAIL_FUNCTION_NAME = 'mail';
             const SUB = '9f1e2d3c-0000-4000-8000-0000000000d4';
             const EMAIL = 'owner@quirenote.com';
+            // What the gate asks of every request: the session's cookie, the app's header and site, and
+            // the account the tab shows.
+            const HEADERS = { 'x-csrf': '1', 'sec-fetch-site': 'same-site', 'account-id': SUB };
+            const COOKIES = ['__Host-Http-session=' + 'a'.repeat(43)];
             const NOW = 1790000000;
             const order = [];
-            const deps = (sole) => ({
+            const deps = (sole, authTime) => ({
               user: {
                 query: async (text) => {
                   if (text.includes('AS sole')) return { rows: [{ sole: sole }] };
                   if (/^\s*DELETE FROM app_user/.test(text)) order.push('row');
-                  if (/^\s*SELECT [\s\S]* FROM app_user/.test(text)) {
-                    return { rows: [{ user_id: SUB, email: EMAIL, status: 'active', role: 'user', settings: null, terms_version: '2026-10-29' }] };
+                  if (/FROM session s\s+LEFT JOIN app_user/.test(text)) {
+                    return { rows: [{ session_email: EMAIL, username: EMAIL, email_verified: true, authenticated_at: new Date(authTime * 1000), last_used_at: new Date('2999-01-01'), user_id: SUB, email: EMAIL, status: 'active', role: 'user', settings: null, terms_version: '2026-10-29' }] };
                   }
                   return { rows: [] };
                 },
@@ -651,19 +682,19 @@ jobs:
               now: () => NOW * 1000,
               notifier: { invoke: async (input) => { order.push(JSON.parse(input.Payload).kind); return {}; } },
             });
-            const ask = (authTime) => ({
+            const ask = {
               routeKey: 'POST /me/deletion',
-              headers: { 'content-type': 'application/json' },
+              cookies: COOKIES,
+              headers: { ...HEADERS, 'content-type': 'application/json' },
               body: JSON.stringify({ timing: 'now' }),
-              requestContext: { authorizer: { jwt: { claims: { token_use: 'id', sub: SUB, email: EMAIL, auth_time: String(authTime) } } } },
-            });
+            };
             (async () => {
-              const stale = await d.deleteOwnAccount(deps(false), ask(NOW - 300));
+              const stale = await d.deleteOwnAccount(deps(false, NOW - 300), ask);
               if (stale.statusCode !== 401 || JSON.parse(stale.body).error !== 'insufficient_user_authentication') throw new Error('a sign-in five minutes old was not refused: ' + JSON.stringify(stale));
-              const sole = await d.deleteOwnAccount(deps(true), ask(NOW - 10));
+              const sole = await d.deleteOwnAccount(deps(true, NOW - 10), ask);
               if (sole.statusCode !== 409 || JSON.parse(sole.body).error !== 'sole_super_admin') throw new Error('the only super-admin was not refused: ' + JSON.stringify(sole));
               if (order.length) throw new Error('a refusal reached the pool or the rows: ' + order.join());
-              const done = await d.deleteOwnAccount(deps(false), ask(NOW - 10));
+              const done = await d.deleteOwnAccount(deps(false, NOW - 10), ask);
               if (done.statusCode !== 200 || JSON.parse(done.body).status !== 'deleted') throw new Error('a fresh sign-in did not delete: ' + JSON.stringify(done));
               if (order.join() !== 'signOut,row,deleteUser,row,account-deleted') throw new Error('the steps ran out of order: ' + order.join());
               console.log('deletion bundle loads, refuses a sign-in five minutes old and the only super-admin before anything, and ends the sessions, deletes the row, then the identity, then the rows once more, and asks for the notice last');

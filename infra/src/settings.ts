@@ -26,8 +26,10 @@ import {
   authorize,
 } from './authorize';
 import {
+  CSRF,
   INTERNAL,
   INVALID,
+  NOT_AUTHORIZED,
   TOO_LARGE,
   type ApiEvent,
   type ApiResult,
@@ -79,6 +81,8 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
     TOO_LARGE,
     UNSUPPORTED_MEDIA_TYPE,
     INVALID_SETTINGS,
+    NOT_AUTHORIZED,
+    CSRF,
     PENDING,
     REJECTED,
     NO_APPLICATION,

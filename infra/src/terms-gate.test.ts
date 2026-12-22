@@ -1,4 +1,4 @@
-// Every route behind the authorizer answers `terms` to an active caller whose row holds no terms
+// Every route that asks for a session answers `terms` to an active caller whose row holds no terms
 // version, except the one that records the acceptance and the account's deletion, which waits on no
 // acceptance (*Legal documents*). WRITTEN OUT, and held
 // equal to the template: a route added there fails here until it is placed in one list or the other.
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseDocument } from 'yaml';
 
 import { userDb } from './__fixtures__/pglite';
+import { signedIn } from './__fixtures__/signed-in';
 import { insertUser } from './__fixtures__/user-ledger';
 import { handler as approve } from './approve';
 import { handler as archiveAdmin } from './archive-admin';
@@ -17,6 +18,7 @@ import { handler as deletion } from './deletion';
 import { connect } from './dsql';
 import type { ApiEvent, ApiResult, EmptyResult } from './http';
 import { handler as mutations } from './mutations';
+import { PUBLIC_ROUTES } from './openapi';
 import { handler as view } from './view';
 
 vi.mock('./dsql', async (importOriginal) => ({
@@ -54,7 +56,7 @@ const EXEMPT = ['POST /me/terms', 'POST /me/deletion', 'DELETE /me/deletion'];
 
 type Event = {
   Type?: string;
-  Properties?: { Method?: string; Path?: string; Auth?: { Authorizer?: string } };
+  Properties?: { Method?: string; Path?: string };
 };
 type Resource = { Type: string; Properties?: { Handler?: string; Events?: Record<string, Event> } };
 
@@ -62,17 +64,18 @@ const template = parseDocument(
   readFileSync(new URL('../template-user.yaml', import.meta.url), 'utf8'),
 ).toJS() as { Resources: Record<string, Resource> };
 
-/** Every route behind the JWT authorizer, with the module its function's handler lives in. */
+/** Every route that asks for a session, with the module its function's handler lives in. */
 const gated = Object.values(template.Resources)
   .filter((r) => r.Type === 'AWS::Serverless::Function')
   .flatMap((r) =>
     Object.values(r.Properties?.Events ?? {})
-      .filter((e) => e.Type === 'HttpApi' && e.Properties?.Auth?.Authorizer === 'CognitoJwt')
+      .filter((e) => e.Type === 'HttpApi')
       .map((e) => ({
         key: `${e.Properties?.Method} ${e.Properties?.Path}`,
         module: r.Properties!.Handler!.replace(/\.handler$/, ''),
       })),
-  );
+  )
+  .filter(({ key }) => !PUBLIC_ROUTES.includes(key));
 
 const SUB = '9f1e2d3c-0000-4000-8000-0000000000c7';
 const EMAIL = 'unaccepted@quirenote.com';
@@ -81,13 +84,8 @@ const EMAIL = 'unaccepted@quirenote.com';
 const request = (key: string): ApiEvent => ({
   routeKey: key,
   pathParameters: { id: '9f1e2d3c-0000-4000-8000-0000000000d8', part: '1' },
-  headers: { 'content-type': 'application/json' },
+  ...signedIn(SUB, { 'content-type': 'application/json' }),
   body: '{}',
-  requestContext: {
-    authorizer: {
-      jwt: { claims: { token_use: 'id', sub: SUB, email: EMAIL, email_verified: 'true' } },
-    },
-  },
 });
 
 let db: PGlite;
@@ -119,7 +117,7 @@ const call = async ({ key, module }: { key: string; module: string }) =>
   (await HANDLERS[module](request(key))) as ApiResult;
 
 describe('the terms gate, route by route', () => {
-  it('lists every route the template puts behind the authorizer, once', () => {
+  it('lists every route of the template but the public ones, once', () => {
     expect(gated.map((r) => r.key).sort()).toEqual([...REFUSED, ...EXEMPT].sort());
   });
 

@@ -804,9 +804,8 @@ describe('an answer that is not a success', () => {
   });
 });
 
-// RFC 6750 §3.1: a token the API refused, which the client MAY renew and send again. API Gateway's JWT
-// authorizer gives every plain 401 before any handler runs, so even a call sent once may go again.
-describe('a 401 the authorizer gave', () => {
+// The gate gives every plain 401 before a route does anything, so even a call sent once may go again.
+describe('a 401 the gate gave', () => {
   const RENEWED_TOKEN = jwt({ sub: 'u1', email: ADDRESS, renewed: true });
   const RENEWED: RelayAnswer = {
     kind: 'tokens',

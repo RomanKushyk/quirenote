@@ -7,7 +7,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { insertSessions, u } from './__fixtures__/account-rows';
-import { ceilingClient, refusingCommit, userDb } from './__fixtures__/pglite';
+import { ceilingClient, userDb } from './__fixtures__/pglite';
 import { BATCH_ROWS } from './collect';
 import type { SqlClient } from './migrate';
 import { RETRY_DELAYS_MS } from './provision';
@@ -71,34 +71,6 @@ const rows = async () => (await db.query<Row>('SELECT * FROM "session" ORDER BY 
 const hashes = async () => (await rows()).map((r) => r.id_hash).sort();
 const sessionsOf = async (userId: string) =>
   (await rows()).filter((r) => r.user_id === userId).map((r) => r.id_hash);
-
-/** The cluster, and every statement it was sent, in order. */
-const recording = () => {
-  const sent: string[] = [];
-  const client: SqlClient = {
-    query: (text, values) => {
-      sent.push(text);
-      return db.query(text, values);
-    },
-  };
-  return { client, sent };
-};
-const verb = (text: string) => text.trimStart().split(/\s/, 1)[0].toUpperCase();
-
-/** The cluster, except that each statement matching `match` fails, with `code` when it is given. */
-const refusing = (match: RegExp, code?: string) => {
-  const sent: string[] = [];
-  const client: SqlClient = {
-    query: async <R>(text: string, values?: unknown[]) => {
-      sent.push(text);
-      if (match.test(text)) {
-        throw Object.assign(new Error('the cluster said no'), code === undefined ? {} : { code });
-      }
-      return db.query<R>(text, values) as Promise<{ rows: R[] }>;
-    },
-  };
-  return { client, sent };
-};
 
 beforeEach(async () => {
   db = await userDb();
@@ -364,139 +336,72 @@ describe('ending every session of an account', () => {
   });
 });
 
-// THE ROW IS INSERTED AND THE PRESENTED SESSION DELETED IN ONE TRANSACTION (ASVS 5.0 7.2.4: a new
-// token at re-authentication, "the current session token is terminated"): a browser holds one
-// session, and one that fails to open leaves the one it had.
-describe('opening a session over the one the browser presented', () => {
-  it('ends the presented session as it opens the new one, and no other', async () => {
-    const presented = await openSession(cluster, WHO, NOW);
-    const sibling = await openSession(cluster, WHO, NOW);
-    const other = await openSession(cluster, { ...WHO, userId: BOB, email: BOB_EMAIL }, NOW);
-
-    const id = await openSession(cluster, WHO, NOW + 1_000, presented);
-
-    expect(id).not.toBe(presented);
-    expect(await hashes()).toEqual([hashOf(id), hashOf(sibling), hashOf(other)].sort());
-  });
-
-  it('does the insert and the delete between one BEGIN and one COMMIT', async () => {
-    const presented = await openSession(cluster, WHO, NOW);
-    const { client, sent } = recording();
-
-    await openSession(client, WHO, NOW + 1_000, presented);
-
-    const verbs = sent.map(verb);
-    const [begin, commit] = [verbs.indexOf('BEGIN'), verbs.indexOf('COMMIT')];
-    expect(verbs.filter((v) => v === 'BEGIN')).toHaveLength(1);
-    expect(verbs.filter((v) => v === 'COMMIT')).toHaveLength(1);
-    for (const statement of [/\bINSERT\b/i, /\bDELETE\b/i]) {
-      const at = sent.findIndex((text) => statement.test(text));
-      expect([statement.source, at > begin && at < commit]).toEqual([statement.source, true]);
-    }
-  });
-
-  it('opens a session over an id that holds none, or that is no id', async () => {
-    for (const earlier of [randomBytes(32).toString('base64url'), '', 'x']) {
-      const id = await openSession(cluster, WHO, NOW, earlier);
-      expect(await readSession(cluster, id, NOW)).toBeDefined();
-    }
-    expect(await rows()).toHaveLength(3);
-  });
-
-  // ALL OR NOTHING: a delete that fails takes the insert with it, an insert that fails leaves the delete.
-  for (const [what, match] of [
-    ['the delete', /\bDELETE\b/i],
-    ['the insert', /\bINSERT\b/i],
-  ] as const) {
-    it(`keeps the presented session and adds none when ${what} fails`, async () => {
-      const presented = await openSession(cluster, WHO, NOW);
-      const { client, sent } = refusing(match);
-
-      await expect(openSession(client, WHO, NOW + 1_000, presented)).rejects.toThrow(
-        'the cluster said no',
-      );
-
-      expect(await hashes()).toEqual([hashOf(presented)]);
-      expect(sent.map(verb)).toContain('ROLLBACK');
-      expect(sent.map(verb)).not.toContain('COMMIT');
-    });
-  }
-});
-
-// DSQL REFUSES A CONFLICTING COMMIT WITH `40001` OR `XX000`, and may have committed it all the same.
+// DSQL REFUSES A CONFLICTING WRITE WITH `40001` OR `XX000`, and may have committed it all the same.
 // The retry lands exactly one new row either way: the same id again, over a row that stays.
-describe('a commit the cluster refuses', () => {
+describe('a write the cluster refuses', () => {
+  /** The cluster, refusing the first `times` statements that match with `code`, landed first when
+   *  `lands`. */
+  const conflicting = (code: string, { times = 1, lands = false, match = /\bINSERT\b/i } = {}) => {
+    let writes = 0;
+    const client: SqlClient = {
+      query: async <R>(text: string, values?: unknown[]) => {
+        const refused = match.test(text) && ++writes <= times;
+        const answered =
+          refused && !lands ? undefined : ((await db.query<R>(text, values)) as { rows: R[] });
+        if (answered === undefined || refused) {
+          throw Object.assign(new Error('change conflicts with another transaction'), { code });
+        }
+        return answered;
+      },
+    };
+    return { client, writes: () => writes };
+  };
+
   for (const code of ['40001', 'XX000']) {
     for (const lands of [false, true]) {
       it(`is retried after ${code}, ${lands ? 'which had landed' : 'which had not'}, and lands one row`, async () => {
-        const presented = await openSession(cluster, WHO, NOW);
         const sibling = await openSession(cluster, WHO, NOW);
-        const { client, sent } = refusingCommit(db, code, { lands });
+        const { client, writes } = conflicting(code, { lands });
 
-        const id = await openSession(client, WHO, NOW + 1_000, presented);
+        const id = await openSession(client, WHO, NOW + 1_000);
 
         expect(await hashes()).toEqual([hashOf(id), hashOf(sibling)].sort());
         expect(await readSession(cluster, id, NOW + 1_000)).toBeDefined();
-        const verbs = sent.map(verb);
-        expect(verbs.filter((v) => v === 'BEGIN')).toHaveLength(2);
-        expect(verbs).toContain('ROLLBACK');
+        expect(writes()).toBe(2);
+      });
+
+      // A data call in another tab moves the same row's last use, which is what it conflicts with.
+      it(`ends a session all the same after ${code}, ${lands ? 'which had landed' : 'which had not'}`, async () => {
+        const [id, sibling] = [
+          await openSession(cluster, WHO, NOW),
+          await openSession(cluster, WHO, NOW),
+        ];
+        const { client, writes } = conflicting(code, { lands, match: /\bDELETE\b/i });
+
+        await endSession(client, id);
+
+        expect(await hashes()).toEqual([hashOf(sibling)]);
+        expect(writes()).toBe(2);
       });
     }
   }
 
-  it('is retried when a statement, not the commit, is the one refused', async () => {
-    let refused = false;
-    const client: SqlClient = {
-      query: async <R>(text: string, values?: unknown[]) => {
-        if (/\bINSERT\b/i.test(text) && !refused) {
-          refused = true;
-          throw Object.assign(new Error('change conflicts with another transaction'), {
-            code: '40001',
-          });
-        }
-        return db.query<R>(text, values) as Promise<{ rows: R[] }>;
-      },
-    };
-
-    const id = await openSession(client, WHO, NOW);
-
-    expect(await hashes()).toEqual([hashOf(id)]);
-  });
-
   it('gives up after the delays the other writes take, with nothing written', async () => {
-    const presented = await openSession(cluster, WHO, NOW);
-    const sent: string[] = [];
-    const client: SqlClient = {
-      query: async <R>(text: string, values?: unknown[]) => {
-        sent.push(text);
-        if (text === 'COMMIT') {
-          throw Object.assign(new Error('change conflicts with another transaction (OC000)'), {
-            code: '40001',
-          });
-        }
-        return db.query<R>(text, values) as Promise<{ rows: R[] }>;
-      },
-    };
+    const { client, writes } = conflicting('40001', { times: Infinity });
 
-    await expect(openSession(client, WHO, NOW + 1_000, presented)).rejects.toMatchObject({
-      code: '40001',
-    });
+    await expect(openSession(client, WHO, NOW)).rejects.toMatchObject({ code: '40001' });
 
-    expect(sent.filter((text) => verb(text) === 'BEGIN')).toHaveLength(RETRY_DELAYS_MS.length + 1);
-    expect(await hashes()).toEqual([hashOf(presented)]);
+    expect(writes()).toBe(RETRY_DELAYS_MS.length + 1);
+    expect(await hashes()).toEqual([]);
   });
 
   it('is not retried for any other code', async () => {
-    const presented = await openSession(cluster, WHO, NOW);
-    const { client, sent } = refusingCommit(db, '08006');
+    const { client, writes } = conflicting('08006', { times: Infinity });
 
-    await expect(openSession(client, WHO, NOW + 1_000, presented)).rejects.toMatchObject({
-      code: '08006',
-    });
+    await expect(openSession(client, WHO, NOW)).rejects.toMatchObject({ code: '08006' });
 
-    expect(sent.filter((text) => verb(text) === 'BEGIN')).toHaveLength(1);
-    expect(sent.map(verb)).toContain('ROLLBACK');
-    expect(await hashes()).toEqual([hashOf(presented)]);
+    expect(writes()).toBe(1);
+    expect(await hashes()).toEqual([]);
   });
 });
 

@@ -33,6 +33,7 @@ import {
 } from './__fixtures__/account-rows';
 import { ADDRESS, watchConsole } from './__fixtures__/console';
 import { userDb } from './__fixtures__/pglite';
+import { crossSite, insertSession, signedIn, signedOut } from './__fixtures__/signed-in';
 import { applications } from './applications';
 import {
   APPROVE_ROUTE,
@@ -115,9 +116,12 @@ const SUB = '9f1e2d3c-0000-4000-8000-0000000000d4';
 const EMAIL = 'applicant@quirenote.com';
 const APPLIED = '2026-09-01T10:00:00Z';
 
-const token = (sub = ADMIN, email = ADMIN_EMAIL): ApiEvent['requestContext'] => ({
-  authorizer: { jwt: { claims: { token_use: 'id', sub, email } } },
-});
+const token = (sub = ADMIN) => signedIn(sub);
+/** Signed in under `email`, whatever row the account has, or none. */
+const as = async (sub: string, email: string) => {
+  await insertSession(db, { userId: sub, email });
+  return signedIn(sub);
+};
 
 const call = (
   routeKey: string,
@@ -126,7 +130,7 @@ const call = (
 ): ApiEvent => ({
   routeKey,
   pathParameters: id === undefined ? {} : { id },
-  requestContext: context,
+  ...context,
 });
 
 /**
@@ -297,6 +301,7 @@ const rows = async (email = EMAIL) =>
 beforeEach(async () => {
   db = await userDb();
   await db.exec(insert(ADMIN, ADMIN_EMAIL, 'active', 'super_admin'));
+  await insertSession(db, { userId: ADMIN, email: ADMIN_EMAIL });
   askedFor = [];
   invoked = [];
   vi.stubEnv('USER_POOL_ID', POOL);
@@ -1033,7 +1038,7 @@ describe('rejecting turns the identity off before the row changes', () => {
     const res = await approve(
       db,
       again.idp,
-      call(REJECT_ROUTE, SUB, token(other, 'second@quirenote.com')),
+      call(REJECT_ROUTE, SUB, await as(other, 'second@quirenote.com')),
     );
     expect(res.statusCode).not.toBe(200);
     expect([again.disabled, again.enabled]).toEqual([[], []]);
@@ -1252,7 +1257,7 @@ describe('every admin route reads the caller off the row', () => {
         const res = await approve(
           db,
           idp,
-          call(route, PLACEHOLDER, token(caller, 'someone@quirenote.com')),
+          call(route, PLACEHOLDER, await as(caller, 'someone@quirenote.com')),
         );
         expect(res.statusCode).toBe(403);
         expect([created, disabled]).toEqual([[], []]);
@@ -1260,21 +1265,28 @@ describe('every admin route reads the caller off the row', () => {
       });
     }
 
-    it(`refuses an unauthenticated request on ${route} rather than reaching the handler`, async () => {
-      await db.exec(insert(PLACEHOLDER, EMAIL, 'pending'));
-      const { idp, created, disabled } = spy();
-      const res = await approve(db, idp, { routeKey: route, pathParameters: { id: PLACEHOLDER } });
-      expect(res.statusCode).toBe(403);
-      expect([created, disabled]).toEqual([[], []]);
-    });
+    it.each([
+      ['with no session', signedOut, 401, '{"error":"not_authorized"}'],
+      ['from another site', crossSite, 403, '{"error":"csrf"}'],
+    ] as const)(
+      `refuses a request %s on ${route}, deciding nothing`,
+      async (_, from, status, body) => {
+        await db.exec(insert(PLACEHOLDER, EMAIL, 'pending'));
+        const { idp, created, disabled } = spy();
+        const res = await approve(db, idp, from(call(route)));
+        expect([res.statusCode, res.body]).toEqual([status, body]);
+        expect([created, disabled]).toEqual([[], []]);
+        expect((await rows())[0].status).toBe('pending');
+      },
+    );
   }
 
   const malformed: [string, ApiEvent][] = [
     ['an unknown route', call('POST /admin/users/{id}/promote')],
-    ['no route at all', { pathParameters: { id: PLACEHOLDER }, requestContext: token() }],
+    ['no route at all', { pathParameters: { id: PLACEHOLDER }, ...token() }],
     // NOT `call(APPROVE_ROUTE, undefined)` — a default parameter fires on `undefined`, so that
     // spelling sends the PLACEHOLDER and quietly approves a row instead of being refused.
-    ['no id', { routeKey: APPROVE_ROUTE, pathParameters: {}, requestContext: token() }],
+    ['no id', { routeKey: APPROVE_ROUTE, pathParameters: {}, ...token() }],
     ['an id that is not a uuid', call(APPROVE_ROUTE, 'not-a-uuid')],
   ];
 
@@ -1434,7 +1446,7 @@ describe('every route meets the gate, and reject reads its argument like approve
       const res = await approve(
         db,
         spy().idp,
-        call(route, PLACEHOLDER, token(OUTSIDER, 'outsider@quirenote.com')),
+        call(route, PLACEHOLDER, await as(OUTSIDER, 'outsider@quirenote.com')),
       );
       expect([route, res.statusCode, res.body]).toEqual([route, 403, '{"error":"rejected"}']);
     });
@@ -1443,7 +1455,7 @@ describe('every route meets the gate, and reject reads its argument like approve
       const res = await approve(
         db,
         spy().idp,
-        call(route, PLACEHOLDER, token(OUTSIDER, 'nobody@quirenote.com')),
+        call(route, PLACEHOLDER, await as(OUTSIDER, 'nobody@quirenote.com')),
       );
       expect([route, res.statusCode, res.body]).toEqual([route, 403, '{"error":"no_application"}']);
     });
@@ -1458,7 +1470,7 @@ describe('every route meets the gate, and reject reads its argument like approve
       const res = await approve(
         db,
         idp,
-        call(route, PLACEHOLDER, token(OUTSIDER, 'outsider@quirenote.com')),
+        call(route, PLACEHOLDER, await as(OUTSIDER, 'outsider@quirenote.com')),
       );
       expect([route, res.statusCode, res.body]).toEqual([route, 403, '{"error":"terms"}']);
       expect(created).toEqual([]);
@@ -1475,7 +1487,7 @@ describe('every route meets the gate, and reject reads its argument like approve
       const res = await approve(
         db,
         idp,
-        call(route, PLACEHOLDER, token(OUTSIDER, 'outsider@quirenote.com')),
+        call(route, PLACEHOLDER, await as(OUTSIDER, 'outsider@quirenote.com')),
       );
       expect([route, res.statusCode, res.body]).toEqual([
         route,
@@ -1661,10 +1673,13 @@ describe('a ruling that takes an account away ends every session of it, and nobo
     const [other] = await insertSessions(db, u(7_002), 1, { email: 'someone-else@quirenote.com' });
     return other;
   };
+  /** What is left beside the session of the super-admin who ruled. */
   const left = async () =>
-    (await db.query<{ id_hash: string }>('SELECT id_hash FROM "session"')).rows.map(
-      (row) => row.id_hash,
-    );
+    (
+      await db.query<{ id_hash: string }>('SELECT id_hash FROM "session" WHERE user_id <> $1', [
+        ADMIN,
+      ])
+    ).rows.map((row) => row.id_hash);
 
   it('ends them when a pending application is declined', async () => {
     await db.exec(insert(PLACEHOLDER, EMAIL, 'pending'));

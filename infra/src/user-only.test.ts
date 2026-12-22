@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseDocument } from 'yaml';
 
 import { userDb } from './__fixtures__/pglite';
+import { signedIn } from './__fixtures__/signed-in';
 import { insertUser } from './__fixtures__/user-ledger';
 import { TERMS_ROUTE } from './accept-terms';
 import { connect } from './dsql';
@@ -43,7 +44,7 @@ const HANDLERS: Record<string, (event: ApiEvent) => Promise<ApiResult | EmptyRes
 
 type Event = {
   Type?: string;
-  Properties?: { Method?: string; Path?: string; Auth?: { Authorizer?: string } };
+  Properties?: { Method?: string; Path?: string };
 };
 type Resource = { Type: string; Properties?: { Handler?: string; Events?: Record<string, Event> } };
 
@@ -51,14 +52,14 @@ const template = parseDocument(
   readFileSync(new URL('../template-user.yaml', import.meta.url), 'utf8'),
 ).toJS() as { Resources: Record<string, Resource> };
 
-/** Every route behind the authorizer on the functions above, with the module that serves it. */
+/** Every route of the functions above, none of them public, with the module that serves it. */
 const served = Object.values(template.Resources)
   .filter((r) => r.Type === 'AWS::Serverless::Function')
   .map((r) => ({ r, module: r.Properties?.Handler?.replace(/\.handler$/, '') ?? '' }))
   .filter(({ module }) => module in HANDLERS)
   .flatMap(({ r, module }) =>
     Object.values(r.Properties?.Events ?? {})
-      .filter((e) => e.Type === 'HttpApi' && e.Properties?.Auth?.Authorizer === 'CognitoJwt')
+      .filter((e) => e.Type === 'HttpApi')
       .map((e) => ({ key: `${e.Properties?.Method} ${e.Properties?.Path}`, module })),
   );
 const portfolio = served.filter((r) => !(r.key in ACCOUNT));
@@ -69,16 +70,15 @@ const USER = '9f1e2d3c-0000-4000-8000-0000000000b2';
 const USER_EMAIL = 'user@quirenote.com';
 
 /** A request the route would take, as far as anything ahead of the gate reads it. */
-const request = (key: string, sub: string, email: string): ApiEvent => ({
+const request = (key: string, sub: string): ApiEvent => ({
   routeKey: key,
   pathParameters: { id: '9f1e2d3c-0000-4000-8000-0000000000d8', part: '1' },
-  headers: { 'content-type': 'application/json' },
+  ...signedIn(sub, { 'content-type': 'application/json' }),
   body: '{}',
-  requestContext: { authorizer: { jwt: { claims: { token_use: 'id', sub, email } } } },
 });
 
-const call = async ({ key, module }: { key: string; module: string }, sub: string, email: string) =>
-  (await HANDLERS[module](request(key, sub, email))) as ApiResult;
+const call = async ({ key, module }: { key: string; module: string }, sub: string) =>
+  (await HANDLERS[module](request(key, sub))) as ApiResult;
 
 let db: PGlite;
 
@@ -114,12 +114,12 @@ describe('the portfolio routes refuse the super-admin, route by route', () => {
   for (const route of portfolio) {
     describe(route.key, () => {
       it('answers an active super-admin forbidden', async () => {
-        const res = await call(route, ADMIN, ADMIN_EMAIL);
+        const res = await call(route, ADMIN);
         expect([res.statusCode, res.body]).toEqual([403, '{"error":"forbidden"}']);
       });
 
       it('lets the same request from an active user past the gate', async () => {
-        const res = await call(route, USER, USER_EMAIL);
+        const res = await call(route, USER);
         expect('body' in res ? res.body : undefined).not.toBe('{"error":"forbidden"}');
       });
     });
@@ -128,7 +128,7 @@ describe('the portfolio routes refuse the super-admin, route by route', () => {
   for (const key of Object.keys(ACCOUNT)) {
     it(`lets an active super-admin past the gate on ${key}`, async () => {
       const route = served.find((r) => r.key === key)!;
-      const res = await call(route, ADMIN, ADMIN_EMAIL);
+      const res = await call(route, ADMIN);
       expect('body' in res ? res.body : undefined).not.toBe('{"error":"forbidden"}');
     });
   }

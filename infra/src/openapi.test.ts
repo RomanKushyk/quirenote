@@ -45,7 +45,6 @@ import {
   RESPONSES as ADMIN_RESPONSES,
 } from './approve';
 import {
-  CSRF_HEADER,
   GOOGLE_BEGIN_BODY,
   GOOGLE_BEGIN_ROUTE,
   GOOGLE_COMPLETE_BODY,
@@ -66,7 +65,7 @@ import {
   START_BODY,
   START_ROUTE,
 } from './auth-relay';
-import { INVALID, bodiless, derived } from './http';
+import { CSRF_HEADER, INVALID, bodiless, derived } from './http';
 import {
   ABORT_ROUTE,
   BEGIN_BODY,
@@ -85,7 +84,7 @@ import {
   RESPONSES as MUTATIONS_RESPONSES,
   STATE_ROUTE,
 } from './mutations';
-import { ANSWERS, TAGS, buildSpec, responses, securityOf, servers } from './openapi';
+import { ANSWERS, PUBLIC_ROUTES, TAGS, buildSpec, responses, securityOf, servers } from './openapi';
 import { BODY as SETTINGS_BODY, MERGE_PATCH, RESPONSES as SETTINGS_RESPONSES } from './settings';
 import {
   BALANCES_ROUTE,
@@ -273,6 +272,7 @@ describe('the document is regenerated, never typed', () => {
       './imports',
       './me',
       './mutations',
+      './session',
       './settings',
       './view',
       'node:fs',
@@ -410,6 +410,21 @@ const DECLARED = {
 const ASKING_FOR_THE_HEADER = [
   { name: CSRF_HEADER, in: 'header', required: true, schema: { type: 'string', enum: ['1'] } },
 ];
+const SIGNED_IN = [
+  ...ASKING_FOR_THE_HEADER,
+  {
+    name: 'account-id',
+    in: 'header',
+    required: true,
+    description: 'The account the caller shows, refused when the session is another’s.',
+    schema: { type: 'string', format: 'uuid' },
+  },
+];
+/** A route's own parameters, without the two every signed-in route asks for, held for all at once. */
+const ownOf = <P extends { name: string }>(params: P[] | undefined) => {
+  const own = params?.filter(({ name }) => !SIGNED_IN.some((shared) => shared.name === name));
+  return own?.length ? own : undefined;
+};
 
 describe('each operation publishes its own route’s answers', () => {
   // THE LAST LINK. `approve.test.ts` proves each `RESPONSES` list matches what that route
@@ -547,7 +562,7 @@ describe('every route that is published is proved, by mechanism rather than by h
   });
 });
 
-describe('the routes, the authorizer, and the routes outside it', () => {
+describe('the routes, the session they ask for, and the routes that ask for none', () => {
   const spec = buildSpec();
   const RELAY = [
     START_ROUTE,
@@ -599,15 +614,23 @@ describe('the routes, the authorizer, and the routes outside it', () => {
     );
   });
 
-  it('declares the Cognito authorizer as the only security scheme', () => {
-    expect(Object.keys(spec.components.securitySchemes)).toEqual(['CognitoJwt']);
+  it('declares the session’s cookie as the only security scheme', () => {
+    expect(spec.components.securitySchemes).toEqual({
+      Session: { type: 'apiKey', in: 'cookie', name: '__Host-Http-session' },
+    });
+  });
+
+  // WRITTEN OUT HERE TOO: the document, the walk of the gate and the terms walk all read this list, so
+  // a route added to it by mistake would leave every one of them at once.
+  it('lists the application and the relay’s eleven as the public routes, and nothing else', () => {
+    expect([...PUBLIC_ROUTES].sort()).toEqual([APPLY_ROUTE, ...RELAY].sort());
   });
 
   // THE ASYMMETRY IS THE POINT, AND IT IS STATED RATHER THAN IMPLIED.
   // `POST /applications` creates the very row every other route is checked against, and the
-  // relay is how a token is obtained, so they need nothing — and say so with an EMPTY ARRAY, which
+  // relay is how a session begins, so they need nothing — and say so with an EMPTY ARRAY, which
   // the specification defines as removing the document's default. Omitting the field would
-  // INHERIT that default and publish them as needing the token they exist to hand out.
+  // INHERIT that default and publish them as needing the session they exist to open.
   it('opts the application and relay routes out explicitly, and names the scheme on the admin routes and the read', () => {
     const op = (key: string) => {
       const [method, path] = key.split(' ');
@@ -645,7 +668,7 @@ describe('the routes, the authorizer, and the routes outside it', () => {
       'POST /me/deletion',
       'DELETE /me/deletion',
     ]) {
-      expect([key, op(key).security]).toEqual([key, [{ CognitoJwt: [] }]]);
+      expect([key, op(key).security]).toEqual([key, [{ Session: [] }]]);
     }
   });
 
@@ -653,7 +676,7 @@ describe('the routes, the authorizer, and the routes outside it', () => {
   // incomplete" caveat, which belongs to the root field alone; what the default adds is a
   // posture the DOCUMENT states, rather than one a reader infers from the operations in it.
   it('declares the scheme as the document-level default', () => {
-    expect(spec.security).toEqual([{ CognitoJwt: [] }]);
+    expect(spec.security).toEqual([{ Session: [] }]);
   });
 
   // NO OPERATION LEAVES ITS POSTURE TO THE DEFAULT, read from the COMMITTED JSON rather than
@@ -678,24 +701,31 @@ describe('the routes, the authorizer, and the routes outside it', () => {
     }
   });
 
-  // THE REQUEST HALF OF THE RELAY'S CSRF DEFENCE: a route that refuses every call without a header
-  // publishes that header, or a client generated from the document is refused on every call.
-  it('asks for the custom header on the relay routes, and on no other', () => {
-    for (const key of RELAY) {
-      const [method, path] = key.split(' ');
-      expect([key, spec.paths[path][method.toLowerCase()].parameters]).toEqual([
-        key,
-        ASKING_FOR_THE_HEADER,
-      ]);
+  // THE REQUEST HALF OF THE CSRF DEFENCE: a route that refuses every call without a header publishes
+  // that header, or a client generated from the document is refused on every call. The application,
+  // which reads no cookie, asks for none.
+  it('asks for the custom header on every route that takes a cookie, and for the account past the relay', () => {
+    const asked = Object.entries(spec.paths).flatMap(([path, operations]) =>
+      Object.entries(operations).map(([method, operation]) => ({
+        route: `${method.toUpperCase()} ${path}`,
+        shared: (operation.parameters ?? []).filter(({ name }) =>
+          SIGNED_IN.some((shared) => shared.name === name),
+        ),
+      })),
+    );
+    expect(asked).toHaveLength(39);
+    for (const { route, shared } of asked) {
+      const wanted =
+        route === APPLY_ROUTE ? [] : RELAY.includes(route) ? ASKING_FOR_THE_HEADER : SIGNED_IN;
+      expect([route, shared]).toEqual([route, wanted]);
     }
-    expect(spec.paths['/applications'].post.parameters).toBeUndefined();
   });
 
   // THE READ'S CONDITIONAL HEADERS AND THE CODING IT ACCEPTS, ordinary header parameters: none is
-  // required, and none is the relay's custom header.
+  // required.
   it('publishes the read’s two preconditions and Accept-Encoding as optional headers', () => {
     const [method, path] = VIEW_ROUTE.split(' ');
-    const params = spec.paths[path][method.toLowerCase()].parameters;
+    const params = ownOf(spec.paths[path][method.toLowerCase()].parameters);
     expect(params).toEqual(VIEW_PARAMETERS[VIEW_ROUTE]);
     expect(params?.map((p) => [p.name, p.in, p.required])).toEqual([
       ['If-None-Match', 'header', false],
@@ -708,7 +738,7 @@ describe('the routes, the authorizer, and the routes outside it', () => {
   // default page, no cursor starts at the oldest.
   it('publishes the list’s filter, page size and cursor, none required', () => {
     const [method, path] = LIST_ROUTE.split(' ');
-    const params = spec.paths[path][method.toLowerCase()].parameters;
+    const params = ownOf(spec.paths[path][method.toLowerCase()].parameters);
     expect(params).toEqual(LIST_PARAMETERS[LIST_ROUTE]);
     expect(params?.map((p) => [p.name, p.in, p.required])).toEqual([
       ['status', 'query', false],
@@ -731,7 +761,7 @@ describe('the routes, the authorizer, and the routes outside it', () => {
   it('publishes the write’s key and precondition as required, and the export’s as optional', () => {
     const paramsOf = (route: string) => {
       const [method, path] = route.split(' ');
-      return spec.paths[path][method.toLowerCase()].parameters;
+      return ownOf(spec.paths[path][method.toLowerCase()].parameters);
     };
     expect(paramsOf(MUTATIONS_ROUTE)).toEqual(MUTATIONS_PARAMETERS[MUTATIONS_ROUTE]);
     expect(paramsOf(MUTATIONS_ROUTE)?.map((p) => [p.name, p.required])).toEqual([
@@ -749,7 +779,7 @@ describe('the routes, the authorizer, and the routes outside it', () => {
   it('publishes the import’s path names, the part’s digest and the commit’s precondition', () => {
     const paramsOf = (route: string) => {
       const [method, path] = route.split(' ');
-      return spec.paths[path][method.toLowerCase()].parameters;
+      return ownOf(spec.paths[path][method.toLowerCase()].parameters);
     };
     const path = (name: string) => ({
       name,
@@ -794,13 +824,13 @@ describe('the routes, the authorizer, and the routes outside it', () => {
       ]);
     }
     expect(schema.properties.period.enum).toEqual([...PERIOD_OPTIONS, null]);
-    expect(op.parameters).toBeUndefined();
+    expect(ownOf(op.parameters)).toBeUndefined();
   });
 
   // The account's profile read answers 304 to an unchanged tag, so the document offers the header.
   it('publishes If-None-Match on the account’s profile read', () => {
     const [method, path] = ACCOUNT_ROUTE.split(' ');
-    expect(spec.paths[path][method.toLowerCase()].parameters).toEqual([
+    expect(ownOf(spec.paths[path][method.toLowerCase()].parameters)).toEqual([
       { name: 'If-None-Match', in: 'header', required: false, schema: { type: 'string' } },
     ]);
   });
@@ -811,7 +841,7 @@ describe('the routes, the authorizer, and the routes outside it', () => {
   it('publishes the series’ period, the table’s page and the day’s date as query parameters', () => {
     const paramsOf = (route: string) => {
       const [method, path] = route.split(' ');
-      return spec.paths[path][method.toLowerCase()].parameters;
+      return ownOf(spec.paths[path][method.toLowerCase()].parameters);
     };
     const preconditions = [
       { name: 'If-None-Match', in: 'header', required: false, schema: { type: 'string' } },
@@ -857,12 +887,12 @@ describe('the routes, the authorizer, and the routes outside it', () => {
 
   it('gives the admin routes their path parameter', () => {
     const [, path] = APPROVE_ROUTE.split(' ');
-    const params = spec.paths[path].post.parameters ?? [];
+    const params = ownOf(spec.paths[path].post.parameters);
     expect(params).toEqual([
       { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
     ]);
     const [, operation] = OPERATION_ROUTE.split(' ');
-    expect(spec.paths[operation].get.parameters).toEqual([
+    expect(ownOf(spec.paths[operation].get.parameters)).toEqual([
       { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
     ]);
   });
@@ -870,7 +900,7 @@ describe('the routes, the authorizer, and the routes outside it', () => {
   // The operations list pages as the users list does, newest first; neither is required.
   it('publishes the operations list’s page size and cursor, none required', () => {
     const [method, path] = OPERATIONS_ROUTE.split(' ');
-    const params = spec.paths[path][method.toLowerCase()].parameters;
+    const params = ownOf(spec.paths[path][method.toLowerCase()].parameters);
     expect(params).toEqual(OPERATION_PARAMETERS[OPERATIONS_ROUTE]);
     expect(params?.map((p) => [p.name, p.in, p.required])).toEqual([
       ['limit', 'query', false],
@@ -1047,26 +1077,16 @@ describe('the host derivation refuses what it cannot read', () => {
 });
 
 describe('what an operation says about credentials', () => {
-  // DRIVEN FROM THE FUNCTION, because `buildSpec()` only ever sees the two authorizers this
-  // template writes and the third case is the one that matters.
-  it('names the scheme for a route that names the authorizer', () => {
-    expect(securityOf('CognitoJwt')).toEqual([{ CognitoJwt: [] }]);
-  });
-
   // AN EMPTY ARRAY, not an absent field that would inherit the default. `[{}]` would be
   // a third statement again — credentials optional.
-  it('opts a route with no authorizer out explicitly', () => {
-    expect(securityOf(undefined)).toEqual([]);
+  it('opts a public route out explicitly', () => {
+    expect(securityOf(APPLY_ROUTE)).toEqual([]);
   });
 
-  // AND ANYTHING ELSE RAISES. A second authorizer, or a typo in the first, would otherwise be
-  // published as `security: []` — a positive claim that a stranger may call the route, worse
-  // to get wrong than the absent field it replaced. The template side is held by
-  // `public-api.test.ts`; this is the half that would publish it.
-  it('refuses a route naming an authorizer it does not declare', () => {
-    expect(() => securityOf('CognitoJwtV2')).toThrow(
-      /route names authorizer CognitoJwtV2, and only CognitoJwt is declared/,
-    );
+  // DRIVEN FROM THE FUNCTION, because the template holds no route nobody placed: `security: []` on one
+  // would be a positive claim that a stranger may call it.
+  it('asks for the session on a route nobody listed as public', () => {
+    expect(securityOf('GET /forgotten')).toEqual([{ Session: [] }]);
   });
 });
 

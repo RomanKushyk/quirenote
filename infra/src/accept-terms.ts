@@ -5,8 +5,10 @@ import { TERMS_VERSION } from '@quirenote/core/terms';
 
 import { FORBIDDEN, NO_APPLICATION, PENDING, REJECTED, SCHEDULED, authorize } from './authorize';
 import {
+  CSRF,
   INTERNAL,
   INVALID,
+  NOT_AUTHORIZED,
   TERMS_OUTDATED,
   TOO_LARGE,
   type ApiEvent,
@@ -33,6 +35,8 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
     INVALID,
     TOO_LARGE,
     TERMS_OUTDATED,
+    NOT_AUTHORIZED,
+    CSRF,
     PENDING,
     REJECTED,
     SCHEDULED,

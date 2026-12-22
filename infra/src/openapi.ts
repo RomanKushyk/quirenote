@@ -51,7 +51,7 @@ import {
   START_BODY,
   START_ROUTE,
 } from './auth-relay';
-import { type ApiResult, type Declared, made } from './http';
+import { type ApiResult, CSRF_PARAMETER, type Declared, made } from './http';
 import {
   BEGIN_BODY,
   BEGIN_ROUTE,
@@ -67,11 +67,29 @@ import {
   PARAMETERS as MUTATIONS_PARAMETERS,
   RESPONSES as MUTATIONS_RESPONSES,
 } from './mutations';
+import { SESSION_COOKIE } from './session';
 import { BODY as SETTINGS_BODY, RESPONSES as SETTINGS_RESPONSES, SETTINGS_ROUTE } from './settings';
 import { PARAMETERS as VIEW_PARAMETERS, RESPONSES as VIEW_RESPONSES } from './view';
 
-/** The one security scheme, named as the template names it. */
-const SCHEME = 'CognitoJwt';
+/** The one security scheme: the session's cookie, which `authorize.ts` reads. */
+const SCHEME = 'Session';
+
+/** THE ROUTES A CALLER WITH NO SESSION MAY REACH, WRITTEN OUT: every other one is published as asking
+ *  for it and walked by `session-gate.test.ts`, so a route nobody thought about fails closed. The
+ *  application makes the row the rest are checked against, and the relay is how a session begins. */
+export const PUBLIC_ROUTES: readonly string[] = [APPLY_ROUTE, ...Object.keys(RELAY_RESPONSES)];
+
+/** What the gate asks of every request beside the cookie. */
+const SIGNED_IN = [
+  CSRF_PARAMETER,
+  {
+    name: 'account-id',
+    in: 'header',
+    required: true,
+    description: 'The account the caller shows, refused when the session is another’s.',
+    schema: { type: 'string', format: 'uuid' },
+  },
+];
 
 const PRODUCTION = 'prod';
 
@@ -81,7 +99,7 @@ const HOSTNAME = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 
 type Event = {
   Type?: string;
-  Properties?: { Method?: string; Path?: string; Auth?: { Authorizer?: string } };
+  Properties?: { Method?: string; Path?: string };
 };
 type Resource = { Type: string; Properties?: Record<string, unknown> };
 type Template = {
@@ -202,7 +220,6 @@ const declaredRoutes = (user: Template) =>
           handler: r.Properties?.Handler as string,
           method: (e.Properties?.Method ?? '').toLowerCase(),
           path: e.Properties?.Path ?? '',
-          authorizer: e.Properties?.Auth?.Authorizer,
         })),
     );
 
@@ -272,23 +289,12 @@ const operationId = (method: string, path: string): string =>
     .join('');
 
 /**
- * A route naming THE authorizer requires it; a route naming none gets an EMPTY ARRAY, which the
- * specification defines as removing the document's default — not `[{}]`, which says credentials
- * are optional, a third thing again. A route naming anything else raises.
- *
- * "NAMING NONE IS PUBLIC" IS AN ASSUMPTION, and this function's FAIL-OPEN edge: a route whose
- * `Auth` block was forgotten is indistinguishable here from the sign-up route and is published as
- * callable by a stranger. `public-api.test.ts` is what holds that line.
+ * A public route gets an EMPTY ARRAY, which the specification defines as removing the document's
+ * default — not `[{}]`, which says credentials are optional, a third thing again. Any other route
+ * asks for the session, one not on the list included.
  */
-export const securityOf = (authorizer: string | undefined): Operation['security'] => {
-  if (authorizer === SCHEME) {
-    return [{ [SCHEME]: [] }];
-  }
-  if (authorizer === undefined) {
-    return [];
-  }
-  throw new Error(`route names authorizer ${authorizer}, and only ${SCHEME} is declared`);
-};
+export const securityOf = (route: string): Operation['security'] =>
+  PUBLIC_ROUTES.includes(route) ? [] : [{ [SCHEME]: [] }];
 
 const parameters = (path: string) =>
   [...path.matchAll(/\{([^}]+)\}/g)].map((m) => ({
@@ -378,7 +384,11 @@ export function buildSpec(): OpenApiDocument {
     }
     if (!tags.some((t) => t.name === tag)) tags.push({ name: tag, description: TAGS[tag] });
     // A route's own headers and query parameters follow its path parameters, keyed like the bodies.
-    const params = [...parameters(route.path), ...(PARAMETERS[key] ?? [])];
+    const params = [
+      ...parameters(route.path),
+      ...(PUBLIC_ROUTES.includes(key) ? [] : SIGNED_IN),
+      ...(PARAMETERS[key] ?? []),
+    ];
     paths[route.path] ??= {};
     paths[route.path][route.method] = {
       tags: [tag],
@@ -388,8 +398,8 @@ export function buildSpec(): OpenApiDocument {
       ...(BODIES[key] === undefined ? {} : { requestBody: BODIES[key] }),
       // AN EMPTY ARRAY RATHER THAN AN ABSENT FIELD, and this hazard is FAIL-CLOSED: an operation
       // omitting `security` inherits the document default, so omitting it on the sign-up route
-      // would publish it as needing a token — the one route a caller without one must reach.
-      security: securityOf(route.authorizer),
+      // would publish it as needing a session — the one route a caller without one must reach.
+      security: securityOf(key),
       responses: responses(answers),
     };
   }
@@ -402,9 +412,8 @@ export function buildSpec(): OpenApiDocument {
       description:
         'Derived from infra/template-user.yaml and the handlers’ own response constants ' +
         'by infra/src/openapi.ts. Do not edit: run `pnpm openapi` and commit the result. ' +
-        'These are the HANDLERS’ answers. API Gateway answers ahead of them too and those are ' +
-        'not described here: 401 for a token the JWT authorizer refuses, which is the commonest ' +
-        'admin failure once an access token passes its hour, and 429 from the per-route throttle.',
+        'These are the HANDLERS’ answers. API Gateway answers ahead of them too, and its 429 from ' +
+        'the per-route throttle is not described here.',
     },
     servers: servers(user),
     // THE DEFAULT EVERY OPERATION ABOVE OVERRIDES. It governs nothing, since `securityOf` always
@@ -417,12 +426,10 @@ export function buildSpec(): OpenApiDocument {
     components: {
       securitySchemes: {
         [SCHEME]: {
-          // WHAT THE CALLER ACTUALLY DOES. `oauth2` with an empty `flows` gives Redoc an
-          // Authorize button with nothing behind it, and `x-amazon-apigateway-authtype` is the
-          // REST (v1) extension. Issuer and audience are per-environment intrinsics.
-          type: 'http',
-          scheme: 'bearer',
-          bearerFormat: 'JWT',
+          // OpenAPI 3.0's one form for a cookie. A sign-in through the relay sets it.
+          type: 'apiKey',
+          in: 'cookie',
+          name: SESSION_COOKIE,
         },
       },
     },

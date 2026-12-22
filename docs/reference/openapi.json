@@ -3,7 +3,7 @@
   "info": {
     "title": "Quirenote API",
     "version": "1.0.0",
-    "description": "Derived from infra/template-user.yaml and the handlers’ own response constants by infra/src/openapi.ts. Do not edit: run `pnpm openapi` and commit the result. These are the HANDLERS’ answers. API Gateway answers ahead of them too and those are not described here: 401 for a token the JWT authorizer refuses, which is the commonest admin failure once an access token passes its hour, and 429 from the per-route throttle."
+    "description": "Derived from infra/template-user.yaml and the handlers’ own response constants by infra/src/openapi.ts. Do not edit: run `pnpm openapi` and commit the result. These are the HANDLERS’ answers. API Gateway answers ahead of them too, and its 429 from the per-route throttle is not described here."
   },
   "servers": [
     {
@@ -17,7 +17,7 @@
   ],
   "security": [
     {
-      "CognitoJwt": []
+      "Session": []
     }
   ],
   "tags": [
@@ -179,6 +179,27 @@
         "summary": "GET /admin/users",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "status",
             "in": "query",
             "required": false,
@@ -215,7 +236,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -256,11 +277,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -329,11 +369,32 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -365,11 +426,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -481,11 +561,32 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -517,11 +618,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -628,11 +748,32 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -664,11 +805,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -775,11 +935,32 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -811,11 +992,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -919,9 +1119,32 @@
         ],
         "operationId": "getAdminArchiveDiagnosis",
         "summary": "GET /admin/archive/diagnosis",
+        "parameters": [
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -968,11 +1191,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -1061,6 +1303,29 @@
         ],
         "operationId": "postAdminArchiveOperations",
         "summary": "POST /admin/archive/operations",
+        "parameters": [
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1153,7 +1418,7 @@
         },
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -1205,11 +1470,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -1340,6 +1624,27 @@
         "summary": "GET /admin/archive/operations",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -1362,7 +1667,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -1417,11 +1722,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -1490,11 +1814,32 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -1544,11 +1889,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -3235,6 +3599,27 @@
         "summary": "GET /view",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "If-None-Match",
             "in": "header",
             "required": false,
@@ -3262,7 +3647,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -3358,11 +3743,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -3439,6 +3843,27 @@
         "summary": "GET /view/series",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "period",
             "in": "query",
             "required": true,
@@ -3473,7 +3898,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -3550,11 +3975,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -3631,6 +4075,27 @@
         "summary": "GET /view/balances",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,
@@ -3660,7 +4125,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -3749,11 +4214,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -3830,6 +4314,27 @@
         "summary": "GET /view/day",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "date",
             "in": "query",
             "required": true,
@@ -3858,7 +4363,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -3942,11 +4447,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -4023,6 +4547,27 @@
         "summary": "GET /view/quotes",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "If-None-Match",
             "in": "header",
             "required": false,
@@ -4041,7 +4586,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -4120,11 +4665,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -4201,6 +4765,27 @@
         "summary": "GET /view/instruments",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "If-None-Match",
             "in": "header",
             "required": false,
@@ -4219,7 +4804,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -4287,11 +4872,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -4368,6 +4972,27 @@
         "summary": "POST /mutations",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,
@@ -4431,7 +5056,7 @@
         },
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -4492,11 +5117,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -4656,6 +5300,27 @@
         "summary": "GET /state",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "If-None-Match",
             "in": "header",
             "required": false,
@@ -4674,7 +5339,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -4727,11 +5392,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -4806,6 +5490,29 @@
         ],
         "operationId": "postImports",
         "summary": "POST /imports",
+        "parameters": [
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4846,7 +5553,7 @@
         },
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -4885,11 +5592,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -4983,6 +5709,27 @@
             }
           },
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "Content-Digest",
             "in": "header",
             "required": true,
@@ -5028,7 +5775,7 @@
         },
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -5077,11 +5824,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -5217,6 +5983,27 @@
             }
           },
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": true,
@@ -5227,7 +6014,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -5252,11 +6039,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -5384,22 +6190,62 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
           "204": {
             "description": "Accepted"
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -5474,6 +6320,29 @@
         ],
         "operationId": "patchMeSettings",
         "summary": "PATCH /me/settings",
+        "parameters": [
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5560,7 +6429,7 @@
         },
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -5602,11 +6471,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -5729,6 +6617,27 @@
         "summary": "GET /me",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "If-None-Match",
             "in": "header",
             "required": false,
@@ -5739,7 +6648,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -5799,11 +6708,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -5866,6 +6794,27 @@
         "summary": "GET /me/account",
         "parameters": [
           {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "If-None-Match",
             "in": "header",
             "required": false,
@@ -5876,7 +6825,7 @@
         ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -5936,11 +6885,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -6001,6 +6969,29 @@
         ],
         "operationId": "postMeTerms",
         "summary": "POST /me/terms",
+        "parameters": [
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6025,7 +7016,7 @@
         },
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -6051,11 +7042,30 @@
               }
             }
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -6126,6 +7136,29 @@
         ],
         "operationId": "postMeDeletion",
         "summary": "POST /me/deletion",
+        "parameters": [
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6151,7 +7184,7 @@
         },
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
@@ -6203,6 +7236,11 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  },
                   "insufficient_user_authentication": {
                     "value": {
                       "error": "insufficient_user_authentication"
@@ -6217,6 +7255,11 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -6294,20 +7337,62 @@
         ],
         "operationId": "deleteMeDeletion",
         "summary": "DELETE /me/deletion",
+        "parameters": [
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "account-id",
+            "in": "header",
+            "required": true,
+            "description": "The account the caller shows, refused when the session is another’s.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "security": [
           {
-            "CognitoJwt": []
+            "Session": []
           }
         ],
         "responses": {
           "204": {
             "description": "Accepted"
           },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "Refused",
             "content": {
               "application/json": {
                 "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  },
                   "pending": {
                     "value": {
                       "error": "pending"
@@ -6359,10 +7444,10 @@
   },
   "components": {
     "securitySchemes": {
-      "CognitoJwt": {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "JWT"
+      "Session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-Http-session"
       }
     }
   }

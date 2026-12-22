@@ -65,8 +65,8 @@ export interface Session {
 const LOCK = 'quirenote-auth';
 const EARLY_MS = 60_000;
 
-// READ, NEVER VERIFIED: a claim labels a row or names an account, and the API verifies every token it
-// is sent. The ID token is the client's to read (OIDC Core §2); its payload is base64url JSON.
+// READ, NEVER VERIFIED: a claim labels a row or names an account, and no route of the API takes a
+// token. The ID token is the client's to read (OIDC Core §2); its payload is base64url JSON.
 function claimsOf(idToken: string): Record<string, unknown> {
   try {
     const payload = (idToken.split('.')[1] ?? '').replace(/-/g, '+').replace(/_/g, '/');

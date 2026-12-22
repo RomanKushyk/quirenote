@@ -14,6 +14,7 @@ import type { PriceRow } from '@quirenote/core/valuation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ceilingClient, refusingCommit, userDb } from './__fixtures__/pglite';
+import { crossSite, insertSession, signedIn, signedOut } from './__fixtures__/signed-in';
 import { insertUser, writeLedger } from './__fixtures__/user-ledger';
 import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-user';
 import { connect } from './dsql';
@@ -159,10 +160,6 @@ const deps = (over: Partial<MutationDeps> = {}): MutationDeps => ({
   ...over,
 });
 
-const caller = (sub = SUB, email = EMAIL) => ({
-  authorizer: { jwt: { claims: { token_use: 'id', sub, email } } },
-});
-
 const version = async () =>
   (
     await db.query<{ v: string }>(
@@ -172,13 +169,12 @@ const version = async () =>
   ).rows[0].v;
 const tag = async () => dataTag(SUB, await version());
 
-type Who = { sub?: string; email?: string };
+type Who = { sub?: string };
 
 const beginEvent = (body: string, o: Who = {}): ApiEvent => ({
   routeKey: BEGIN_ROUTE,
-  headers: {},
+  ...signedIn(o.sub ?? SUB),
   body,
-  requestContext: caller(o.sub, o.email),
 });
 type PartOptions = Who & {
   /** The raw body, in place of the part's JSON. */
@@ -193,23 +189,20 @@ const partEvent = (id: string, n: number | string, part: Part, o: PartOptions = 
   return {
     routeKey: PART_ROUTE,
     pathParameters: { id, part: String(n) },
-    headers: digest === null ? {} : { 'content-digest': digest },
+    ...signedIn(o.sub ?? SUB, digest === null ? {} : { 'content-digest': digest }),
     body: o.base64 ? Buffer.from(text, 'utf8').toString('base64') : text,
     isBase64Encoded: o.base64 ?? false,
-    requestContext: caller(o.sub, o.email),
   };
 };
 const commitEvent = (id: string, ifMatch: string | null, o: Who = {}): ApiEvent => ({
   routeKey: COMMIT_ROUTE,
   pathParameters: { id },
-  headers: ifMatch === null ? {} : { 'if-match': ifMatch },
-  requestContext: caller(o.sub, o.email),
+  ...signedIn(o.sub ?? SUB, ifMatch === null ? {} : { 'if-match': ifMatch }),
 });
 const abortEvent = (id: string, o: Who = {}): ApiEvent => ({
   routeKey: ABORT_ROUTE,
   pathParameters: { id },
-  headers: {},
-  requestContext: caller(o.sub, o.email),
+  ...signedIn(o.sub ?? SUB),
 });
 
 const send = async (event: ApiEvent, d = deps()) => record(event, await imports(d, event));
@@ -243,7 +236,7 @@ const importAll = async (parts: Part[], d = deps()) => {
 };
 
 const state = async (): Promise<State> => {
-  const event: ApiEvent = { routeKey: STATE_ROUTE, headers: {}, requestContext: caller() };
+  const event: ApiEvent = { routeKey: STATE_ROUTE, ...signedIn(SUB) };
   const res = (await stateRoute(deps(), event)) as ApiResult;
   expect(res.statusCode).toBe(200);
   return JSON.parse(res.body) as State;
@@ -253,9 +246,8 @@ const state = async (): Promise<State> => {
 const write = async (ops: unknown[], d = deps()) => {
   const event: ApiEvent = {
     routeKey: MUTATIONS_ROUTE,
-    headers: { 'idempotency-key': randomUUID(), 'if-match': await tag() },
+    ...signedIn(SUB, { 'idempotency-key': randomUUID(), 'if-match': await tag() }),
     body: JSON.stringify({ ops }),
-    requestContext: caller(),
   };
   const res = (await mutationsRoute(d, event)) as ApiResult;
   expect([res.statusCode, res.body]).toEqual([200, expect.any(String)]);
@@ -404,13 +396,9 @@ describe('the commit', () => {
   it('is refused 412 under another account’s tag though both versions are equal, and stays open', async () => {
     await insertUser(db, TWIN, TWIN_EMAIL);
     await writeLedger(db, TWIN, { assets: [], transactions: [], userPrices: [] });
-    const theirs = { sub: TWIN, email: TWIN_EMAIL };
+    const theirs = { sub: TWIN };
     const tagOf = async (who: Who = {}) => {
-      const event: ApiEvent = {
-        routeKey: STATE_ROUTE,
-        headers: {},
-        requestContext: caller(who.sub, who.email),
-      };
+      const event: ApiEvent = { routeKey: STATE_ROUTE, ...signedIn(who.sub ?? SUB) };
       return ((await stateRoute(deps(), event)) as ApiResult).headers.etag;
     };
     const versions = await db.query<{ v: string }>(
@@ -491,7 +479,7 @@ describe('an import that does not commit', () => {
     await writeLedger(db, TWIN, { assets: [], transactions: [], userPrices: [] });
     const parts = partsOf(NEW, 15);
     const id = await begin(parts);
-    const theirs = { sub: TWIN, email: TWIN_EMAIL };
+    const theirs = { sub: TWIN };
     expect(answer(await send(partEvent(id, 1, parts[0], theirs)))).toEqual([
       404,
       { error: 'no_such_import' },
@@ -1053,7 +1041,10 @@ describe('an import left idle', () => {
 
 describe('the gate, on every import route', () => {
   // One after another: the routes share one database, and the gate writes.
-  const everyRoute = async (who: Who = {}) => {
+  const everyRoute = async (
+    who: Who = {},
+    from: (event: ApiEvent) => ApiEvent = (event) => event,
+  ) => {
     const id = u(404);
     const out: unknown[] = [];
     for (const event of [
@@ -1062,7 +1053,7 @@ describe('the gate, on every import route', () => {
       commitEvent(id, '"0"', who),
       abortEvent(id, who),
     ]) {
-      out.push(answer(await send(event))[1]);
+      out.push(answer(await send(from(event)))[1]);
     }
     return out;
   };
@@ -1076,9 +1067,8 @@ describe('the gate, on every import route', () => {
   });
 
   it('tells a caller with no row that there is no application', async () => {
-    expect(await everyRoute({ sub: TWIN, email: TWIN_EMAIL })).toEqual(
-      Array(4).fill({ error: 'no_application' }),
-    );
+    await insertSession(db, { userId: TWIN, email: TWIN_EMAIL });
+    expect(await everyRoute({ sub: TWIN })).toEqual(Array(4).fill({ error: 'no_application' }));
   });
 
   it('asks a caller whose row holds no terms version to accept them', async () => {
@@ -1097,9 +1087,13 @@ describe('the gate, on every import route', () => {
 
   it('refuses the demo as a non-caller', async () => {
     await insertUser(db, DEMO_USER_ID, DEMO_USER_EMAIL, 'active', 'demo');
-    expect(await everyRoute({ sub: TWIN, email: DEMO_USER_EMAIL })).toEqual(
-      Array(4).fill({ error: 'forbidden' }),
-    );
+    await insertSession(db, { userId: TWIN, email: DEMO_USER_EMAIL });
+    expect(await everyRoute({ sub: TWIN })).toEqual(Array(4).fill({ error: 'forbidden' }));
+  });
+
+  it('refuses a request with no session, and one from another site', async () => {
+    expect(await everyRoute({}, signedOut)).toEqual(Array(4).fill({ error: 'not_authorized' }));
+    expect(await everyRoute({}, crossSite)).toEqual(Array(4).fill({ error: 'csrf' }));
   });
 
   it('refuses an active super-admin, whose account holds no portfolio, on every route', async () => {

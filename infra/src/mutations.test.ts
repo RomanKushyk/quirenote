@@ -11,6 +11,7 @@ import { snapshotsOfPrices, type PriceRow } from '@quirenote/core/valuation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { refusingCommit, userDb } from './__fixtures__/pglite';
+import { crossSite, insertSession, signedIn, signedOut } from './__fixtures__/signed-in';
 import { insertUser, writeLedger } from './__fixtures__/user-ledger';
 import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-user';
 import { connect } from './dsql';
@@ -113,10 +114,6 @@ const deps = (over: Partial<MutationDeps> = {}): MutationDeps => ({
   ...over,
 });
 
-const caller = (sub = SUB, email = EMAIL) => ({
-  authorizer: { jwt: { claims: { token_use: 'id', sub, email } } },
-});
-
 const version = async () =>
   (
     await db.query<{ v: string }>(
@@ -137,7 +134,6 @@ type Send = {
   base64?: boolean;
   d?: MutationDeps;
   sub?: string;
-  email?: string;
 };
 
 const mutationEvent = async (ops: unknown[] | undefined, o: Send = {}): Promise<ApiEvent> => {
@@ -149,10 +145,9 @@ const mutationEvent = async (ops: unknown[] | undefined, o: Send = {}): Promise<
   const text = o.body ?? JSON.stringify({ ops });
   return {
     routeKey: MUTATIONS_ROUTE,
-    headers,
+    ...signedIn(o.sub ?? SUB, headers),
     body: o.base64 ? Buffer.from(text, 'utf8').toString('base64') : text,
     isBase64Encoded: o.base64 ?? false,
-    requestContext: caller(o.sub, o.email),
   };
 };
 
@@ -161,8 +156,8 @@ const post = async (ops: unknown[] | undefined, o: Send = {}) => {
   return record(event, (await mutationsRoute(o.d ?? deps(), event)) as ApiResult);
 };
 
-const get = async (headers: Record<string, string> = {}, sub = SUB, email = EMAIL, d = deps()) => {
-  const event: ApiEvent = { routeKey: STATE_ROUTE, headers, requestContext: caller(sub, email) };
+const get = async (headers: Record<string, string> = {}, sub = SUB, d = deps()) => {
+  const event: ApiEvent = { routeKey: STATE_ROUTE, ...signedIn(sub, headers) };
   return record(event, await stateRoute(d, event));
 };
 
@@ -796,7 +791,7 @@ describe('the precondition', () => {
       now: () => Date.parse('2026-07-28T09:00:00Z'),
       derivationId: 'derivation-a',
     };
-    const viewEvent: ApiEvent = { routeKey: 'GET /view', headers: {}, requestContext: caller() };
+    const viewEvent: ApiEvent = { routeKey: 'GET /view', ...signedIn(SUB) };
     const read = (await view(viewDeps, viewEvent)) as ApiResult;
     const { etag } = JSON.parse(read.body) as { etag: string };
     const written = await OK([addTx(deposit(1))], { ifMatch: etag });
@@ -810,9 +805,8 @@ describe('the precondition', () => {
   it('refuses another account’s tag 412 though both versions are equal, and changes nothing', async () => {
     await insertUser(db, TWIN, TWIN_EMAIL);
     await writeLedger(db, TWIN, { assets: [], transactions: [], userPrices: [] });
-    const twin = { sub: TWIN, email: TWIN_EMAIL };
-    const read = async (who: { sub?: string; email?: string } = {}) =>
-      (await get({}, who.sub, who.email)) as ApiResult;
+    const twin = { sub: TWIN };
+    const read = async (who: { sub?: string } = {}) => (await get({}, who.sub)) as ApiResult;
     const [mine, theirs] = [(await read()).headers.etag, (await read(twin)).headers.etag];
     const versions = await db.query<{ v: string }>(
       'SELECT DISTINCT data_version::text AS v FROM app_user',
@@ -1368,8 +1362,8 @@ describe('GET /state', () => {
     await insertUser(db, TWIN, TWIN_EMAIL);
     await writeLedger(db, TWIN, { assets: [], transactions: [], userPrices: [] });
     const mine = ((await get()) as ApiResult).headers.etag;
-    const unchanged = await get({ 'if-none-match': mine }, TWIN, TWIN_EMAIL);
-    const matched = await get({ 'if-match': mine }, TWIN, TWIN_EMAIL);
+    const unchanged = await get({ 'if-none-match': mine }, TWIN);
+    const matched = await get({ 'if-match': mine }, TWIN);
     expect([unchanged.statusCode, answer(matched)]).toEqual([
       200,
       [412, { error: 'precondition_failed' }],
@@ -1398,12 +1392,9 @@ describe('the gate', () => {
   });
 
   it('tells a caller with no row that there is no application, on either route', async () => {
-    const mutated = await post([addTx(deposit(1))], {
-      ifMatch: tagAt('0'),
-      sub: TWIN,
-      email: TWIN_EMAIL,
-    });
-    const read = await get({}, TWIN, TWIN_EMAIL);
+    await insertSession(db, { userId: TWIN, email: TWIN_EMAIL });
+    const mutated = await post([addTx(deposit(1))], { ifMatch: tagAt('0'), sub: TWIN });
+    const read = await get({}, TWIN);
     expect([answer(mutated)[1], answer(read)[1]]).toEqual([
       { error: 'no_application' },
       { error: 'no_application' },
@@ -1430,12 +1421,9 @@ describe('the gate', () => {
 
   it('refuses the demo as a non-caller, on either route', async () => {
     await insertUser(db, DEMO_USER_ID, DEMO_USER_EMAIL, 'active', 'demo');
-    const mutated = await post([addTx(deposit(1))], {
-      ifMatch: tagAt('0'),
-      sub: TWIN,
-      email: DEMO_USER_EMAIL,
-    });
-    const read = await get({}, TWIN, DEMO_USER_EMAIL);
+    await insertSession(db, { userId: TWIN, email: DEMO_USER_EMAIL });
+    const mutated = await post([addTx(deposit(1))], { ifMatch: tagAt('0'), sub: TWIN });
+    const read = await get({}, TWIN);
     expect([answer(mutated)[1], answer(read)[1]]).toEqual([
       { error: 'forbidden' },
       { error: 'forbidden' },
@@ -1448,6 +1436,23 @@ describe('the gate', () => {
   });
 });
 
+describe('a request with no session, or not the app’s', () => {
+  it.each([
+    ['with no session', signedOut, 401, 'not_authorized'],
+    ['from another site', crossSite, 403, 'csrf'],
+  ] as const)('is refused %s on either route, changing nothing', async (_, from, status, error) => {
+    const write = from(await mutationEvent([addTx(deposit(1))]));
+    const read = from<ApiEvent>({ routeKey: STATE_ROUTE, ...signedIn(SUB) });
+    const mutated = record(write, await mutationsRoute(deps(), write));
+    const exported = record(read, await stateRoute(deps(), read));
+    expect([answer(mutated), answer(exported)]).toEqual([
+      [status, { error }],
+      [status, { error }],
+    ]);
+    expect([await version(), await keyRows()]).toEqual(['0', 0]);
+  });
+});
+
 describe('a failure answers rather than throws', () => {
   const broken: SqlClient = { query: () => Promise.reject(new Error('the cluster went away')) };
 
@@ -1457,7 +1462,7 @@ describe('a failure answers rather than throws', () => {
       ifMatch: tagAt('0'),
       d: deps({ user: broken }),
     });
-    const read = await get({}, SUB, EMAIL, deps({ user: broken }));
+    const read = await get({}, SUB, deps({ user: broken }));
     expect([answer(mutated), answer(read)]).toEqual([
       [500, { error: 'internal' }],
       [500, { error: 'internal' }],
@@ -1468,7 +1473,7 @@ describe('a failure answers rather than throws', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     for (const event of [
       await mutationEvent([addTx(deposit(1))], { ifMatch: tagAt('0') }),
-      { routeKey: STATE_ROUTE, headers: {}, requestContext: caller() },
+      { routeKey: STATE_ROUTE, ...signedIn(SUB) },
     ]) {
       const res = await rawHandler(event);
       record(event, res);

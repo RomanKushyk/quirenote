@@ -7,6 +7,7 @@ import { TERMS_VERSION } from '@quirenote/core/terms';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { userDb } from './__fixtures__/pglite';
+import { crossSite, insertSession, signedIn, signedOut } from './__fixtures__/signed-in';
 import { insertUser } from './__fixtures__/user-ledger';
 import {
   REQUEST_BODY,
@@ -15,6 +16,7 @@ import {
   acceptTerms,
   type AcceptTermsDeps,
 } from './accept-terms';
+import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-user';
 import { connect } from './dsql';
 import type { ApiEvent, ApiResult, EmptyResult } from './http';
 import type { SqlClient } from './migrate';
@@ -45,13 +47,8 @@ const deps = (over: Partial<AcceptTermsDeps> = {}): AcceptTermsDeps => ({
 
 const event = (body: unknown, raw?: string): ApiEvent => ({
   routeKey: TERMS_ROUTE,
-  headers: { 'content-type': 'application/json' },
+  ...signedIn(SUB, { 'content-type': 'application/json' }),
   body: raw ?? JSON.stringify(body),
-  requestContext: {
-    authorizer: {
-      jwt: { claims: { token_use: 'id', sub: SUB, email: EMAIL, email_verified: 'true' } },
-    },
-  },
 });
 
 const post = async (body: unknown, o: { raw?: string; d?: AcceptTermsDeps } = {}) => {
@@ -193,15 +190,24 @@ describe('the gate', () => {
     ]);
   });
 
-  it('answers a token it cannot read with forbidden', async () => {
-    const e = { ...event({ termsVersion: TERMS_VERSION }), requestContext: {} };
-    const res = record(e, await acceptTerms(deps(), e));
-    expect(answer(res)).toEqual([403, { error: 'forbidden' }]);
+  it('refuses the demo as a non-caller', async () => {
+    await insertUser(db, DEMO_USER_ID, DEMO_USER_EMAIL, 'active', 'demo');
+    await insertSession(db, { userId: SUB, email: DEMO_USER_EMAIL });
+    await db.query('DELETE FROM app_user WHERE user_id = $1', [SUB]);
+    expect(answer(await post({ termsVersion: TERMS_VERSION }))).toEqual([
+      403,
+      { error: 'forbidden' },
+    ]);
   });
 
   it('asks the gate before it reads the body', async () => {
-    const e = { ...event(undefined, 'not json'), requestContext: {} };
-    expect(answer(record(e, await acceptTerms(deps(), e)))).toEqual([403, { error: 'forbidden' }]);
+    const e = event(undefined, 'not json');
+    for (const [asked, refused] of [
+      [signedOut(e), [401, { error: 'not_authorized' }]],
+      [crossSite(e), [403, { error: 'csrf' }]],
+    ] as const) {
+      expect(answer(record(asked, await acceptTerms(deps(), asked)))).toEqual(refused);
+    }
   });
 });
 

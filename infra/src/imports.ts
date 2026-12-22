@@ -25,8 +25,10 @@ import {
 import { IDLE_LIMIT, collect, once } from './collect';
 import { codeOf } from './dsql';
 import {
+  CSRF,
   INTERNAL,
   INVALID,
+  NOT_AUTHORIZED,
   PRECONDITION_FAILED,
   PRECONDITION_REQUIRED,
   TOO_LARGE,
@@ -116,7 +118,7 @@ const MANIFEST_MISMATCH = derived({
   example: { error: 'manifest_mismatch', field: 'part', expected: 2, actual: 3 },
 });
 
-const GATE = [PENDING, REJECTED, NO_APPLICATION, FORBIDDEN, TERMS, SCHEDULED];
+const GATE = [NOT_AUTHORIZED, CSRF, PENDING, REJECTED, NO_APPLICATION, FORBIDDEN, TERMS, SCHEDULED];
 
 /** What each route can answer, and the only list of it, as `mutations.ts`'s is. */
 export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {

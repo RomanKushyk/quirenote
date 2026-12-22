@@ -9,6 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertSessions, u } from './__fixtures__/account-rows';
 import { ADDRESS, watchConsole } from './__fixtures__/console';
 import { userDb } from './__fixtures__/pglite';
+import {
+  type SessionRow,
+  crossSite,
+  insertSession,
+  signedIn,
+  signedOut,
+} from './__fixtures__/signed-in';
 import { insertUser, writeLedger } from './__fixtures__/user-ledger';
 import type { AccountIdentity } from './account-delete';
 import {
@@ -122,26 +129,28 @@ const deps = (over: Partial<DeletionDeps> = {}): DeletionDeps => ({
   ...over,
 });
 
-type Claims = Record<string, unknown>;
-const claims = (over: Claims = {}): Claims => ({
-  token_use: 'id',
-  sub: SUB,
-  email: EMAIL,
-  email_verified: 'true',
-  // As the HTTP API hands a claim on: text.
-  auth_time: String(NOW_S - 30),
-  ...over,
-});
+type Session = Partial<SessionRow>;
+/** The caller's session, written over the one `beforeEach` left. NEVER WRITTEN BY AN ASK THAT NAMES NONE:
+ *  a deletion that lost the caller's own session has to show in the ask that follows it. */
+const signIn = (over: Session = {}) =>
+  insertSession(db, {
+    userId: SUB,
+    email: EMAIL,
+    // The one name `pooled` holds the account under, unless a test is about a second.
+    username: EMAIL,
+    authenticatedAt: NOW_S - 30,
+    ...over,
+  });
 
-const event = (body: unknown, c: Claims = claims(), raw?: string): ApiEvent => ({
+const event = (body: unknown, raw?: string, sub = SUB): ApiEvent => ({
   routeKey: DELETION_ROUTE,
-  headers: { 'content-type': 'application/json' },
+  ...signedIn(sub, { 'content-type': 'application/json' }),
   body: raw ?? JSON.stringify(body),
-  requestContext: { authorizer: { jwt: { claims: c as Record<string, string> } } },
 });
 
-const post = async (body: unknown, o: { c?: Claims; raw?: string; d?: DeletionDeps } = {}) => {
-  const e = event(body, o.c, o.raw);
+const post = async (body: unknown, o: { s?: Session; raw?: string; d?: DeletionDeps } = {}) => {
+  if (o.s) await signIn(o.s);
+  const e = event(body, o.raw, o.s?.userId);
   return record(e, await deleteOwnAccount(o.d ?? deps(), e));
 };
 
@@ -173,7 +182,8 @@ const ledger = {
 
 beforeEach(async () => {
   db = await userDb();
-  await insertUser(db, SUB, EMAIL);
+  await insertUser(db, SUB, EMAIL, 'active', 'user', { session: false });
+  await signIn();
   await writeLedger(db, SUB, ledger);
   pooled = new Set([EMAIL]);
   calls = [];
@@ -206,30 +216,20 @@ describe('deleting your own account', () => {
 
 describe('only behind a sign-in under five minutes old', () => {
   it('takes a sign-in 299 seconds old', async () => {
-    const res = await post(NOW_BODY, { c: claims({ auth_time: String(NOW_S - 299) }) });
+    const res = await post(NOW_BODY, { s: { authenticatedAt: NOW_S - 299 } });
     expect(answer(res)).toEqual([200, { status: 'deleted' }]);
   });
 
   it.each([
-    ['300 seconds old', String(NOW_S - 300)],
-    ['an hour old', String(NOW_S - 3_600)],
-    ['absent', undefined],
-    ['not a number', 'soon'],
-    ['a fraction', `${NOW_S - 10}.5`],
-  ])('refuses one %s, and touches nothing', async (_, authTime) => {
-    const c = claims({ auth_time: authTime });
-    if (authTime === undefined) delete c.auth_time;
-    expect(answer(await post(NOW_BODY, { c }))).toEqual([
+    ['300 seconds old', NOW_S - 300],
+    ['an hour old', NOW_S - 3_600],
+  ])('refuses one %s, and touches nothing', async (_, authenticatedAt) => {
+    expect(answer(await post(NOW_BODY, { s: { authenticatedAt } }))).toEqual([
       401,
       { error: 'insufficient_user_authentication' },
     ]);
     expect(await rowOf()).toHaveLength(1);
     expect(calls).toEqual([]);
-  });
-
-  it('reads the claim as a number too, the form the token itself carries', async () => {
-    const res = await post(NOW_BODY, { c: claims({ auth_time: NOW_S - 10 }) });
-    expect(answer(res)).toEqual([200, { status: 'deleted' }]);
   });
 });
 
@@ -269,10 +269,11 @@ describe('the refusals', () => {
     expect(calls).toEqual([]);
   });
 
-  it('refuses a token that reaches the demo by its address', async () => {
+  it('refuses a session that reaches the demo by its address', async () => {
     await insertUser(db, DEMO_USER_ID, DEMO_USER_EMAIL, 'active', 'demo');
-    const c = claims({ sub: '9f1e2d3c-0000-4000-8000-0000000000d0', email: DEMO_USER_EMAIL });
-    expect(answer(await post(NOW_BODY, { c }))).toEqual([403, { error: 'forbidden' }]);
+    const s = { userId: '9f1e2d3c-0000-4000-8000-0000000000d0', email: DEMO_USER_EMAIL };
+    expect(answer(await post(NOW_BODY, { s }))).toEqual([403, { error: 'forbidden' }]);
+    expect(answer(await cancel({ s }))).toEqual([403, { error: 'forbidden' }]);
     expect(await rowOf(DEMO_USER_EMAIL)).toHaveLength(1);
   });
 
@@ -290,6 +291,26 @@ describe('the refusals', () => {
     expect(answer(await post(NOW_BODY))).toEqual([403, { error }]);
     expect(await rowOf()).toHaveLength(1);
   });
+
+  it.each([
+    ['with no session', signedOut, 401, 'not_authorized'],
+    ['from another site', crossSite, 403, 'csrf'],
+  ] as const)(
+    'refuses either route a request %s, touching nothing',
+    async (_, from, status, error) => {
+      const ask = from(event(NOW_BODY));
+      const undo = from<ApiEvent>({ ...event(undefined), routeKey: CANCEL_ROUTE, body: undefined });
+      expect([
+        answer(record(ask, await deleteOwnAccount(deps(), ask))),
+        answer(record(undo, await cancelDeletion(deps(), undo))),
+      ]).toEqual([
+        [status, { error }],
+        [status, { error }],
+      ]);
+      expect(await rowOf()).toHaveLength(1);
+      expect(calls).toEqual([]);
+    },
+  );
 
   it('answers 500 when the function names no pool', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -318,8 +339,8 @@ describe('the refusals', () => {
 describe("the caller's own pool username", () => {
   it('goes with a row whose address the pool no longer holds', async () => {
     pooled = new Set(['Google_1234567890']);
-    const c = claims({ 'cognito:username': 'Google_1234567890' });
-    expect(answer(await post(NOW_BODY, { c }))).toEqual([200, { status: 'deleted' }]);
+    const s = { username: 'Google_1234567890' };
+    expect(answer(await post(NOW_BODY, { s }))).toEqual([200, { status: 'deleted' }]);
     expect(calls).toContain('signOut Google_1234567890');
     expect(pooled.size).toBe(0);
     expect(await rowOf()).toEqual([]);
@@ -354,42 +375,34 @@ describe('a deletion that stopped after the row, before the identity', () => {
 
   it("reaches the caller's own pool username, which the address does not find", async () => {
     pooled = new Set(['Google_1234567890']);
-    const c = claims({ 'cognito:username': 'Google_1234567890' });
-    expect(answer(await post(NOW_BODY, { c }))).toEqual([200, { status: 'deleted' }]);
+    const s = { username: 'Google_1234567890' };
+    expect(answer(await post(NOW_BODY, { s }))).toEqual([200, { status: 'deleted' }]);
     expect(calls).toContain('signOut Google_1234567890');
     expect(pooled.size).toBe(0);
   });
 
-  it.each([
-    ['unverified', 'false'],
-    ['unasserted', undefined],
-  ])('touches no identity under an address the provider left %s', async (_, verified) => {
-    const c = claims({ email_verified: verified });
-    if (verified === undefined) delete c.email_verified;
-    expect(answer(await post(NOW_BODY, { c }))).toEqual([403, { error: 'forbidden' }]);
+  it('touches no identity under an address the provider left unverified', async () => {
+    const s = { emailVerified: false };
+    expect(answer(await post(NOW_BODY, { s }))).toEqual([403, { error: 'forbidden' }]);
     expect(calls).toEqual([]);
     expect(pooled.size).toBe(1);
   });
 
   it('still asks for a fresh sign-in', async () => {
-    const c = claims({ auth_time: String(NOW_S - 600) });
-    expect((await post(NOW_BODY, { c })).statusCode).toBe(401);
+    const s = { authenticatedAt: NOW_S - 600 };
+    expect((await post(NOW_BODY, { s })).statusCode).toBe(401);
     expect(pooled.size).toBe(1);
   });
 
   // The row, and the settings it held, went with the first try: the language is the default.
-  it('sends account-deleted to the token’s own verified address, in the default language', async () => {
+  it('sends account-deleted to the session’s own verified address, in the default language', async () => {
     expect(answer(await post(NOW_BODY))).toEqual([200, { status: 'deleted' }]);
     expect(sent()).toEqual([deletedNotice('uk')]);
   });
 
-  it.each([
-    ['unverified', 'false'],
-    ['unasserted', undefined],
-  ])('sends no notice under an address the provider left %s', async (_, verified) => {
-    const c = claims({ email_verified: verified });
-    if (verified === undefined) delete c.email_verified;
-    expect((await post(NOW_BODY, { c })).statusCode).toBe(403);
+  it('sends no notice under an address the provider left unverified', async () => {
+    const s = { emailVerified: false };
+    expect((await post(NOW_BODY, { s })).statusCode).toBe(403);
     expect(invoked).toEqual([]);
   });
 });
@@ -414,8 +427,13 @@ const hold = () =>
     new Date(REQUESTED).toISOString(),
   ]);
 
-const cancel = async (o: { c?: Claims; d?: DeletionDeps } = {}) => {
-  const e: ApiEvent = { ...event(undefined, o.c), routeKey: CANCEL_ROUTE, body: undefined };
+const cancel = async (o: { s?: Session; d?: DeletionDeps } = {}) => {
+  if (o.s) await signIn(o.s);
+  const e: ApiEvent = {
+    ...event(undefined, undefined, o.s?.userId),
+    routeKey: CANCEL_ROUTE,
+    body: undefined,
+  };
   return record(e, await cancelDeletion(o.d ?? deps(), e));
 };
 
@@ -442,8 +460,8 @@ describe('scheduling the deletion for 30 days on', () => {
 
   it("ends the caller's own pool username's sessions too", async () => {
     pooled = new Set([EMAIL, 'Google_1234567890']);
-    const c = claims({ 'cognito:username': 'Google_1234567890' });
-    expect((await post(LATER_BODY, { c })).statusCode).toBe(202);
+    const s = { username: 'Google_1234567890' };
+    expect((await post(LATER_BODY, { s })).statusCode).toBe(202);
     expect(calls).toEqual([`signOut ${EMAIL}`, 'signOut Google_1234567890']);
   });
 
@@ -460,8 +478,8 @@ describe('scheduling the deletion for 30 days on', () => {
   });
 
   it('asks for a sign-in under five minutes old, and holds nothing without one', async () => {
-    const c = claims({ auth_time: String(NOW_S - 300) });
-    expect((await post(LATER_BODY, { c })).statusCode).toBe(401);
+    const s = { authenticatedAt: NOW_S - 300 };
+    expect((await post(LATER_BODY, { s })).statusCode).toBe(401);
     expect(await holdOf()).toEqual({ due: null, requested: null });
     expect(calls).toEqual([]);
   });
@@ -538,6 +556,39 @@ describe('a deletion, now or held, ends every session of the account and nobody 
   });
 });
 
+// A sign-in Cognito answered before its sign-out can store its session after the first pass over the rows.
+describe('a session stored while Cognito ends the others', () => {
+  const storing = (): AccountIdentity => ({
+    ...identity,
+    adminUserGlobalSignOut: async (input) => {
+      await insertSessions(db, SUB, 1, { email: EMAIL });
+      return identity.adminUserGlobalSignOut(input);
+    },
+  });
+
+  it.each([
+    ['held', LATER_BODY, 202],
+    ['deleted at once', NOW_BODY, 200],
+  ])('ends with them when the account is %s', async (_, body, status) => {
+    const res = await post(body, { d: deps({ identity: storing() }) });
+    expect(res.statusCode).toBe(status);
+    expect((await db.query('SELECT 1 FROM "session"')).rows).toEqual([]);
+  });
+});
+
+// The caller's own session outlives a failure, or the page that asks again would be signed out.
+describe('a hold the cluster refuses', () => {
+  it('leaves the session it was asked in, and the next ask holds the account', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await insertSessions(db, SUB, 1, { email: EMAIL });
+    const failing = refusing(/SET deletion_due/);
+    expect((await post(LATER_BODY, { d: deps({ user: failing }) })).statusCode).toBe(500);
+    expect((await db.query('SELECT 1 FROM "session"')).rows).toHaveLength(1);
+    expect((await post(LATER_BODY)).statusCode).toBe(202);
+    expect((await db.query('SELECT 1 FROM "session"')).rows).toEqual([]);
+  });
+});
+
 describe('cancelling a scheduled deletion', () => {
   beforeEach(hold);
 
@@ -550,13 +601,13 @@ describe('cancelling a scheduled deletion', () => {
   });
 
   it('takes no sign-in fresher than the one that followed the request', async () => {
-    const c = claims({ auth_time: String(Math.floor(REQUESTED / 1000) + 60) });
-    expect((await cancel({ c })).statusCode).toBe(204);
+    const s = { authenticatedAt: Math.floor(REQUESTED / 1000) + 60 };
+    expect((await cancel({ s })).statusCode).toBe(204);
   });
 
   it('refuses a sign-in made before the request, and the hold stays', async () => {
-    const c = claims({ auth_time: String(Math.floor(REQUESTED / 1000) - 60) });
-    expect(answer(await cancel({ c }))).toEqual([
+    const s = { authenticatedAt: Math.floor(REQUESTED / 1000) - 60 };
+    expect(answer(await cancel({ s }))).toEqual([
       403,
       { error: 'scheduled', date: DUE, cancellable: false },
     ]);
@@ -587,14 +638,6 @@ describe('cancelling a scheduled deletion', () => {
       `UPDATE app_user SET status = 'rejected', deletion_due = NULL, deletion_requested_at = NULL`,
     );
     expect(answer(await cancel())).toEqual([403, { error: 'rejected' }]);
-  });
-
-  it('refuses a token it cannot read, and the hold stays', async () => {
-    expect(answer(await cancel({ c: claims({ token_use: 'access' }) }))).toEqual([
-      403,
-      { error: 'forbidden' },
-    ]);
-    expect((await holdOf()).due).toBe(DUE);
   });
 
   it('answers 500 when the cluster fails, and the hold stays', async () => {
@@ -755,9 +798,9 @@ describe('the notices a deletion queues', () => {
     );
 
     // The row is what the identities were deleted under, and it is gone before the notice is sent.
-    it('mails the address the row holds, which the token’s own may have moved from', async () => {
-      const c = claims({ email: 'moved@quirenote.com' });
-      expect((await post(NOW_BODY, { c })).statusCode).toBe(200);
+    it('mails the address the row holds, which the session’s own may have moved from', async () => {
+      const s = { email: 'moved@quirenote.com' };
+      expect((await post(NOW_BODY, { s })).statusCode).toBe(200);
       expect(sent()).toEqual([deletedNotice('uk')]);
     });
 
@@ -780,8 +823,8 @@ describe('the notices a deletion queues', () => {
       await storeSettings('{"language":"en"}');
       await hold();
       const now = Date.parse('2026-11-29T22:01:00Z');
-      const c = claims({ auth_time: String(now / 1000 - 30), email: 'moved@quirenote.com' });
-      expect((await post(NOW_BODY, { c, d: deps({ now: () => now }) })).statusCode).toBe(200);
+      const s = { authenticatedAt: now / 1000 - 30, email: 'moved@quirenote.com' };
+      expect((await post(NOW_BODY, { s, d: deps({ now: () => now }) })).statusCode).toBe(200);
       expect(await rowOf()).toEqual([]);
       expect(sent()).toEqual([
         { ...deletedNotice('en'), params: { deletedAt: new Date(now).toISOString() } },
@@ -916,7 +959,7 @@ describe('the notices a deletion queues', () => {
 
   // Nothing was written, so nothing is told.
   describe('a refusal or a failure', () => {
-    const stale = () => claims({ auth_time: String(NOW_S - 300) });
+    const stale = { authenticatedAt: NOW_S - 300 };
     const soleSuperAdmin = () => db.query("UPDATE app_user SET role = 'super_admin'");
     const after = async <T>(setup: () => Promise<unknown>, run: () => Promise<T>) => {
       await setup();
@@ -937,8 +980,8 @@ describe('the notices a deletion queues', () => {
     };
 
     it.each([
-      ['a sign-in five minutes old, asked at once', 401, () => post(NOW_BODY, { c: stale() })],
-      ['a sign-in five minutes old, asked 30 days on', 401, () => post(LATER_BODY, { c: stale() })],
+      ['a sign-in five minutes old, asked at once', 401, () => post(NOW_BODY, { s: stale })],
+      ['a sign-in five minutes old, asked 30 days on', 401, () => post(LATER_BODY, { s: stale })],
       [
         'the only super-admin, asked at once',
         409,
@@ -984,8 +1027,7 @@ describe('the notices a deletion queues', () => {
       [
         'a cancel signed in before the request',
         403,
-        () =>
-          after(hold, () => cancel({ c: claims({ auth_time: String(REQUESTED / 1000 - 60) }) })),
+        () => after(hold, () => cancel({ s: { authenticatedAt: REQUESTED / 1000 - 60 } })),
       ],
       [
         'a cancel after the last day',
@@ -1031,7 +1073,8 @@ describe('the function that serves it', () => {
       },
     } as unknown as Awaited<ReturnType<typeof connect>>);
     // Stale, so the answer comes before any call to the pool this test has no client for.
-    const e = event(NOW_BODY, claims({ auth_time: '1' }));
+    await signIn({ authenticatedAt: 1 });
+    const e = event(NOW_BODY);
     expect(record(e, await rawHandler(e)).statusCode).toBe(401);
     expect(ended).toBe(1);
   });

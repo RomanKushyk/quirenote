@@ -8,6 +8,7 @@ import type { Asset, Transaction } from '@quirenote/core/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { userDb } from './__fixtures__/pglite';
+import { crossSite, insertSession, signedIn, signedOut } from './__fixtures__/signed-in';
 import { insertUser, writeLedger } from './__fixtures__/user-ledger';
 import { authorize } from './authorize';
 import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-user';
@@ -99,31 +100,11 @@ const deps = (over: Partial<MeDeps> = {}): MeDeps => ({
   ...over,
 });
 
-/** `username: null` sends a token with no `cognito:username`. */
-type Caller = {
-  route?: string;
-  sub?: string;
-  email?: string;
-  username?: string | null;
-  ifNoneMatch?: string;
-};
-// A local user's pool username is its `sub` here, the pool signing in by address.
+type Caller = { route?: string; sub?: string; ifNoneMatch?: string };
 const event = (o: Caller = {}): ApiEvent => ({
   routeKey: o.route ?? ME_ROUTE,
-  headers: o.ifNoneMatch === undefined ? {} : { 'if-none-match': o.ifNoneMatch },
+  ...signedIn(o.sub ?? SUB, o.ifNoneMatch === undefined ? {} : { 'if-none-match': o.ifNoneMatch }),
   isBase64Encoded: false,
-  requestContext: {
-    authorizer: {
-      jwt: {
-        claims: {
-          token_use: 'id',
-          sub: o.sub ?? SUB,
-          email: o.email ?? EMAIL,
-          ...(o.username === null ? {} : { 'cognito:username': o.username ?? o.sub ?? SUB }),
-        },
-      },
-    },
-  },
 });
 
 /** Each built body beside the declaration it went out under: the proof matches an answer by status,
@@ -244,8 +225,8 @@ describe("GET /me, the caller from the gate's row", () => {
     expect(factorsAsked).toEqual([]);
   });
 
-  it('answers with no pool named and a token that names no pool username', async () => {
-    const res = await read({ username: null }, deps({ userPoolId: undefined }));
+  it('answers with no pool named', async () => {
+    const res = await read({}, deps({ userPoolId: undefined }));
     expect(res.statusCode).toBe(200);
   });
 
@@ -427,16 +408,9 @@ describe('Google linked, from the pool', () => {
   // whose `sub` names no local user.
   it('asks for a profile Google made by its own username, and finds Google linked', async () => {
     attributes.push({ Name: 'identities', Value: linked('Google') });
-    await account({ username: 'Google_1234567890' });
+    await insertSession(db, { userId: SUB, email: EMAIL, username: 'Google_1234567890' });
+    expect(answer(await account())[1]).toMatchObject({ googleLinked: true });
     expect(asked).toEqual([{ UserPoolId: POOL, Username: 'Google_1234567890' }]);
-    expect(answer(await account({ username: 'Google_1234567890' }))[1]).toMatchObject({
-      googleLinked: true,
-    });
-  });
-
-  it('refuses a token that names no pool username, and asks the pool nothing', async () => {
-    expect(answer(await account({ username: null }))).toEqual([403, { error: 'forbidden' }]);
-    expect(asked).toEqual([]);
   });
 
   it('is true when a Google identity is linked to the account', async () => {
@@ -456,7 +430,8 @@ describe('Google linked, from the pool', () => {
 
 describe('a password of its own, from the pool', () => {
   it("asks the pool for the caller's own factors, by its pool username", async () => {
-    await account({ username: 'Google_1234567890' });
+    await insertSession(db, { userId: SUB, email: EMAIL, username: 'Google_1234567890' });
+    await account();
     expect(factorsAsked).toEqual([{ UserPoolId: POOL, Username: 'Google_1234567890' }]);
   });
 
@@ -547,7 +522,8 @@ describe.each([ME_ROUTE, ACCOUNT_ROUTE])('the gate, on %s', (route) => {
   });
 
   it('tells a caller with no row there is no application', async () => {
-    await refuses('no_application', { sub: TWIN, email: TWIN_EMAIL });
+    await insertSession(db, { userId: TWIN, email: TWIN_EMAIL });
+    await refuses('no_application', { sub: TWIN });
   });
 
   it('asks a caller whose row holds no terms version to accept them', async () => {
@@ -568,7 +544,18 @@ describe.each([ME_ROUTE, ACCOUNT_ROUTE])('the gate, on %s', (route) => {
 
   it('refuses the demo as a non-caller', async () => {
     await insertUser(db, DEMO_USER_ID, DEMO_USER_EMAIL, 'active', 'demo');
-    await refuses('forbidden', { sub: TWIN, email: DEMO_USER_EMAIL });
+    await insertSession(db, { userId: TWIN, email: DEMO_USER_EMAIL });
+    await refuses('forbidden', { sub: TWIN });
+  });
+
+  it.each([
+    ['with no session', signedOut, 401, 'not_authorized'],
+    ['from another site', crossSite, 403, 'csrf'],
+  ] as const)('refuses a request %s, asking the pool nothing', async (_, from, status, error) => {
+    const e = from(event({ route }));
+    const res = observe(e, await (route === ACCOUNT_ROUTE ? meAccount : me)(deps(), e));
+    expect(answer(res)).toEqual([status, { error }]);
+    expect(asked).toEqual([]);
   });
 });
 

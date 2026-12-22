@@ -23,6 +23,7 @@ import { asPriceRows, LONG_ROWS } from '@quirenote/core/view/test-ledgers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { userDb } from './__fixtures__/pglite';
+import { crossSite, insertSession, signedIn, signedOut } from './__fixtures__/signed-in';
 import { insertUser, withUuids, writeLedger, type LedgerRows } from './__fixtures__/user-ledger';
 import { deleteAsset } from './asset-delete';
 import { handler as capture } from './capture';
@@ -129,10 +130,9 @@ let rate: StoredRate | undefined;
 let opened: number;
 let ended: number;
 
-const event = (headers: Record<string, string> = {}, sub = SUB, email = EMAIL): ApiEvent => ({
+const event = (headers: Record<string, string> = {}, sub = SUB): ApiEvent => ({
   routeKey: ROUTE,
-  headers,
-  requestContext: { authorizer: { jwt: { claims: { token_use: 'id', sub, email } } } },
+  ...signedIn(sub, headers),
 });
 
 /** A request to one of the six routes, each with a query it accepts unless given one; `null` is
@@ -150,9 +150,8 @@ const on = (
   query: Record<string, string> | null = ACCEPTED[routeKey],
   headers: Record<string, string> = {},
   sub = SUB,
-  email = EMAIL,
 ): ApiEvent => ({
-  ...event(headers, sub, email),
+  ...event(headers, sub),
   routeKey,
   ...(query === null ? {} : { queryStringParameters: query }),
 });
@@ -413,7 +412,7 @@ describe('the read’s validator', () => {
   it('moves with the caller: two people with identical rows never share one', async () => {
     await insertUser(db, TWIN, TWIN_EMAIL);
     await writeLedger(db, TWIN, LEDGER);
-    const [mine, theirs] = [await tagOf(), await tagOf(deps(), event({}, TWIN, TWIN_EMAIL))];
+    const [mine, theirs] = [await tagOf(), await tagOf(deps(), event({}, TWIN))];
     const versions = await db.query<{ v: string }>('SELECT data_version::text AS v FROM app_user');
     expect(versions.rows.map((r) => r.v)).toEqual(['0', '0']);
     expect(theirs).not.toBe(mine);
@@ -453,7 +452,7 @@ describe('the read’s validator', () => {
     await writeLedger(db, TWIN, LEDGER);
     const etagOf = async (e = event()) =>
       (JSON.parse(((await view(deps(), e)) as ApiResult).body) as { etag: string }).etag;
-    const [mine, theirs] = [await etagOf(), await etagOf(event({}, TWIN, TWIN_EMAIL))];
+    const [mine, theirs] = [await etagOf(), await etagOf(event({}, TWIN))];
     const versions = await db.query<{ v: string }>(
       'SELECT DISTINCT data_version::text AS v FROM app_user',
     );
@@ -892,7 +891,8 @@ describe.each(ROUTES)('the gate of %s', (route) => {
   });
 
   it('tells a caller with no row that there is no application', async () => {
-    const res = (await view(deps(), on(route, undefined, {}, TWIN, TWIN_EMAIL))) as ApiResult;
+    await insertSession(db, { userId: TWIN, email: TWIN_EMAIL });
+    const res = (await view(deps(), on(route, undefined, {}, TWIN))) as ApiResult;
     expect([res.statusCode, res.body]).toEqual([403, '{"error":"no_application"}']);
   });
 
@@ -915,8 +915,17 @@ describe.each(ROUTES)('the gate of %s', (route) => {
 
   it('refuses the demo as a non-caller', async () => {
     await insertUser(db, DEMO_USER_ID, DEMO_USER_EMAIL, 'active', 'demo');
-    const res = (await view(deps(), on(route, undefined, {}, TWIN, DEMO_USER_EMAIL))) as ApiResult;
+    await insertSession(db, { userId: TWIN, email: DEMO_USER_EMAIL });
+    const res = (await view(deps(), on(route, undefined, {}, TWIN))) as ApiResult;
     expect([res.statusCode, res.body]).toEqual([403, '{"error":"forbidden"}']);
+  });
+
+  it.each([
+    ['with no session', signedOut, 401, '{"error":"not_authorized"}'],
+    ['from another site', crossSite, 403, '{"error":"csrf"}'],
+  ] as const)('refuses a request %s', async (_, from, status, body) => {
+    const res = (await view(deps(), from(on(route)))) as ApiResult;
+    expect([res.statusCode, res.body]).toEqual([status, body]);
   });
 
   it('refuses an active super-admin, whose account administers and holds no portfolio', async () => {
@@ -1034,9 +1043,7 @@ describe('GET /view/series answers one period’s curve', () => {
   // A ledger held since the January before, so the six windows open on six days.
   const LONG = withUuids(LONG_ROWS);
   const seriesOf = (period: string) =>
-    bodyOf<{ period: string; series: unknown[] }>(
-      on(SERIES_ROUTE, { period }, {}, TWIN, TWIN_EMAIL),
-    );
+    bodyOf<{ period: string; series: unknown[] }>(on(SERIES_ROUTE, { period }, {}, TWIN));
 
   beforeEach(async () => {
     await insertUser(db, TWIN, TWIN_EMAIL);
@@ -1108,8 +1115,7 @@ describe('GET /view/balances answers one page of the table', () => {
 describe('GET /view/day answers a day’s recorded quotes', () => {
   const REIT = LEDGER.assets[SEED_ASSETS.findIndex((a) => a.id === 'reit')].id;
   const STAMP = '2026-07-20T10:15:30';
-  const dayOf = (date: string, sub = SUB, email = EMAIL) =>
-    bodyOf<DayQuotes>(on(DAY_ROUTE, { date }, {}, sub, email));
+  const dayOf = (date: string, sub = SUB) => bodyOf<DayQuotes>(on(DAY_ROUTE, { date }, {}, sub));
 
   // The fixture stamps every price with the clock; the stamp is a fact of the answer, so pin it.
   beforeEach(async () => {
@@ -1159,7 +1165,7 @@ describe('GET /view/day answers a day’s recorded quotes', () => {
 
   it('answers a ledger with no row, without a quote or a stamp', async () => {
     await insertUser(db, TWIN, TWIN_EMAIL);
-    expect(await dayOf('2026-07-27', TWIN, TWIN_EMAIL)).toEqual({
+    expect(await dayOf('2026-07-27', TWIN)).toEqual({
       date: '2026-07-27',
       quotes: {},
       previous: {},
@@ -1257,7 +1263,7 @@ describe('GET /view/day answers a day’s recorded quotes', () => {
       const twinsDay = async (date: string) => {
         opened = 0;
         ended = 0;
-        return dayOf(date, TWIN, TWIN_EMAIL);
+        return dayOf(date, TWIN);
       };
       const writeTwin = async (transactions: Transaction[]) => {
         await insertUser(db, TWIN, TWIN_EMAIL);
@@ -1547,9 +1553,8 @@ describe('a day that values nothing ends no window', () => {
 
     const res = await mutations(writer(), {
       routeKey: MUTATIONS_ROUTE,
-      headers: { 'idempotency-key': randomUUID(), 'if-match': before.etag },
+      ...signedIn(SUB, { 'idempotency-key': randomUUID(), 'if-match': before.etag }),
       body: JSON.stringify({ ops: [{ op: 'asset.delete', id: REIT }] }),
-      requestContext: event().requestContext,
     });
     expect(res.statusCode).toBe(200);
 
@@ -1576,12 +1581,10 @@ describe('a day that values nothing ends no window', () => {
     });
     if (!plan.ok) throw new Error(JSON.stringify(plan.issues));
 
-    const requestContext = event().requestContext;
     const begun = (await imports(writer(), {
       routeKey: BEGIN_ROUTE,
-      headers: {},
+      ...signedIn(SUB),
       body: JSON.stringify(plan.manifest),
-      requestContext,
     })) as ApiResult;
     expect(begun.statusCode).toBe(201);
     const { id } = JSON.parse(begun.body) as { id: string };
@@ -1589,17 +1592,15 @@ describe('a day that values nothing ends no window', () => {
       const staged = await imports(writer(), {
         routeKey: PART_ROUTE,
         pathParameters: { id, part: String(part.number) },
-        headers: { 'content-digest': `sha-256=:${part.digest}:` },
+        ...signedIn(SUB, { 'content-digest': `sha-256=:${part.digest}:` }),
         body: part.body,
-        requestContext,
       });
       expect(staged.statusCode).toBe(200);
     }
     const committed = await imports(writer(), {
       routeKey: COMMIT_ROUTE,
       pathParameters: { id },
-      headers: { 'if-match': before.etag },
-      requestContext,
+      ...signedIn(SUB, { 'if-match': before.etag }),
     });
     expect(committed.statusCode).toBe(200);
     const stored = await db.query<{ n: number }>(

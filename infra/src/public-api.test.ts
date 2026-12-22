@@ -17,7 +17,6 @@ import {
   START_ROUTE as OPERATION_START_ROUTE,
 } from './archive-operations';
 import {
-  CSRF_HEADER,
   GOOGLE_BEGIN_ROUTE,
   GOOGLE_COMPLETE_ROUTE,
   PASSKEY_COMPLETE_ROUTE,
@@ -33,6 +32,7 @@ import {
 import { ANSWER_MS, SECRET_MS } from './bot-check';
 import { CANCEL_ROUTE, DELETION_ROUTE } from './deletion';
 import { envVars, grantAt, intrinsicAt, tagAt } from './template-intrinsic';
+import { CSRF_HEADER } from './http';
 import { ABORT_ROUTE, BEGIN_ROUTE, COMMIT_ROUTE, PART_ROUTE } from './imports';
 import { ME_ROUTE } from './me';
 import { MUTATIONS_ROUTE, STATE_ROUTE } from './mutations';
@@ -63,16 +63,15 @@ const user = doc.toJS() as Template;
 const props = (id: string) => user.Resources[id]?.Properties ?? {};
 
 const ROUTE = 'POST /applications';
-const AUTHORIZER = 'CognitoJwt';
 const DEV_API = 'api.dev.quirenote.com';
 const PROD_API = 'api.quirenote.com';
 
 type Event = {
   Type?: string;
-  Properties?: { ApiId?: string; Method?: string; Path?: string; Auth?: { Authorizer?: string } };
+  Properties?: { ApiId?: string; Method?: string; Path?: string; Auth?: unknown };
 };
 
-/** Every HttpApi route the template declares, as `<function> <METHOD> <path>` plus its authorizer. */
+/** Every HttpApi route the template declares, as `<function> <METHOD> <path>` plus its `Auth`. */
 const declaredRoutes = () =>
   Object.entries(user.Resources)
     .filter(([, r]) => r.Type === 'AWS::Serverless::Function')
@@ -83,7 +82,7 @@ const declaredRoutes = () =>
           fn: id,
           api: e.Properties?.ApiId,
           key: `${e.Properties?.Method} ${e.Properties?.Path}`,
-          authorizer: e.Properties?.Auth?.Authorizer,
+          auth: e.Properties?.Auth,
         })),
     );
 
@@ -108,13 +107,6 @@ describe('the application route, on a domain the stack cannot finish', () => {
     expect(Object.values(events)[0].Properties?.ApiId).toBe('PublicApi');
     expect(props('ApplicationsFunction').Handler).toBe('applications.handler');
   });
-
-  // No authorizer in front of this route, deliberately: the sign-up application exists to create
-  // the very row the others are checked against. [*Auth model*]
-  it('puts no authorizer in front of the application', () => {
-    const [submit] = declaredRoutes().filter((r) => r.key === ROUTE);
-    expect(submit.authorizer).toBeUndefined();
-  });
 });
 
 // The SPA is the only client and deploys from the same commit, so a breaking change is a deploy,
@@ -127,75 +119,21 @@ describe('the paths carry no version', () => {
   });
 });
 
-describe('every other route is behind the pool, and the pool is the only issuer', () => {
-  const auth = props('PublicApi').Auth as {
-    Authorizers?: Record<string, Record<string, unknown>>;
-    DefaultAuthorizer?: string;
-  };
-
-  // One authorizer, native, no Lambda in the path: a second would be a second answer to which pool
-  // a token may come from. [*Auth model*]
-  //
-  // AND NO `DefaultAuthorizer`, a decision rather than an oversight: SAM renders a route opted out
-  // of a default against a scheme it never declares, and `FailOnWarnings: true` rolls the stack
-  // back on a warning. The guarantee it was wanted for is the next test, which runs in this same
-  // workflow BEFORE the deploy step.
-  it('declares one JWT authorizer and no default', () => {
-    expect(Object.keys(auth?.Authorizers ?? {})).toEqual([AUTHORIZER]);
-    expect(auth?.DefaultAuthorizer).toBeUndefined();
-    expect(source).not.toMatch(/Authorizer:\s*NONE/);
+describe('the handlers alone decide who is calling', () => {
+  // A NATIVE AUTHORIZER PROVES A TOKEN AND NOTHING SINCE, so an ended session would pass one for the
+  // rest of its token's hour. What each route asks for is `session-gate.test.ts`'s. [*Auth model*]
+  it('puts no authorizer on the API or on any route', () => {
+    expect(props('PublicApi')).not.toHaveProperty('Auth');
+    expect(declaredRoutes().filter((r) => r.auth !== undefined)).toEqual([]);
+    expect(source).not.toMatch(/Authorizer:/);
   });
 
-  it('trusts this environment’s own pool and this environment’s own client', () => {
-    const jwt = auth.Authorizers?.[AUTHORIZER].JwtConfiguration as { audience?: string[] };
-    expect(jwt?.audience).toEqual(['UserPoolClient']);
-    // Both are INTRINSICS, tag and value: a pool id spelled out would pin one environment's pool
-    // into both stacks, and `toJS()` reads that as the same string.
-    const jwtPath = ['Resources', 'PublicApi', 'Properties', 'Auth', 'Authorizers', AUTHORIZER];
-    expect(intrinsicAt(doc, ...jwtPath, 'JwtConfiguration', 'issuer')).toEqual({
-      tag: '!Sub',
-      value: 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}',
-    });
-    expect(intrinsicAt(doc, ...jwtPath, 'JwtConfiguration', 'audience', 0)).toEqual({
-      tag: '!Ref',
-      value: 'UserPoolClient',
-    });
-    expect(auth.Authorizers?.[AUTHORIZER].IdentitySource).toBe('$request.header.Authorization');
-  });
-
-  // This stands in for `DefaultAuthorizer` and is stronger: a route with no authorizer fails the
-  // suite before `sam deploy` runs. PUBLIC IS A WRITTEN LIST, not a count — a count is satisfied
-  // by the wrong route being the exception.
-  const PUBLIC = [
-    ROUTE,
-    START_ROUTE,
-    RESPOND_ROUTE,
-    REFRESH_ROUTE,
-    SIGN_OUT_ROUTE,
-    SIGN_OUT_GLOBAL_ROUTE,
-    GOOGLE_BEGIN_ROUTE,
-    GOOGLE_COMPLETE_ROUTE,
-    PASSKEY_LIST_ROUTE,
-    PASSKEY_START_ROUTE,
-    PASSKEY_COMPLETE_ROUTE,
-    SESSION_ROUTE,
-  ];
-
-  // A `Globals:` block is the one way auth can move without a route moving: `Globals.HttpApi.Auth`
-  // reaches every route from outside the derivation below, and the test would keep passing.
+  // `Globals.HttpApi.Auth` would reach every route from outside the derivation above.
   it('declares no Globals block', () => {
     expect(user as Record<string, unknown>).not.toHaveProperty('Globals');
   });
 
-  it('gives every route the authorizer except the ones written down as public', () => {
-    const unprotected = declaredRoutes()
-      .filter((r) => r.authorizer !== AUTHORIZER)
-      .map((r) => r.key);
-    expect(unprotected).toEqual(PUBLIC);
-  });
-
-  // A second `AWS::Serverless::HttpApi` could carry no authorizer, and the check above — which
-  // reads the event's own `Auth` block — would not notice.
+  // A second `AWS::Serverless::HttpApi` would carry settings none of these tests read.
   it('declares every route against the one API', () => {
     expect(declaredRoutes().map((r) => r.api)).toEqual(declaredRoutes().map(() => 'PublicApi'));
   });
@@ -211,58 +149,57 @@ describe('every other route is behind the pool, and the pool is the only issuer'
     expect(conditional).toEqual([]);
   });
 
-  it('puts the list, approve, reject, the deletion and enable on this API, each naming the authorizer', () => {
+  it('puts the list, approve, reject, the deletion and enable on this API', () => {
     const admin = declaredRoutes().filter((r) => r.fn === 'ApproveFunction');
     expect(admin.map((r) => r.key).sort()).toEqual(
       [LIST_ROUTE, APPROVE_ROUTE, REJECT_ROUTE, DELETE_ROUTE, ENABLE_ROUTE].sort(),
     );
     for (const route of admin) {
       expect([route.key, route.api]).toEqual([route.key, 'PublicApi']);
-      expect([route.key, route.authorizer]).toEqual([route.key, AUTHORIZER]);
     }
     expect(props('ApproveFunction').Handler).toBe('approve.handler');
   });
 
-  it('puts the derived reads on this API, each a GET naming the authorizer', () => {
+  it('puts the derived reads on this API, each a GET', () => {
     const read = declaredRoutes().filter((r) => r.fn === 'ViewFunction');
-    expect(read.map((r) => [r.key, r.api, r.authorizer])).toEqual([
-      [VIEW_ROUTE, 'PublicApi', AUTHORIZER],
-      [SERIES_ROUTE, 'PublicApi', AUTHORIZER],
-      [BALANCES_ROUTE, 'PublicApi', AUTHORIZER],
-      [DAY_ROUTE, 'PublicApi', AUTHORIZER],
-      [QUOTES_ROUTE, 'PublicApi', AUTHORIZER],
-      [INSTRUMENTS_ROUTE, 'PublicApi', AUTHORIZER],
+    expect(read.map((r) => [r.key, r.api])).toEqual([
+      [VIEW_ROUTE, 'PublicApi'],
+      [SERIES_ROUTE, 'PublicApi'],
+      [BALANCES_ROUTE, 'PublicApi'],
+      [DAY_ROUTE, 'PublicApi'],
+      [QUOTES_ROUTE, 'PublicApi'],
+      [INSTRUMENTS_ROUTE, 'PublicApi'],
     ]);
     expect(props('ViewFunction').Handler).toBe('view.handler');
     expect(user.Resources.ViewLogGroup?.Type).toBe('AWS::Logs::LogGroup');
     expect(props('ViewLogGroup').RetentionInDays).toBe(30);
   });
 
-  it('puts the write, the export, the import, the settings, the account’s own two reads and the terms’ acceptance on this API, each naming the authorizer', () => {
+  it('puts the write, the export, the import, the settings, the account’s own two reads and the terms’ acceptance on this API', () => {
     const routes = declaredRoutes().filter((r) => r.fn === 'MutationsFunction');
-    expect(routes.map((r) => [r.key, r.api, r.authorizer])).toEqual([
-      [MUTATIONS_ROUTE, 'PublicApi', AUTHORIZER],
-      [STATE_ROUTE, 'PublicApi', AUTHORIZER],
-      [BEGIN_ROUTE, 'PublicApi', AUTHORIZER],
-      [PART_ROUTE, 'PublicApi', AUTHORIZER],
-      [COMMIT_ROUTE, 'PublicApi', AUTHORIZER],
-      [ABORT_ROUTE, 'PublicApi', AUTHORIZER],
+    expect(routes.map((r) => [r.key, r.api])).toEqual([
+      [MUTATIONS_ROUTE, 'PublicApi'],
+      [STATE_ROUTE, 'PublicApi'],
+      [BEGIN_ROUTE, 'PublicApi'],
+      [PART_ROUTE, 'PublicApi'],
+      [COMMIT_ROUTE, 'PublicApi'],
+      [ABORT_ROUTE, 'PublicApi'],
       // A literal, not `SETTINGS_ROUTE`, so the template is held to the route on its own.
-      ['PATCH /me/settings', 'PublicApi', AUTHORIZER],
-      [ME_ROUTE, 'PublicApi', AUTHORIZER],
-      ['GET /me/account', 'PublicApi', AUTHORIZER],
-      [TERMS_ROUTE, 'PublicApi', AUTHORIZER],
+      ['PATCH /me/settings', 'PublicApi'],
+      [ME_ROUTE, 'PublicApi'],
+      ['GET /me/account', 'PublicApi'],
+      [TERMS_ROUTE, 'PublicApi'],
     ]);
     expect(props('MutationsFunction').Handler).toBe('mutations.handler');
     expect(user.Resources.MutationsLogGroup?.Type).toBe('AWS::Logs::LogGroup');
     expect(props('MutationsLogGroup').RetentionInDays).toBe(30);
   });
 
-  it('puts the account’s deletion and its cancel on this API, in a function of their own, naming the authorizer', () => {
+  it('puts the account’s deletion and its cancel on this API, in a function of their own', () => {
     const routes = declaredRoutes().filter((r) => r.fn === 'DeleteAccountFunction');
-    expect(routes.map((r) => [r.key, r.api, r.authorizer])).toEqual([
-      [DELETION_ROUTE, 'PublicApi', AUTHORIZER],
-      [CANCEL_ROUTE, 'PublicApi', AUTHORIZER],
+    expect(routes.map((r) => [r.key, r.api])).toEqual([
+      [DELETION_ROUTE, 'PublicApi'],
+      [CANCEL_ROUTE, 'PublicApi'],
     ]);
     expect(props('DeleteAccountFunction').Handler).toBe('deletion.handler');
     expect(user.Resources.DeleteAccountLogGroup?.Type).toBe('AWS::Logs::LogGroup');
@@ -273,8 +210,8 @@ describe('every other route is behind the pool, and the pool is the only issuer'
 describe('the route is throttled below the stage it sits in', () => {
   // What this protects is the account-level token bucket, not the table: a route left on the stage
   // default drains the bucket and takes every other route down with it. EVERY ROUTE, not only the
-  // unauthenticated one — the role check runs inside the Lambda, after the connection, so the
-  // authorizer admits every holder of a valid pool token.
+  // unauthenticated one — the role check runs inside the Lambda, after the connection, so every
+  // signed-in caller reaches it.
   it('gives every route its own ceiling, under the stage default', () => {
     const stage = props('PublicApi').DefaultRouteSettings as Record<string, number>;
     const routes = props('PublicApi').RouteSettings as Record<string, Record<string, number>>;
@@ -307,12 +244,10 @@ describe('the route is throttled below the stage it sits in', () => {
   });
 });
 
-describe('the relay: eleven POSTs outside the authorizer, reading its two secrets', () => {
+describe('the relay: eleven public POSTs, reading its two secrets', () => {
   const relay = ['Resources', 'AuthRelayFunction', 'Properties', 'Policies', 0, 'Statement'];
 
-  // OUTSIDE THE AUTHORIZER BECAUSE THEY ARE HOW A TOKEN IS OBTAINED OR SPENT: a caller reaching them
-  // holds none yet, or holds only the cookies. [*Auth model*]
-  it('routes the six sign-in routes, sign-out everywhere, the three passkey calls and the session at the relay, each a POST with no authorizer', () => {
+  it('routes the six sign-in routes, sign-out everywhere, the three passkey calls and the session at the relay', () => {
     const routes = declaredRoutes().filter((r) => r.fn === 'AuthRelayFunction');
     expect(routes.map((r) => r.key)).toEqual([
       START_ROUTE,
@@ -328,7 +263,7 @@ describe('the relay: eleven POSTs outside the authorizer, reading its two secret
       SESSION_ROUTE,
     ]);
     for (const route of routes) {
-      expect([route.key, route.api, route.authorizer]).toEqual([route.key, 'PublicApi', undefined]);
+      expect([route.key, route.api]).toEqual([route.key, 'PublicApi']);
     }
     expect(props('AuthRelayFunction').Handler).toBe('auth-relay.handler');
   });
@@ -471,9 +406,9 @@ describe('the browser origins are named per environment', () => {
         name,
         ['DELETE', 'GET', 'OPTIONS', 'PATCH', 'POST', 'PUT'],
       ]);
-      // `authorization` is what lets a browser send the token at all: every admin call is
-      // cross-origin, and the preflight refuses a header the list does not name — a failure that
-      // appears only in a browser, never in `curl`. `if-none-match` is not safelisted either, and
+      // Every call is cross-origin, and the preflight refuses a header the list does not name — a
+      // failure that appears only in a browser, never in `curl`. `authorization` is one the API no
+      // longer reads and the app still sends (#925). `if-none-match` is not safelisted either, and
       // it is how the read revalidates; a write sends `if-match` and its `idempotency-key`, and
       // a staged part its `content-digest`. `account-id` names the account a tab shows (#923).
       expect([name, arm.AllowHeaders?.slice().sort()]).toEqual([
@@ -842,11 +777,9 @@ describe('the archive diagnosis is a super-admin read, served in every environme
     'Statement',
   ];
 
-  it('puts the read on this API, a GET naming the authorizer, on a function of its own', () => {
+  it('puts the read on this API, a GET, on a function of its own', () => {
     const routes = declaredRoutes().filter((r) => r.fn === 'ArchiveAdminFunction');
-    expect(routes.map((r) => [r.key, r.api, r.authorizer])).toEqual([
-      [DIAGNOSIS_ROUTE, 'PublicApi', AUTHORIZER],
-    ]);
+    expect(routes.map((r) => [r.key, r.api])).toEqual([[DIAGNOSIS_ROUTE, 'PublicApi']]);
     expect(props('ArchiveAdminFunction').Handler).toBe('archive-admin.handler');
     // No condition: the read is the same store in dev and prod, so both stacks serve it.
     expect(user.Resources.ArchiveAdminFunction).not.toHaveProperty('Condition');
@@ -901,12 +834,12 @@ describe('the archive operations are super-admin routes, served in every environ
   const FN = 'ArchiveOperationsFunction';
   const statements = ['Resources', FN, 'Properties', 'Policies', 0, 'Statement'];
 
-  it('puts the start, the list and the read on this API, each naming the authorizer, on a function of its own', () => {
+  it('puts the start, the list and the read on this API, on a function of its own', () => {
     const routes = declaredRoutes().filter((r) => r.fn === FN);
-    expect(routes.map((r) => [r.key, r.api, r.authorizer])).toEqual([
-      [OPERATION_START_ROUTE, 'PublicApi', AUTHORIZER],
-      [OPERATIONS_ROUTE, 'PublicApi', AUTHORIZER],
-      [OPERATION_ROUTE, 'PublicApi', AUTHORIZER],
+    expect(routes.map((r) => [r.key, r.api])).toEqual([
+      [OPERATION_START_ROUTE, 'PublicApi'],
+      [OPERATIONS_ROUTE, 'PublicApi'],
+      [OPERATION_ROUTE, 'PublicApi'],
     ]);
     expect(props(FN).Handler).toBe('archive-operations.handler');
     // No condition: the routes keep their paths in every environment, and dev's start refuses.

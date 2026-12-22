@@ -6,6 +6,7 @@ import { TERMS_VERSION } from '@quirenote/core/terms';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { userDb } from './__fixtures__/pglite';
+import { crossSite, insertSession, signedIn, signedOut } from './__fixtures__/signed-in';
 import { LIST_ROUTE, RESPONSES } from './admin-users';
 import { APPROVE_ROUTE, type IdentityClient, approve as adminRoute } from './approve';
 import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-user';
@@ -36,14 +37,17 @@ const D = '00000000-0000-4000-8000-000000000a04';
 const SAME_DAY = '2026-09-01T10:00:00Z';
 const LATER = '2026-09-02T10:00:00Z';
 
-const token = (sub = ADMIN, email = ADMIN_EMAIL): ApiEvent['requestContext'] => ({
-  authorizer: { jwt: { claims: { token_use: 'id', sub, email } } },
-});
+const token = (sub = ADMIN) => signedIn(sub);
+/** Signed in under `email`, whatever row the account has, or none. */
+const as = async (sub: string, email: string) => {
+  await insertSession(db, { userId: sub, email });
+  return signedIn(sub);
+};
 
 const list = (query?: Record<string, string>, context = token()): ApiEvent => ({
   routeKey: LIST_ROUTE,
   ...(query === undefined ? {} : { queryStringParameters: query }),
-  requestContext: context,
+  ...context,
 });
 
 /** The pool is never reached by a list; approve's one call below is handed a sub. */
@@ -91,6 +95,7 @@ const page = (body: string): Page => JSON.parse(body) as Page;
 beforeEach(async () => {
   db = await userDb();
   await db.exec(insert(ADMIN, ADMIN_EMAIL, 'active', ADMIN_APPLIED, 'super_admin'));
+  await insertSession(db, { userId: ADMIN, email: ADMIN_EMAIL });
   await db.exec(insert(DEMO_USER_ID, DEMO_USER_EMAIL, 'active', SAME_DAY, 'demo'));
   vi.stubEnv('USER_POOL_ID', POOL);
   vi.stubEnv('OPEN_REGISTRATION', 'false');
@@ -131,7 +136,7 @@ describe('the list: every application but the demo, oldest first, five fields ea
     const ruled = await approveRoute(db, idp, {
       routeKey: APPROVE_ROUTE,
       pathParameters: { id: A },
-      requestContext: token(),
+      ...token(),
     });
     expect(ruled.statusCode).toBe(200);
     const { users } = page((await approve(db, idp, list({ status: 'active' }))).body);
@@ -149,7 +154,7 @@ describe('the list: every application but the demo, oldest first, five fields ea
     const ruled = await approveRoute(db, idp, {
       routeKey: APPROVE_ROUTE,
       pathParameters: { id: users[0].id },
-      requestContext: token(),
+      ...token(),
     });
     expect([ruled.statusCode, ruled.body]).toEqual([200, '{"status":"approved"}']);
     const after = page((await approve(db, idp, list({ status: 'active' }))).body);
@@ -294,24 +299,32 @@ describe('the cursor: a page holds limit rows, and following next visits every r
 describe('the gate: the same refusals approve and reject give', () => {
   it('refuses an ordinary active caller', async () => {
     await db.exec(insert(OUTSIDER, 'outsider@quirenote.com', 'active', SAME_DAY));
-    const res = await approve(db, idp, list(undefined, token(OUTSIDER, 'outsider@quirenote.com')));
+    const res = await approve(
+      db,
+      idp,
+      list(undefined, await as(OUTSIDER, 'outsider@quirenote.com')),
+    );
     expect([res.statusCode, res.body]).toEqual([403, '{"error":"forbidden"}']);
   });
 
   it('refuses a caller whose own row is pending', async () => {
     await db.exec(insert(A, 'a@quirenote.com', 'pending', SAME_DAY));
-    const res = await approve(db, idp, list(undefined, token(OUTSIDER, 'a@quirenote.com')));
+    const res = await approve(db, idp, list(undefined, await as(OUTSIDER, 'a@quirenote.com')));
     expect([res.statusCode, res.body]).toEqual([403, '{"error":"pending"}']);
   });
 
   it('refuses a caller whose own row was rejected', async () => {
     await db.exec(insert(OUTSIDER, 'outsider@quirenote.com', 'rejected', SAME_DAY));
-    const res = await approve(db, idp, list(undefined, token(OUTSIDER, 'outsider@quirenote.com')));
+    const res = await approve(
+      db,
+      idp,
+      list(undefined, await as(OUTSIDER, 'outsider@quirenote.com')),
+    );
     expect([res.statusCode, res.body]).toEqual([403, '{"error":"rejected"}']);
   });
 
   it('refuses a caller with no application at all', async () => {
-    const res = await approve(db, idp, list(undefined, token(OUTSIDER, 'nobody@quirenote.com')));
+    const res = await approve(db, idp, list(undefined, await as(OUTSIDER, 'nobody@quirenote.com')));
     expect([res.statusCode, res.body]).toEqual([403, '{"error":"no_application"}']);
   });
 
@@ -321,7 +334,11 @@ describe('the gate: the same refusals approve and reject give', () => {
       `UPDATE app_user SET terms_version = NULL, terms_accepted_at = NULL WHERE user_id = $1`,
       [OUTSIDER],
     );
-    const res = await approve(db, idp, list(undefined, token(OUTSIDER, 'outsider@quirenote.com')));
+    const res = await approve(
+      db,
+      idp,
+      list(undefined, await as(OUTSIDER, 'outsider@quirenote.com')),
+    );
     expect([res.statusCode, res.body]).toEqual([403, '{"error":"terms"}']);
   });
 
@@ -332,11 +349,25 @@ describe('the gate: the same refusals approve and reject give', () => {
         WHERE user_id = $1`,
       [OUTSIDER],
     );
-    const res = await approve(db, idp, list(undefined, token(OUTSIDER, 'outsider@quirenote.com')));
+    const res = await approve(
+      db,
+      idp,
+      list(undefined, await as(OUTSIDER, 'outsider@quirenote.com')),
+    );
     expect([res.statusCode, res.body]).toEqual([
       403,
       '{"error":"scheduled","date":"2099-12-31","cancellable":false}',
     ]);
+  });
+});
+
+describe('a request with no session, or not the app’s, lists nothing', () => {
+  it.each([
+    ['with no session', signedOut, 401, '{"error":"not_authorized"}'],
+    ['from another site', crossSite, 403, '{"error":"csrf"}'],
+  ] as const)('refuses one %s', async (_, from, status, body) => {
+    const res = await approve(db, idp, from(list()));
+    expect([res.statusCode, res.body]).toEqual([status, body]);
   });
 });
 

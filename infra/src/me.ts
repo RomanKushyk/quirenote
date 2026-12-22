@@ -25,13 +25,14 @@ import {
   authorize,
 } from './authorize';
 import {
+  CSRF,
   INTERNAL,
+  NOT_AUTHORIZED,
   type ApiEvent,
   type ApiResult,
   type Declared,
   type EmptyResult,
   bodiless,
-  claim,
   derived,
   headerValues,
   notModified,
@@ -100,6 +101,8 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
   [ME_ROUTE]: [
     ME,
     UNCHANGED,
+    NOT_AUTHORIZED,
+    CSRF,
     PENDING,
     REJECTED,
     NO_APPLICATION,
@@ -112,6 +115,8 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
     ACCOUNT,
     SOLE_ACCOUNT,
     UNCHANGED,
+    NOT_AUTHORIZED,
+    CSRF,
     PENDING,
     REJECTED,
     NO_APPLICATION,
@@ -186,10 +191,8 @@ async function readAccount(
   }
   const { userId, role } = gate.caller;
   // The pool's own username for the caller: a `sub` names a local user only, and a profile an open
-  // registration let in through Google is `<provider>_<id>`, its case Cognito's own. Every ID token
-  // carries it, so one without it is refused as the gate refuses a token it cannot read.
-  const username = claim(event.requestContext?.authorizer?.jwt?.claims, 'cognito:username');
-  if (username === undefined) return FORBIDDEN;
+  // registration let in through Google is `<provider>_<id>`, its case Cognito's own.
+  const { username } = gate.session;
   const [member, held, moved, pooled, factors, sole] = await Promise.all([
     deps.user.query<{ decided_at: string }>(MEMBER, [userId]),
     deps.user.query<{ assets: number }>(ASSETS, [userId]),

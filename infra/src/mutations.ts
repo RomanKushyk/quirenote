@@ -28,13 +28,16 @@ import {
   SCHEDULED,
   TERMS,
   authorize,
+  presentedIn,
   userOnly,
 } from './authorize';
 import { collect, once } from './collect';
 import { codeOf, connect } from './dsql';
 import {
+  CSRF,
   INTERNAL,
   INVALID,
+  NOT_AUTHORIZED,
   PRECONDITION_FAILED,
   PRECONDITION_REQUIRED,
   TOO_LARGE,
@@ -146,6 +149,8 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
     DUPLICATE_ID,
     TOO_MANY_ROWS,
     TOO_LARGE,
+    NOT_AUTHORIZED,
+    CSRF,
     PENDING,
     REJECTED,
     NO_APPLICATION,
@@ -157,6 +162,8 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
   [STATE_ROUTE]: [
     STATE,
     STATE_UNCHANGED,
+    NOT_AUTHORIZED,
+    CSRF,
     PENDING,
     REJECTED,
     NO_APPLICATION,
@@ -829,6 +836,9 @@ export async function handler(
   event: ApiEvent,
   context?: { getRemainingTimeInMillis(): number },
 ): Promise<ApiResult | EmptyResult> {
+  const shown = presentedIn(event);
+  if ('statusCode' in shown) return shown;
+
   const user = await connect().catch((err: unknown) => {
     console.error('mutations connect failed', err);
     return undefined;

@@ -86,7 +86,7 @@ export async function seedAccount(
   n: number,
   { prices = 2, status = 'active' }: { prices?: number; status?: string } = {},
 ): Promise<void> {
-  await insertUser(db, userId, email, status);
+  await insertUser(db, userId, email, status, 'user', { session: false });
   await writeLedger(db, userId, ledger(n, prices));
   const dead = randomUUID();
   await db.query('INSERT INTO dataset (user_id, id, created_at) VALUES ($1, $2, now())', [
