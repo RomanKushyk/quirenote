@@ -6,6 +6,7 @@ Single-user tracker for Ukrainian government bonds (ОВДП) and Inzhur funds. 
 - `pnpm dev` — port and `strictPort` live in `vite.config.ts`, nowhere else. It refuses to boot on a conflict instead of drifting: check what holds the port, attach if it is this app, else `pnpm dev --port N`. The owner usually has one running.
 - Gates, all before any merge: `pnpm gates` — lint, typecheck, test, `format:check` and `tsc --noEmit -p infra`, at once, each by its own exit code; a green run is reused only for the same clean tree, inputs and day.
 - The infra typecheck is in it because the root typecheck does not cover `infra/`, and the two configs disagree on purpose — a DOM type in the package passes one and fails the other.
+- From PowerShell, Git's `usr\bin` must be on PATH: the infra tests run workflow steps in Git's bash with the caller's PATH, and their stubs call `cp`. Without it a step exits 127, a red that is the shell's, not the code's; Git Bash always has it.
 
 ## Workflow
 1. Triage is its own run, the `triage-issue` skill, when the owner asks for it. Cards waiting in `Triage` block no work; nothing is coded against an untriaged issue, because only a `Ready` one is picked.
