@@ -9,6 +9,7 @@ import { act, cleanup, render, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter } from 'react-router';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
+import { incomeReceived, transactionsFromWindow } from '@quirenote/core/derive';
 import { makeFormat } from '@quirenote/core/money';
 import type { PeriodOption } from '@quirenote/core/period';
 import { dayBefore } from '@quirenote/core/dates';
@@ -41,6 +42,9 @@ const viewOf = (rows: Rows) =>
   }).view;
 const overviewOf = (rows: Rows, period: PeriodOption = 'all') =>
   viewOf(rows).periods[period].overview;
+/** The window's payouts before tax, off the ledger: what the income tile must not show. */
+const grossOf = (rows: Rows, period: PeriodOption = 'all') =>
+  incomeReceived(transactionsFromWindow(rows.transactions, overviewOf(rows, period).window));
 
 let api: FakeApi;
 vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => api.fetch(input, init));
@@ -504,7 +508,7 @@ describe('the four tiles under «Показники»', () => {
       const o = overviewOf(seedRows());
       // Not vacuous: tax was withheld, so the net total is not the gross one.
       expect(o.incomeNet.taxes).toBeGreaterThan(0);
-      expect(o.incomeNet.total).toBeLessThan(o.income.total);
+      expect(o.incomeNet.total).toBeLessThan(grossOf(seedRows()).total);
       await open(seedRows());
       const { value } = incomeTile();
       expect(value.textContent).toBe(f.money(o.incomeNet.total!));
@@ -517,7 +521,7 @@ describe('the four tiles under «Показники»', () => {
 
     it('splits it after tax in muted, alone: «дивіденди {d} · купони {c}»', async () => {
       const o = overviewOf(seedRows());
-      expect(o.incomeNet.dividends).toBeLessThan(o.income.dividends);
+      expect(o.incomeNet.dividends).toBeLessThan(grossOf(seedRows()).dividends);
       await open(seedRows());
       const { sub } = incomeTile();
       expect(sub.textContent).toBe(splitOf(o.incomeNet));
@@ -530,7 +534,7 @@ describe('the four tiles under «Показники»', () => {
       async (period) => {
         const o = overviewOf(seedRows(), period);
         expect(o.incomeNet.taxes).toBeGreaterThan(0);
-        expect(o.incomeNet.total).not.toBeCloseTo(o.income.total, 2);
+        expect(o.incomeNet.total).not.toBeCloseTo(grossOf(seedRows(), period).total, 2);
         await open(seedRows(), 'UAH', true, period);
         const [gain] = tiles();
         const income = incomeTile();

@@ -1070,10 +1070,6 @@ describe('a position opened inside the period by a gift', () => {
     expect(v.incomeNet.coupons).toBeCloseTo(seedMonth.incomeNet.coupons, 2);
   });
 
-  it('is no payout: the gross income stays the seed’s', () => {
-    expect(v.income).toEqual(seedMonth.income);
-  });
-
   it('names no gift on a period that holds none', () => {
     expect(Object.hasOwn(seedMonth.incomeNet, 'gifts')).toBe(false);
     const before = servedOf(

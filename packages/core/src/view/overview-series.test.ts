@@ -424,6 +424,7 @@ describe('a gift of a held asset', () => {
     const all = serve(ledger, 'all');
     const seedAll = serve(SEED, 'all');
     expect(all.incomeNet.total!).toBeCloseTo(seedAll.incomeNet.total! + received, 2);
-    expect(all.income).toEqual(seedAll.income);
+    expect(all.incomeNet.dividends).toBeCloseTo(seedAll.incomeNet.dividends, 2);
+    expect(all.incomeNet.coupons).toBeCloseTo(seedAll.incomeNet.coupons, 2);
   });
 });

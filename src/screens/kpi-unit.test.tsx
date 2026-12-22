@@ -20,7 +20,7 @@ const SEED = buildSeedBackup('2026-07-28T12:00:00');
 const TODAY = '2026-07-28';
 const NBSP = ' ';
 const f = makeFormat('uk');
-const o = viewBody({
+const { view } = viewBody({
   assets: SEED.assets as Asset[],
   transactions: SEED.transactions as Transaction[],
   userPrices: SEED.prices,
@@ -28,7 +28,8 @@ const o = viewBody({
   paymentDates: [],
   today: TODAY,
   fx: undefined,
-}).view.periods.all.overview;
+});
+const o = view.periods.all.overview;
 
 let api: FakeApi;
 vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => api.fetch(input, init));
@@ -142,7 +143,7 @@ describe('K2 on the figures drawn today', () => {
 
   it('the two money KPIs on /payouts set their ₴ apart, and its table keeps one string', async () => {
     await mount('/payouts');
-    expectK2(await valueOf(uk.analytics.receivedTotal), f.money(o.income.total));
+    expectK2(await valueOf(uk.analytics.receivedTotal), f.money(view.payouts.income.total));
     expectK2(await valueOf(uk.analytics.reinvested), f.money(o.reinvested));
     await waitFor(() => expect(main().querySelector('table')).not.toBeNull());
     expect(main().querySelector(`table ${UNIT}`)).toBeNull();

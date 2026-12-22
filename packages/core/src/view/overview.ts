@@ -7,7 +7,6 @@ import {
   cashIsShort,
   depositedTotal,
   freeCashFromLedger,
-  incomeReceived,
   incomeReceivedNet,
   heldQuotesAsOf,
   heldValueOf,
@@ -476,7 +475,6 @@ export interface OverviewView {
   portfolioXirr: number | null;
   xirrExtrapolated: boolean;
   /** THE ONE FLOW CARD, measured between the window's two ends. */
-  income: ReturnType<typeof incomeReceived>;
   incomeNet: IncomeNet;
   rows: OverviewAssetRow[];
   underweight: UnderweightResult | undefined;
@@ -512,7 +510,6 @@ export function overviewView(
     dailyChanges: dailyChangesOf(series),
     portfolioXirr: portfolioXirrIn(snapshots, transactions, w),
     xirrExtrapolated: xirrIsExtrapolatedIn(w),
-    income: incomeReceived(windowed),
     incomeNet: incomeNetOf(windowed, lateStartsIn(snapshots, transactions, w)),
     rows: yieldTableRowsIn(assets, snapshots, transactions, w).map(({ asset, totalReturn }) => {
       const value = heldValueOf(values, asset.id);

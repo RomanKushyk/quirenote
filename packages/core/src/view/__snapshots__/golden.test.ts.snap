@@ -69,11 +69,6 @@ exports[`cash-short > 1m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 0,
-    "dividends": 700.36,
-    "total": 700.36,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 700.36,
@@ -835,11 +830,6 @@ exports[`cash-short > 3m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 216,
-    "dividends": 1853.04,
-    "total": 2069.04,
-  },
   "incomeNet": {
     "coupons": 216,
     "dividends": 1757.7600000000002,
@@ -1931,11 +1921,6 @@ exports[`cash-short > 6m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -3469,11 +3454,6 @@ exports[`cash-short > 12m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -5007,11 +4987,6 @@ exports[`cash-short > all > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -8813,11 +8788,6 @@ exports[`cash-short > ytd > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -10290,11 +10260,6 @@ exports[`empty > 1m > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 0,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -10667,11 +10632,6 @@ exports[`empty > 3m > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 0,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -11044,11 +11004,6 @@ exports[`empty > 6m > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 0,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -11421,11 +11376,6 @@ exports[`empty > 12m > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 0,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -11798,11 +11748,6 @@ exports[`empty > all > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 0,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -12263,11 +12208,6 @@ exports[`empty > ytd > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 0,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -12640,11 +12580,6 @@ exports[`linked > 1m > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 10576.7,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -13036,11 +12971,6 @@ exports[`linked > 3m > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 10576.7,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -13432,11 +13362,6 @@ exports[`linked > 6m > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 10576.7,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -13828,11 +13753,6 @@ exports[`linked > 12m > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 10576.7,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -14224,11 +14144,6 @@ exports[`linked > all > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 10576.7,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -14735,11 +14650,6 @@ exports[`linked > ytd > overview 1`] = `
   "dailyChanges": [],
   "dayChange": null,
   "deposited": 10576.7,
-  "income": {
-    "coupons": 0,
-    "dividends": 0,
-    "total": 0,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 0,
@@ -15192,11 +15102,6 @@ exports[`seed > 1m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 0,
-    "dividends": 700.36,
-    "total": 700.36,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 700.36,
@@ -15962,11 +15867,6 @@ exports[`seed > 3m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 216,
-    "dividends": 1853.04,
-    "total": 2069.04,
-  },
   "incomeNet": {
     "coupons": 216,
     "dividends": 1757.7600000000002,
@@ -17062,11 +16962,6 @@ exports[`seed > 6m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -18604,11 +18499,6 @@ exports[`seed > 12m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -20146,11 +20036,6 @@ exports[`seed > all > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -23970,11 +23855,6 @@ exports[`seed > ytd > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -25512,11 +25392,6 @@ exports[`sold-and-unquoted > 1m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 148176.37,
-  "income": {
-    "coupons": 0,
-    "dividends": 700.36,
-    "total": 700.36,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 700.36,
@@ -26299,11 +26174,6 @@ exports[`sold-and-unquoted > 3m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 148176.37,
-  "income": {
-    "coupons": 216,
-    "dividends": 1853.04,
-    "total": 2069.04,
-  },
   "incomeNet": {
     "coupons": 216,
     "dividends": 1757.7600000000002,
@@ -27416,11 +27286,6 @@ exports[`sold-and-unquoted > 6m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 148176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -28975,11 +28840,6 @@ exports[`sold-and-unquoted > 12m > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 148176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -30534,11 +30394,6 @@ exports[`sold-and-unquoted > all > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 148176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -34380,11 +34235,6 @@ exports[`sold-and-unquoted > ytd > overview 1`] = `
     "uah": 72.74,
   },
   "deposited": 148176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -35939,11 +35789,6 @@ exports[`sold-out > 1m > overview 1`] = `
     "uah": 486.65,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 0,
-    "dividends": 700.36,
-    "total": 700.36,
-  },
   "incomeNet": {
     "coupons": 0,
     "dividends": 700.36,
@@ -36674,11 +36519,6 @@ exports[`sold-out > 3m > overview 1`] = `
     "uah": 486.65,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 216,
-    "dividends": 1853.04,
-    "total": 2069.04,
-  },
   "incomeNet": {
     "coupons": 216,
     "dividends": 1757.7600000000002,
@@ -37739,11 +37579,6 @@ exports[`sold-out > 6m > overview 1`] = `
     "uah": 486.65,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -39243,11 +39078,6 @@ exports[`sold-out > 12m > overview 1`] = `
     "uah": 486.65,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -40747,11 +40577,6 @@ exports[`sold-out > all > overview 1`] = `
     "uah": 486.65,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,
@@ -44529,11 +44354,6 @@ exports[`sold-out > ytd > overview 1`] = `
     "uah": 486.65,
   },
   "deposited": 143176.37,
-  "income": {
-    "coupons": 1399.5,
-    "dividends": 3641.44,
-    "total": 5040.9400000000005,
-  },
   "incomeNet": {
     "coupons": 1399.5,
     "dividends": 3546.1600000000003,

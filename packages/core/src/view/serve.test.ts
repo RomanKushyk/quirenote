@@ -216,6 +216,21 @@ describe('viewBody — what GET /view answers, from rows', () => {
     });
   });
 
+  // /overview draws the income after tax; the gross beside it would be a figure no screen shows.
+  it.each(PERIOD_OPTIONS)('serves the overview no gross income (%s)', (period) => {
+    const { view } = viewBody({
+      assets: SEED_ASSETS,
+      transactions: SEED_TRANSACTIONS,
+      userPrices: seedPrices,
+      paymentDates: [],
+      archiveRows: [],
+      today: TODAY,
+      fx: FX,
+    });
+    expect(Object.keys(view.periods[period].overview)).toContain('incomeNet');
+    expect(Object.keys(view.periods[period].overview)).not.toContain('income');
+  });
+
   // One resolution of the sources: the series is rebuilt over the rows the day's baseline reads.
   it('rebuilds the series over servedPrices, the archive’s refs resolved to assets', () => {
     const rows = {
@@ -1520,7 +1535,7 @@ describe('a gift through the served view', () => {
     it('names the gift in the income tile, the payouts being none', () => {
       expect(overview.incomeNet.gifts).toBeCloseTo(407.75, 2);
       expect(overview.incomeNet.total).toBeCloseTo(407.75, 2);
-      expect(overview.income.total).toBe(0);
+      expect(body.view.payouts.income.total).toBe(0);
     });
 
     it('closes the hero’s chart on the total return, its income on the gift', () => {
