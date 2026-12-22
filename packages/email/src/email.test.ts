@@ -11,6 +11,8 @@ import { PALETTE } from './palette.ts';
 // The spec is docs/superpowers/specs/2026-11-07-email/README.md. Its sample values are used here,
 // so a render can be laid beside the signed frames.
 const ORIGIN = 'https://quirenote.com';
+// The deletion notices' instants and day are strings, as an event is when it crosses Lambda. Kyiv is
+// UTC+2 in November and December: 14:32, 09:10 and 00:05 on the spec's days.
 const SAMPLE: { [K in Kind]: Params[K] } = {
   invitation: {
     origin: ORIGIN,
@@ -18,8 +20,21 @@ const SAMPLE: { [K in Kind]: Params[K] } = {
     expiresAt: new Date('2026-11-14T12:32:00Z'),
   },
   code: { origin: ORIGIN },
+  'deletion-scheduled': {
+    origin: ORIGIN,
+    requestedAt: '2026-11-07T12:32:00.000Z',
+    lastDay: '2026-12-07',
+  },
+  'deletion-cancelled': { origin: ORIGIN, cancelledAt: '2026-11-09T07:10:00.000Z' },
+  'account-deleted': { origin: ORIGIN, deletedAt: '2026-12-07T22:05:00.000Z' },
 };
 const ALL = KINDS.flatMap((kind) => LANGUAGES.map((language) => ({ kind, language })));
+// Cognito sends these two itself, filling `{####}` in; the app's own kinds go through SES.
+const COGNITO = ALL.filter(({ kind }) => kind === 'invitation' || kind === 'code');
+const DELETION_KINDS = ['deletion-scheduled', 'deletion-cancelled', 'account-deleted'] as const;
+const DELETION = DELETION_KINDS.flatMap((kind) =>
+  LANGUAGES.map((language) => ({ kind, language })),
+);
 const rendered = async (kind: Kind, language: (typeof LANGUAGES)[number]) =>
   render(kind, language, SAMPLE[kind] as never);
 
@@ -34,10 +49,24 @@ describe('every kind renders in both languages, within the limits that drop or c
 
   // Cognito drops a CustomMessage longer than 20,000 UTF-8 characters without an error and sends
   // its default instead, and it fills the code into `{####}`.
-  it.each(ALL)('$kind/$language keeps {####} under Cognito’s cap', async ({ kind, language }) => {
-    const { html } = await rendered(kind, language);
-    expect(html).toContain('{####}');
-    expect([...html].length).toBeLessThanOrEqual(20_000);
+  it.each(COGNITO)(
+    '$kind/$language keeps {####} under Cognito’s cap',
+    async ({ kind, language }) => {
+      const { html } = await rendered(kind, language);
+      expect(html).toContain('{####}');
+      expect([...html].length).toBeLessThanOrEqual(20_000);
+    },
+  );
+
+  // SES sends these as they are, so a placeholder left in would reach the reader.
+  it.each(DELETION)('$kind/$language carries no {####}', async ({ kind, language }) => {
+    const { html, text } = await rendered(kind, language);
+    expect(html).not.toContain('{####}');
+    expect(text).not.toContain('{####}');
+  });
+
+  it('lists the three deletion notices, so the loops over every kind read them', () => {
+    expect(KINDS).toEqual(expect.arrayContaining([...DELETION_KINDS]));
   });
 
   it('carries the signed copy and the sample’s Kyiv time', async () => {
@@ -92,6 +121,220 @@ describe('the markup rules', () => {
     const { text } = await rendered('invitation', 'uk');
     expect(text.split('\n')).toContain(`${ORIGIN}/sign-in`);
     expect(text.split('\n').every((line) => line.length <= 78)).toBe(true);
+  });
+});
+
+type Signed = {
+  subject: string;
+  preheader: string;
+  /** Set only where the heading is not the subject. */
+  heading?: string;
+  body: string[];
+  /** The button's label; its URL follows in the text part. */
+  action?: string;
+  noteLead: string;
+  note: string;
+  footer: string;
+};
+
+const GREETING = { uk: 'Вітаємо!', en: 'Hello,' };
+const CLOSING = { uk: 'З повагою, команда Quirenote', en: 'Best regards, The Quirenote team' };
+const FOOTER_ACCOUNT = {
+  uk: 'Ви отримали цей лист, бо маєте обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com.',
+  en: 'You’re receiving this email because you have a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com.',
+};
+// The account is gone, so it says «мали», not «маєте».
+const FOOTER_DELETED = {
+  uk: 'Ви отримали цей лист, бо мали обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com.',
+  en: 'You’re receiving this email because you had a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com.',
+};
+
+// The spec's tables for the three kinds, word for word.
+const SIGNED: Record<(typeof DELETION_KINDS)[number], Record<'uk' | 'en', Signed>> = {
+  'deletion-scheduled': {
+    uk: {
+      subject: 'Обліковий запис буде видалено',
+      preheader: 'Після 07.12.2026. До кінця цього дня видалення можна скасувати.',
+      heading: 'Обліковий запис буде видалено після 07.12.2026',
+      body: [
+        '07.11.2026 о 14:32 за київським часом Ви попросили видалити обліковий запис через 30 днів.',
+        'Буде видалено портфель — активи, транзакції й ціни, які Ви вводили, — і всі способи входу. Резервні копії бази очистяться протягом 35 днів.',
+        'Якщо передумаєте, увійдіть до кінця 07.12.2026 й натисніть «Скасувати видалення».',
+      ],
+      action: 'Увійти й скасувати',
+      noteLead: 'Ви не просили видаляти обліковий запис?',
+      note: 'Увійдіть, скасуйте видалення й напишіть на support@quirenote.com.',
+      footer: FOOTER_ACCOUNT.uk,
+    },
+    en: {
+      subject: 'Your account will be deleted',
+      preheader: 'After 07.12.2026. You can cancel until the end of that day.',
+      heading: 'Your account will be deleted after 07.12.2026',
+      body: [
+        'On 07.11.2026 at 14:32 Kyiv time, you asked for your account to be deleted in 30 days.',
+        'This will delete your portfolio — the assets, transactions and prices you entered — and every way to sign in. Database backups are cleared within 35 days.',
+        'If you change your mind, sign in by the end of 07.12.2026 and press “Cancel deletion”.',
+      ],
+      action: 'Sign in to cancel',
+      noteLead: 'Didn’t request this?',
+      note: 'Sign in, cancel the deletion and write to support@quirenote.com.',
+      footer: FOOTER_ACCOUNT.en,
+    },
+  },
+  'deletion-cancelled': {
+    uk: {
+      subject: 'Видалення скасовано',
+      preheader: 'Обліковий запис і портфель залишаються без змін.',
+      body: [
+        '09.11.2026 о 09:10 за київським часом видалення облікового запису скасовано. Обліковий запис і портфель залишаються без змін.',
+        'Якщо це були Ви, нічого робити не потрібно.',
+      ],
+      noteLead: 'Це були не Ви?',
+      note: 'Отже, хтось інший увійшов у Ваш обліковий запис. Якнайшвидше напишіть на support@quirenote.com.',
+      footer: FOOTER_ACCOUNT.uk,
+    },
+    en: {
+      subject: 'Deletion cancelled',
+      preheader: 'Your account and portfolio remain unchanged.',
+      body: [
+        'On 09.11.2026 at 09:10 Kyiv time, the deletion of your account was cancelled. Your account and portfolio remain unchanged.',
+        'If this was you, no action is needed.',
+      ],
+      noteLead: 'Wasn’t you?',
+      note: 'Then someone else has signed in to your account. Write to support@quirenote.com as soon as possible.',
+      footer: FOOTER_ACCOUNT.en,
+    },
+  },
+  'account-deleted': {
+    uk: {
+      subject: 'Обліковий запис видалено',
+      preheader: 'Портфель і способи входу видалено.',
+      body: [
+        '08.12.2026 о 00:05 за київським часом Ваш обліковий запис видалено, як Ви просили.',
+        'Портфель і всі способи входу видалено без можливості відновлення. Резервні копії бази очистяться протягом 35 днів.',
+        'Дякуємо, що користувалися Quirenote. Якщо захочете повернутися, подайте нову заявку.',
+      ],
+      noteLead: 'Ви не просили видаляти обліковий запис?',
+      note: 'Напишіть на support@quirenote.com.',
+      footer: FOOTER_DELETED.uk,
+    },
+    en: {
+      subject: 'Your account has been deleted',
+      preheader: 'Your portfolio and sign-in methods have been deleted.',
+      body: [
+        'On 08.12.2026 at 00:05 Kyiv time, your account was deleted, as you requested.',
+        'Your portfolio and every way to sign in have been deleted and can’t be restored. Database backups are cleared within 35 days.',
+        'Thank you for using Quirenote. If you’d like to return, you’re welcome to apply again.',
+      ],
+      noteLead: 'Didn’t request this?',
+      note: 'Write to support@quirenote.com.',
+      footer: FOOTER_DELETED.en,
+    },
+  },
+};
+const SIGNED_CASES = DELETION.map((c) => ({ ...c, copy: SIGNED[c.kind][c.language] }));
+
+/** What a reader gets from the text part: its blocks on one line, whatever the 78-column wrap. */
+const reading = (text: string) => text.replace(/\s+/g, ' ').trim();
+const signedText = (copy: Signed, language: 'uk' | 'en') =>
+  [
+    copy.heading ?? copy.subject,
+    GREETING[language],
+    ...copy.body,
+    ...(copy.action ? [copy.action, `${ORIGIN}/sign-in`] : []),
+    `${copy.noteLead} ${copy.note}`,
+    CLOSING[language],
+    '--',
+    copy.footer,
+    `Quirenote · ${ORIGIN}`,
+  ].join(' ');
+const stripTags = (fragment: string) =>
+  fragment.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, '');
+const headingOf = (html: string) => stripTags(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? '');
+const actionHref = (html: string) =>
+  html.match(/<a\b(?=[^>]*\bdata-action)[^>]*\bhref="([^"]*)"/)?.[1];
+
+describe('the deletion notices', () => {
+  // Blocks in the spec's order, the greeting and closing round them: a missing or reordered
+  // paragraph, a wrong note or the account footer on the deleted account all fail it.
+  it.each(SIGNED_CASES)(
+    '$kind/$language carries the signed copy, block for block',
+    async ({ kind, language, copy }) => {
+      const { subject, preheader, html, text } = await rendered(kind, language);
+      expect(subject).toBe(copy.subject);
+      expect(preheader).toBe(copy.preheader);
+      expect(html).toContain(copy.preheader);
+      expect(reading(text)).toBe(signedText(copy, language));
+    },
+  );
+
+  // Only the scheduled message's heading carries the day: its subject stays short in the inbox.
+  it.each(SIGNED_CASES)(
+    '$kind/$language heads the message with the signed heading, and titles it by the subject',
+    async ({ kind, language, copy }) => {
+      const { html } = await rendered(kind, language);
+      expect(headingOf(html)).toBe(copy.heading ?? copy.subject);
+      expect(html.match(/<title>[^<]*<\/title>/g)).toEqual([`<title>${copy.subject}</title>`]);
+    },
+  );
+
+  it.each(SIGNED_CASES)(
+    '$kind/$language acts only where the spec draws a button, to the sign-in page',
+    async ({ kind, language, copy }) => {
+      const { html, text } = await rendered(kind, language);
+      expect(actionHref(html)).toBe(copy.action ? `${ORIGIN}/sign-in` : undefined);
+      expect(text.split('\n').includes(`${ORIGIN}/sign-in`)).toBe(copy.action !== undefined);
+      expect(text.split('\n').every((line) => line.length <= 78)).toBe(true);
+    },
+  );
+
+  it.each(SIGNED_CASES)(
+    '$kind/$language shows every date as dd.MM.yyyy, never as stored',
+    async ({ kind, language }) => {
+      const { html, text } = await rendered(kind, language);
+      expect(html).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+      expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+      expect(text).toMatch(/\b\d{2}\.\d{2}\.\d{4}\b/);
+    },
+  );
+
+  // The stored day is `2026-12-07`; the reader gets 07.12.2026, in the heading, the pre-header and
+  // the body, and the subject, which the inbox line shows, carries no day at all.
+  it.each(LANGUAGES)(
+    'writes the scheduled day in %s as 07.12.2026, never as 2026-12-07',
+    async (language) => {
+      const { subject, preheader, html, text } = await rendered('deletion-scheduled', language);
+      expect(headingOf(html)).toMatch(/ 07\.12\.2026$/);
+      expect(preheader).toContain('07.12.2026');
+      expect(subject).not.toMatch(/\d/);
+      expect(`${html}${text}`).not.toContain('2026-12-07');
+    },
+  );
+
+  // The day is the route's stored one and the instant the press's: neither is a sample baked in.
+  it.each(LANGUAGES)('follows the params it is given, in %s', async (language) => {
+    const { preheader, html, text } = await render('deletion-scheduled', language, {
+      origin: ORIGIN,
+      requestedAt: '2027-01-05T08:15:00.000Z',
+      lastDay: '2027-02-04',
+    });
+    expect(headingOf(html)).toContain('04.02.2027');
+    expect(preheader).toContain('04.02.2027');
+    expect(reading(text)).toContain('05.01.2027');
+    expect(reading(text)).toContain('10:15');
+    expect(reading(text)).not.toContain('07.12.2026');
+  });
+
+  // The time is Kyiv's, and the day is Kyiv's with it: 22:30 UTC in November is already tomorrow,
+  // and in July Kyiv is three hours ahead, not two.
+  it.each([
+    ['2026-11-07T22:30:00.000Z', '08.11.2026 о 00:30', '08.11.2026 at 00:30'],
+    ['2026-07-07T11:32:00.000Z', '07.07.2026 о 14:32', '07.07.2026 at 14:32'],
+  ])('writes %s in Kyiv time', async (cancelledAt, uk, en) => {
+    const read = async (language: 'uk' | 'en') =>
+      reading((await render('deletion-cancelled', language, { origin: ORIGIN, cancelledAt })).text);
+    expect(await read('uk')).toContain(`${uk} за київським часом`);
+    expect(await read('en')).toContain(`On ${en} Kyiv time`);
   });
 });
 

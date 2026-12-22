@@ -2,9 +2,11 @@
 // and only behind a sign-in under five minutes old (*Auth model*). Each deletion is read back: the
 // answer alone would pass a route that answered 200 and deleted nothing.
 import type { PGlite } from '@electric-sql/pglite';
+import { InvokeCommand } from '@aws-sdk/client-lambda';
 import { MAX_BODY_BYTES } from '@quirenote/core/ops';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ADDRESS, watchConsole } from './__fixtures__/console';
 import { userDb } from './__fixtures__/pglite';
 import { insertUser, writeLedger } from './__fixtures__/user-ledger';
 import type { AccountIdentity } from './account-delete';
@@ -21,12 +23,30 @@ import {
 import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-user';
 import { connect } from './dsql';
 import type { ApiEvent, ApiResult, EmptyResult } from './http';
+import type { MailEvent } from './mail';
 import type { SqlClient } from './migrate';
+import type { Notifier } from './notify';
 import { proveRouteContract, recorder } from './route-contract';
 
 vi.mock('./dsql', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./dsql')>()),
   connect: vi.fn(),
+}));
+
+// The handler's own clients: the identity one answers every call with nobody to find, and the
+// mail one's sends are kept, so nothing reaches AWS and what the handler invokes can be read.
+const lambdaSend = vi.hoisted(() => vi.fn<(command: unknown) => Promise<object>>(async () => ({})));
+vi.mock('@aws-sdk/client-lambda', async (actual) => ({
+  ...(await actual<typeof import('@aws-sdk/client-lambda')>()),
+  LambdaClient: vi.fn(function () {
+    return { send: lambdaSend };
+  }),
+}));
+vi.mock('@aws-sdk/client-cognito-identity-provider', async (actual) => ({
+  ...(await actual<typeof import('@aws-sdk/client-cognito-identity-provider')>()),
+  CognitoIdentityProviderClient: vi.fn(function () {
+    return { send: async () => ({}) };
+  }),
 }));
 
 const { observed, record } = recorder(DELETION_ROUTE);
@@ -41,10 +61,40 @@ const NOW_BODY = { timing: 'now' };
 const LATER_BODY = { timing: 'later' };
 /** The last day a press at NOW gives (#572): the 30th Kyiv day after it. */
 const DUE = '2026-11-29';
+const MAIL_FUNCTION = 'quirenote-mail-function';
+const NOW_ISO = new Date(NOW).toISOString();
 
 let db: PGlite;
 let pooled: Set<string>;
 let calls: string[];
+/** Every invoke the deletion asked for, as the notifier received it. */
+let invoked: Parameters<Notifier['invoke']>[0][];
+
+const recording: Notifier = {
+  invoke: async (input) => {
+    invoked.push(input);
+    return {};
+  },
+};
+/** The mail events those invokes carry, as the mail function reads them. */
+const sent = () => invoked.map(({ Payload }) => JSON.parse(Payload) as MailEvent);
+
+const scheduledNotice: MailEvent = {
+  kind: 'deletion-scheduled',
+  userId: SUB,
+  params: { requestedAt: NOW_ISO, lastDay: DUE },
+};
+const cancelledNotice: MailEvent = {
+  kind: 'deletion-cancelled',
+  userId: SUB,
+  params: { cancelledAt: NOW_ISO },
+};
+const deletedNotice = (language: 'uk' | 'en' = 'uk'): MailEvent => ({
+  kind: 'account-deleted',
+  userId: SUB,
+  to: { address: EMAIL, language },
+  params: { deletedAt: NOW_ISO },
+});
 
 const missing = () =>
   Object.assign(new Error('User does not exist.'), { name: 'UserNotFoundException' });
@@ -67,6 +117,7 @@ const deps = (over: Partial<DeletionDeps> = {}): DeletionDeps => ({
   identity,
   userPoolId: POOL,
   now: () => NOW,
+  notifier: recording,
   ...over,
 });
 
@@ -125,7 +176,10 @@ beforeEach(async () => {
   await writeLedger(db, SUB, ledger);
   pooled = new Set([EMAIL]);
   calls = [];
+  invoked = [];
+  lambdaSend.mockClear();
   vi.stubEnv('OPEN_REGISTRATION', 'false');
+  vi.stubEnv('MAIL_FUNCTION_NAME', MAIL_FUNCTION);
   vi.mocked(connect).mockRejectedValue(new Error('no cluster in a test'));
 });
 
@@ -321,6 +375,22 @@ describe('a deletion that stopped after the row, before the identity', () => {
     expect((await post(NOW_BODY, { c })).statusCode).toBe(401);
     expect(pooled.size).toBe(1);
   });
+
+  // The row, and the settings it held, went with the first try: the language is the default.
+  it('sends account-deleted to the token’s own verified address, in the default language', async () => {
+    expect(answer(await post(NOW_BODY))).toEqual([200, { status: 'deleted' }]);
+    expect(sent()).toEqual([deletedNotice('uk')]);
+  });
+
+  it.each([
+    ['unverified', 'false'],
+    ['unasserted', undefined],
+  ])('sends no notice under an address the provider left %s', async (_, verified) => {
+    const c = claims({ email_verified: verified });
+    if (verified === undefined) delete c.email_verified;
+    expect((await post(NOW_BODY, { c })).statusCode).toBe(403);
+    expect(invoked).toEqual([]);
+  });
 });
 
 /** The hold as the row stores it: the last day, and the request's instant to the millisecond. */
@@ -513,6 +583,397 @@ describe('cancelling a scheduled deletion', () => {
   });
 });
 
+const storeSettings = (text: string | null) =>
+  db.query('UPDATE app_user SET settings = $1', [text]);
+
+/** A notifier that reads the world as it is when invoked, which is what "after the write" means. */
+const observing = <T>(look: () => Promise<T>, seen: T[]): Notifier => ({
+  invoke: async () => {
+    seen.push(await look());
+    return {};
+  },
+});
+
+/** The cluster, with something that happens first to each statement matching `sql`. */
+const ahead = (sql: RegExp, first: () => Promise<unknown>): SqlClient => ({
+  query: async (text, values) => {
+    if (sql.test(text)) await first();
+    return db.query(text, values);
+  },
+});
+
+/** The cluster, refusing each statement matching `sql`. */
+const refusing = (sql: RegExp): SqlClient => ({
+  query: (text, values) =>
+    sql.test(text) ? Promise.reject(new Error('the cluster said no')) : db.query(text, values),
+});
+
+const liftHold = () =>
+  db.query('UPDATE app_user SET deletion_due = NULL, deletion_requested_at = NULL');
+
+// The account's holder is told after each write that earned it, once, and never for one that did
+// not happen: the notice is queued, and a failure to queue it is not the deletion's.
+describe('the notices a deletion queues', () => {
+  describe('scheduling it', () => {
+    it('invokes the mail function once, asynchronously, with the press’s instant and the stored day', async () => {
+      expect(answer(await post(LATER_BODY))).toEqual([202, { status: 'scheduled', date: DUE }]);
+      expect(invoked).toEqual([
+        expect.objectContaining({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' }),
+      ]);
+      expect(sent()).toEqual([scheduledNotice]);
+      // The account is there to be read, so the event carries no address of its own.
+      expect(sent()[0]).not.toHaveProperty('to');
+    });
+
+    it('sends the day the row stores, not the one the rule computes', async () => {
+      // A row whose day differs from the rule's, which only a read of the row names.
+      const stored = '2026-11-28';
+      const restating: SqlClient = {
+        query: (text, values) =>
+          db.query(
+            text,
+            /SET deletion_due/.test(text) && values ? [values[0], stored, values[2]] : values,
+          ),
+      };
+      const res = await post(LATER_BODY, { d: deps({ user: restating }) });
+      expect(answer(res)).toEqual([202, { status: 'scheduled', date: stored }]);
+      expect(sent()).toEqual([
+        { ...scheduledNotice, params: { requestedAt: NOW_ISO, lastDay: stored } },
+      ]);
+    });
+
+    it('sends it once the sessions have ended and the hold is stored', async () => {
+      const seen: unknown[] = [];
+      const notifier = observing(async () => ({ hold: await holdOf(), calls: [...calls] }), seen);
+      await post(LATER_BODY, { d: deps({ notifier }) });
+      expect(seen).toEqual([
+        {
+          hold: { due: DUE, requested: '2026-10-30T12:00:00.000Z' },
+          calls: [`signOut ${EMAIL}`],
+        },
+      ]);
+    });
+
+    // Once held, the account is refused here, so no later press could send what this one lost.
+    it('needs no second read of the row to answer and to send it', async () => {
+      const d = deps({ user: refusing(/^\s*SELECT deletion_due/) });
+      expect(answer(await post(LATER_BODY, { d }))).toEqual([
+        202,
+        { status: 'scheduled', date: DUE },
+      ]);
+      expect(sent()).toEqual([scheduledNotice]);
+    });
+
+    it('sends nothing for a press another one beat to the hold, which keeps its own day', async () => {
+      const raced = ahead(/SET deletion_due/, hold);
+      const res = await post(LATER_BODY, { d: deps({ user: raced }) });
+      expect(answer(res)).toEqual([202, { status: 'scheduled', date: DUE }]);
+      expect(await holdOf()).toEqual({ due: DUE, requested: '2026-10-30T11:00:00.000Z' });
+      expect(invoked).toEqual([]);
+    });
+  });
+
+  describe('cancelling it', () => {
+    beforeEach(hold);
+
+    it('invokes the mail function once with the clock’s instant', async () => {
+      expect((await cancel()).statusCode).toBe(204);
+      expect(invoked).toEqual([
+        expect.objectContaining({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' }),
+      ]);
+      expect(sent()).toEqual([cancelledNotice]);
+      expect(sent()[0]).not.toHaveProperty('to');
+    });
+
+    it('sends it once the hold is lifted', async () => {
+      const seen: unknown[] = [];
+      const notifier = observing(async () => ({ hold: await holdOf() }), seen);
+      await cancel({ d: deps({ notifier }) });
+      expect(seen).toEqual([{ hold: { due: null, requested: null } }]);
+    });
+
+    it('sends nothing when no deletion waits, and answers 204 all the same', async () => {
+      await liftHold();
+      expect((await cancel()).statusCode).toBe(204);
+      expect(invoked).toEqual([]);
+    });
+
+    it('sends nothing for a cancel another one beat to the hold, and answers 204 all the same', async () => {
+      const raced = ahead(/SET deletion_due = NULL/, liftHold);
+      expect((await cancel({ d: deps({ user: raced }) })).statusCode).toBe(204);
+      expect(invoked).toEqual([]);
+    });
+  });
+
+  describe('deleting at once', () => {
+    it('invokes the mail function once with the address and language the account held', async () => {
+      await storeSettings('{"language":"en"}');
+      expect(answer(await post(NOW_BODY))).toEqual([200, { status: 'deleted' }]);
+      expect(invoked).toEqual([
+        expect.objectContaining({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' }),
+      ]);
+      expect(sent()).toEqual([deletedNotice('en')]);
+    });
+
+    it.each([[null], ['{"theme":"dark"}'], ['{"language":"fr"}']])(
+      'names uk for the settings %s, which hold no language the app offers',
+      async (stored) => {
+        await storeSettings(stored);
+        expect((await post(NOW_BODY)).statusCode).toBe(200);
+        expect(sent()).toEqual([deletedNotice('uk')]);
+      },
+    );
+
+    // The row is what the identities were deleted under, and it is gone before the notice is sent.
+    it('mails the address the row holds, which the token’s own may have moved from', async () => {
+      const c = claims({ email: 'moved@quirenote.com' });
+      expect((await post(NOW_BODY, { c })).statusCode).toBe(200);
+      expect(sent()).toEqual([deletedNotice('uk')]);
+    });
+
+    it('sends it once the rows and the identity are gone', async () => {
+      const seen: unknown[] = [];
+      const notifier = observing(
+        async () => ({
+          rows: await rowOf(),
+          assets: (await db.query('SELECT 1 FROM asset')).rows.length,
+          pooled: pooled.size,
+        }),
+        seen,
+      );
+      await post(NOW_BODY, { d: deps({ notifier }) });
+      expect(seen).toEqual([{ rows: [], assets: 0, pooled: 0 }]);
+    });
+
+    // The gate answers such an account as gone, and its row still holds the address and language.
+    it('mails a held account whose last day has ended by its row, as the purge would', async () => {
+      await storeSettings('{"language":"en"}');
+      await hold();
+      const now = Date.parse('2026-11-29T22:01:00Z');
+      const c = claims({ auth_time: String(now / 1000 - 30), email: 'moved@quirenote.com' });
+      expect((await post(NOW_BODY, { c, d: deps({ now: () => now }) })).statusCode).toBe(200);
+      expect(await rowOf()).toEqual([]);
+      expect(sent()).toEqual([
+        { ...deletedNotice('en'), params: { deletedAt: new Date(now).toISOString() } },
+      ]);
+    });
+
+    // The first ask may have deleted all of it and failed before its notice, so the last one sends:
+    // twice is a repeated letter, never is an account that went without one.
+    it('sends the notice when an ask that failed at the end is asked again', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const failing: AccountIdentity = {
+        ...identity,
+        listUsers: async (input) => {
+          if (pooled.size === 0) throw new Error('the pool said no');
+          return identity.listUsers(input);
+        },
+      };
+      expect((await post(NOW_BODY, { d: deps({ identity: failing }) })).statusCode).toBe(500);
+      expect([await rowOf(), pooled.size, invoked]).toEqual([[], 0, []]);
+      expect(answer(await post(NOW_BODY))).toEqual([200, { status: 'deleted' }]);
+      expect(sent()).toEqual([deletedNotice('uk')]);
+    });
+
+    it('sends one notice across a deletion that failed part way and the ask that finished it', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      await storeSettings('{"language":"en"}');
+      const failing = refusing(/^\s*DELETE FROM app_user/);
+      expect((await post(NOW_BODY, { d: deps({ user: failing }) })).statusCode).toBe(500);
+      expect(invoked).toEqual([]);
+      expect(answer(await post(NOW_BODY))).toEqual([200, { status: 'deleted' }]);
+      expect(sent()).toEqual([deletedNotice('en')]);
+    });
+  });
+
+  // The notice is asked for after the write, so failing to ask costs a log line and nothing else.
+  // The invoke is counted: a route that never asked would pass these without it.
+  describe('an invoke that fails', () => {
+    const failures: [string, Notifier][] = [
+      [
+        'rejects',
+        {
+          invoke: async (input) => {
+            invoked.push(input);
+            throw Object.assign(new Error(`Rate exceeded for ${EMAIL}`), {
+              name: 'TooManyRequestsException',
+            });
+          },
+        },
+      ],
+      [
+        'throws',
+        {
+          invoke: (input) => {
+            invoked.push(input);
+            throw new Error(`The client could not be built for ${EMAIL}`);
+          },
+        },
+      ],
+    ];
+    const assetsHeld = async () => (await db.query('SELECT 1 FROM asset')).rows.length;
+    const cases: {
+      name: string;
+      before?: () => Promise<unknown>;
+      run: (d: DeletionDeps) => Promise<ApiResult | EmptyResult>;
+      answered: readonly [number, unknown];
+      stands: () => Promise<unknown>;
+      stood: unknown;
+    }[] = [
+      {
+        name: 'scheduling',
+        run: (d) => post(LATER_BODY, { d }),
+        answered: [202, { status: 'scheduled', date: DUE }],
+        stands: async () => ({
+          hold: await holdOf(),
+          rows: (await rowOf()).length,
+          pooled: [...pooled],
+          calls,
+        }),
+        stood: {
+          hold: { due: DUE, requested: '2026-10-30T12:00:00.000Z' },
+          rows: 1,
+          pooled: [EMAIL],
+          calls: [`signOut ${EMAIL}`],
+        },
+      },
+      {
+        name: 'cancelling',
+        before: hold,
+        run: (d) => cancel({ d }),
+        answered: [204, undefined],
+        stands: async () => ({
+          hold: await holdOf(),
+          rows: (await rowOf()).length,
+          pooled: [...pooled],
+          calls,
+        }),
+        stood: { hold: { due: null, requested: null }, rows: 1, pooled: [EMAIL], calls: [] },
+      },
+      {
+        name: 'deleting at once',
+        run: (d) => post(NOW_BODY, { d }),
+        answered: [200, { status: 'deleted' }],
+        stands: async () => ({
+          rows: (await rowOf()).length,
+          assets: await assetsHeld(),
+          pooled: [...pooled],
+          calls,
+        }),
+        stood: { rows: 0, assets: 0, pooled: [], calls: [`signOut ${EMAIL}`, `delete ${EMAIL}`] },
+      },
+    ];
+
+    describe.each(cases)('$name', ({ before, run, answered, stands, stood }) => {
+      let watched: ReturnType<typeof watchConsole>;
+      beforeEach(() => {
+        watched = watchConsole();
+      });
+      afterEach(() => watched.restore());
+
+      it.each(failures)(
+        'answers as it would without it when the invoke %s, and leaves the database so',
+        async (_how, notifier) => {
+          await before?.();
+          expect(answer(await run(deps({ notifier })))).toEqual(answered);
+          expect(invoked).toHaveLength(1);
+          expect(await stands()).toEqual(stood);
+          for (const line of watched.lines()) expect(line).not.toMatch(ADDRESS);
+        },
+      );
+    });
+  });
+
+  // Nothing was written, so nothing is told.
+  describe('a refusal or a failure', () => {
+    const stale = () => claims({ auth_time: String(NOW_S - 300) });
+    const soleSuperAdmin = () => db.query("UPDATE app_user SET role = 'super_admin'");
+    const after = async <T>(setup: () => Promise<unknown>, run: () => Promise<T>) => {
+      await setup();
+      return run();
+    };
+    const secondPass = (): SqlClient => {
+      let passes = 0;
+      return {
+        query: (text, values) =>
+          /^\s*DELETE FROM app_user/.test(text) && (passes += 1) === 2
+            ? Promise.reject(new Error('the cluster said no'))
+            : db.query(text, values),
+      };
+    };
+    const cannotSignOut: AccountIdentity = {
+      ...identity,
+      adminUserGlobalSignOut: () => Promise.reject(new Error('the pool said no')),
+    };
+
+    it.each([
+      ['a sign-in five minutes old, asked at once', 401, () => post(NOW_BODY, { c: stale() })],
+      ['a sign-in five minutes old, asked 30 days on', 401, () => post(LATER_BODY, { c: stale() })],
+      [
+        'the only super-admin, asked at once',
+        409,
+        () => after(soleSuperAdmin, () => post(NOW_BODY)),
+      ],
+      [
+        'the only super-admin, asked 30 days on',
+        409,
+        () => after(soleSuperAdmin, () => post(LATER_BODY)),
+      ],
+      ['an account already held, asked at once', 403, () => after(hold, () => post(NOW_BODY))],
+      ['an account already held, asked 30 days on', 403, () => after(hold, () => post(LATER_BODY))],
+      [
+        'sessions that cannot be ended',
+        500,
+        () => post(LATER_BODY, { d: deps({ identity: cannotSignOut }) }),
+      ],
+      [
+        'a hold the cluster refuses',
+        500,
+        () => post(LATER_BODY, { d: deps({ user: refusing(/SET deletion_due/) }) }),
+      ],
+      [
+        'a cluster that fails part way through the delete',
+        500,
+        () => post(NOW_BODY, { d: deps({ user: refusing(/^\s*DELETE FROM app_user/) }) }),
+      ],
+      [
+        'a cluster that fails on the second pass over the rows',
+        500,
+        () => post(NOW_BODY, { d: deps({ user: secondPass() }) }),
+      ],
+      [
+        'a function that names no pool',
+        500,
+        () => post(NOW_BODY, { d: deps({ userPoolId: undefined }) }),
+      ],
+      [
+        'a cancel the cluster fails',
+        500,
+        () => after(hold, () => cancel({ d: deps({ user: refusing(/^\s*UPDATE app_user/) }) })),
+      ],
+      [
+        'a cancel signed in before the request',
+        403,
+        () =>
+          after(hold, () => cancel({ c: claims({ auth_time: String(REQUESTED / 1000 - 60) }) })),
+      ],
+      [
+        'a cancel after the last day',
+        403,
+        () =>
+          after(hold, () => cancel({ d: deps({ now: () => Date.parse('2026-11-29T22:00:00Z') }) })),
+      ],
+    ] as [string, number, () => Promise<ApiResult | EmptyResult>][])(
+      '%s answers %i and invokes nothing',
+      async (_what, status, run) => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        expect((await run()).statusCode).toBe(status);
+        expect(invoked).toEqual([]);
+      },
+    );
+  });
+});
+
 describe('the function that serves it', () => {
   it('serves the deletion at /me/deletion, and its cancel as a DELETE of it', () => {
     expect(DELETION_ROUTE).toBe('POST /me/deletion');
@@ -549,6 +1010,46 @@ describe('the function that serves it', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const e = event(NOW_BODY);
     expect(answer(record(e, await rawHandler(e)))).toEqual([500, { error: 'internal' }]);
+  });
+
+  // The notifier it builds is the one that asks the mail function, so each notice reaches the
+  // client the SDK was given, as an asynchronous invoke of the function the stack names.
+  describe('queues each notice through the real notifier', () => {
+    beforeEach(() => {
+      vi.mocked(connect).mockResolvedValue({
+        query: (text: string, values?: unknown[]) => db.query(text, values),
+        end: async () => {},
+      } as unknown as Awaited<ReturnType<typeof connect>>);
+      vi.stubEnv('USER_POOL_ID', POOL);
+      vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    });
+
+    const invokedOnce = (notice: MailEvent) => {
+      const [command, ...rest] = lambdaSend.mock.calls.map(([sent]) => sent as InvokeCommand);
+      expect(rest).toEqual([]);
+      expect(command).toBeInstanceOf(InvokeCommand);
+      expect(command.input).toMatchObject({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' });
+      expect(JSON.parse(String(command.input.Payload))).toEqual(notice);
+    };
+
+    it('for a deletion scheduled 30 days on', async () => {
+      const e = event(LATER_BODY);
+      expect(record(e, await rawHandler(e)).statusCode).toBe(202);
+      invokedOnce(scheduledNotice);
+    });
+
+    it('for a cancelled deletion', async () => {
+      await hold();
+      const e: ApiEvent = { ...event(undefined), routeKey: CANCEL_ROUTE, body: undefined };
+      expect(record(e, await rawHandler(e)).statusCode).toBe(204);
+      invokedOnce(cancelledNotice);
+    });
+
+    it('for an account deleted at once', async () => {
+      const e = event(NOW_BODY);
+      expect(record(e, await rawHandler(e)).statusCode).toBe(200);
+      invokedOnce(deletedNotice('uk'));
+    });
   });
 });
 

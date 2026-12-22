@@ -55,10 +55,11 @@ export function Layout(props: {
   origin: string;
   subject: string;
   preheader: string;
+  heading?: string;
   footer: string;
   content: ReactNode;
 }) {
-  const { language, origin, subject, preheader, footer, content } = props;
+  const { language, origin, subject, preheader, heading = subject, footer, content } = props;
   const shared = SHARED[language];
   const mark = (theme: 'light' | 'dark') => (
     <Img
@@ -145,7 +146,7 @@ export function Layout(props: {
                   color: L.ink,
                 }}
               >
-                {subject}
+                {heading}
               </h1>
               <Paragraph>{shared.greeting}</Paragraph>
               {content}

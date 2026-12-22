@@ -2,15 +2,19 @@
 // Kyiv, through the same core as a deletion asked for at once, and one that fails is finished by a
 // later run with nobody asking. Each deletion is read back, never taken from the answer.
 import type { PGlite } from '@electric-sql/pglite';
+import { InvokeCommand } from '@aws-sdk/client-lambda';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ADDRESS, watchConsole } from './__fixtures__/console';
 import { userDb } from './__fixtures__/pglite';
 import { insertUser, writeLedger } from './__fixtures__/user-ledger';
 import type { AccountIdentity } from './account-delete';
 import { authorize } from './authorize';
 import { connect } from './dsql';
 import type { ApiEvent } from './http';
+import type { MailEvent } from './mail';
 import type { SqlClient } from './migrate';
+import type { Notifier } from './notify';
 import { type PurgeDeps, handler, purge } from './purge';
 
 vi.mock('./dsql', async (importOriginal) => ({
@@ -26,7 +30,17 @@ vi.mock('@aws-sdk/client-cognito-identity-provider', async (actual) => ({
   }),
 }));
 
+// The mail client's sends are kept, so what the handler invokes can be read and nothing reaches AWS.
+const lambdaSend = vi.hoisted(() => vi.fn<(command: unknown) => Promise<object>>(async () => ({})));
+vi.mock('@aws-sdk/client-lambda', async (actual) => ({
+  ...(await actual<typeof import('@aws-sdk/client-lambda')>()),
+  LambdaClient: vi.fn(function () {
+    return { send: lambdaSend };
+  }),
+}));
+
 const POOL = 'eu-north-1_EXAMPLE';
+const MAIL_FUNCTION = 'quirenote-mail-function';
 const ALICE = '9f1e2d3c-0000-4000-8000-0000000000a1';
 const ALICE_EMAIL = 'alice@quirenote.com';
 const BOB = '9f1e2d3c-0000-4000-8000-0000000000b2';
@@ -36,12 +50,35 @@ const DUE = '2026-11-29';
 const LAST_INSTANT = Date.parse('2026-11-29T21:59:59.999Z');
 const AFTER = Date.parse('2026-11-29T22:05:00Z');
 const PLENTY = () => 60_000;
+const AFTER_ISO = new Date(AFTER).toISOString();
 
 let db: PGlite;
 let pooled: Set<string>;
 /** Username to `sub`, for the profiles only the `sub` filter finds. */
 let keyed: Map<string, string>;
 let calls: string[];
+/** Every invoke the purge asked for, as the notifier received it. */
+let invoked: Parameters<Notifier['invoke']>[0][];
+
+const recording: Notifier = {
+  invoke: async (input) => {
+    invoked.push(input);
+    return {};
+  },
+};
+/** The mail events those invokes carry, as the mail function reads them. */
+const sent = () => invoked.map(({ Payload }) => JSON.parse(Payload) as MailEvent);
+
+const deletedNotice = (
+  userId: string,
+  address: string,
+  language: 'uk' | 'en' = 'uk',
+): MailEvent => ({
+  kind: 'account-deleted',
+  userId,
+  to: { address, language },
+  params: { deletedAt: AFTER_ISO },
+});
 
 const missing = () =>
   Object.assign(new Error('User does not exist.'), { name: 'UserNotFoundException' });
@@ -71,6 +108,7 @@ const deps = (over: Partial<PurgeDeps> = {}): PurgeDeps => ({
   identity,
   userPoolId: POOL,
   now: () => AFTER,
+  notifier: recording,
   ...over,
 });
 
@@ -114,7 +152,10 @@ beforeEach(async () => {
   pooled = new Set([ALICE_EMAIL, BOB_EMAIL]);
   keyed = new Map();
   calls = [];
+  invoked = [];
+  lambdaSend.mockClear();
   vi.stubEnv('OPEN_REGISTRATION', 'false');
+  vi.stubEnv('MAIL_FUNCTION_NAME', MAIL_FUNCTION);
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.mocked(connect).mockRejectedValue(new Error('no cluster in a test'));
 });
@@ -292,6 +333,180 @@ describe('the purge', () => {
   });
 });
 
+const storeSettings = (userId: string, text: string | null) =>
+  db.query('UPDATE app_user SET settings = $2 WHERE user_id = $1', [userId, text]);
+
+/** The cluster, refusing each statement matching `sql`. */
+const refusing = (sql: RegExp): SqlClient => ({
+  query: (text, values) =>
+    sql.test(text) ? Promise.reject(new Error('the cluster said no')) : db.query(text, values),
+});
+
+// The account is told once it is gone, and never for a purge that did not finish: the run that
+// finishes it is the one that tells, and a notice that cannot be queued is a log line, not a failure.
+describe('the notice a purge queues', () => {
+  const cannotSignOut: AccountIdentity = {
+    ...identity,
+    adminUserGlobalSignOut: () => Promise.reject(new Error('the pool said no')),
+  };
+  const cannotDelete: AccountIdentity = {
+    ...identity,
+    adminDeleteUser: () => Promise.reject(new Error('the pool said no')),
+  };
+
+  it('invokes the mail function once for the account, with the address and language it held', async () => {
+    await storeSettings(ALICE, '{"language":"en"}');
+    expect(await purge(deps(), PLENTY)).toBe(true);
+    expect(invoked).toEqual([
+      expect.objectContaining({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' }),
+    ]);
+    expect(sent()).toEqual([deletedNotice(ALICE, ALICE_EMAIL, 'en')]);
+  });
+
+  it.each([[null], ['{"theme":"dark"}'], ['{"language":"fr"}']])(
+    'names uk for the settings %s, which hold no language the app offers',
+    async (stored) => {
+      await storeSettings(ALICE, stored);
+      expect(await purge(deps(), PLENTY)).toBe(true);
+      expect(sent()).toEqual([deletedNotice(ALICE, ALICE_EMAIL, 'uk')]);
+    },
+  );
+
+  // The row is what holds the address, so it is read before the rows go.
+  it('sends it once the rows and the identity are gone', async () => {
+    const seen: unknown[] = [];
+    const notifier: Notifier = {
+      invoke: async () => {
+        seen.push({ rows: await rows(), assets: await assets(), pooled: [...pooled] });
+        return {};
+      },
+    };
+    await purge(deps({ notifier }), PLENTY);
+    expect(seen).toEqual([{ rows: [BOB], assets: 0, pooled: [BOB_EMAIL] }]);
+  });
+
+  it('sends each of two accounts due its own notice, to its own address and in its own language', async () => {
+    await hold(BOB);
+    await storeSettings(ALICE, '{"language":"en"}');
+    await storeSettings(BOB, '{"language":"uk"}');
+    expect(await purge(deps(), PLENTY)).toBe(true);
+    expect(await rows()).toEqual([]);
+    expect(sent()).toEqual([
+      deletedNotice(ALICE, ALICE_EMAIL, 'en'),
+      deletedNotice(BOB, BOB_EMAIL, 'uk'),
+    ]);
+  });
+
+  it.each([
+    ['a session the pool cannot end', cannotSignOut],
+    ['an identity the pool cannot delete', cannotDelete],
+  ])(
+    'sends nothing for an account that fails in the pool before its rows: %s',
+    async (_what, failing) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect(await purge(deps({ identity: failing }), PLENTY)).toBe(false);
+      expect(await rows()).toEqual([ALICE, BOB]);
+      expect(invoked).toEqual([]);
+    },
+  );
+
+  it('sends nothing for the only super-admin, which it refuses', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await db.query("UPDATE app_user SET role = 'super_admin' WHERE user_id = $1", [ALICE]);
+    expect(await purge(deps(), PLENTY)).toBe(false);
+    expect(await rows()).toEqual([ALICE, BOB]);
+    expect(invoked).toEqual([]);
+  });
+
+  it.each([
+    ['a batch of its data', /^\s*DELETE FROM asset/],
+    ['its row', /^\s*DELETE FROM app_user/],
+  ])('sends nothing for an account whose rows fail to delete at %s', async (_where, sql) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await purge(deps({ user: refusing(sql) }), PLENTY)).toBe(false);
+    expect(await rows()).toContain(ALICE);
+    expect(invoked).toEqual([]);
+  });
+
+  it.each([
+    ['its identity', () => ({ identity: cannotDelete })],
+    ['its rows', () => ({ user: refusing(/^\s*DELETE FROM app_user/) })],
+  ])(
+    'sends one notice when a run that failed at %s is finished by a later one',
+    async (_where, failing) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect(await purge(deps(failing()), PLENTY)).toBe(false);
+      expect(invoked).toEqual([]);
+
+      const later = AFTER + 3_600_000;
+      expect(await purge(deps({ now: () => later }), PLENTY)).toBe(true);
+      expect(sent()).toEqual([
+        {
+          ...deletedNotice(ALICE, ALICE_EMAIL),
+          params: { deletedAt: new Date(later).toISOString() },
+        },
+      ]);
+    },
+  );
+
+  it('sends nothing while the last day has not ended, or when the run has no time left', async () => {
+    await purge(deps({ now: () => LAST_INSTANT }), PLENTY);
+    await purge(deps(), () => 0);
+    expect(invoked).toEqual([]);
+  });
+
+  describe('an invoke that fails', () => {
+    let watched: ReturnType<typeof watchConsole>;
+    beforeEach(() => {
+      watched = watchConsole();
+    });
+    afterEach(() => watched.restore());
+
+    const failures: [string, Notifier][] = [
+      [
+        'rejects',
+        {
+          invoke: async (input) => {
+            invoked.push(input);
+            throw Object.assign(new Error(`Rate exceeded for ${ALICE_EMAIL}`), {
+              name: 'TooManyRequestsException',
+            });
+          },
+        },
+      ],
+      [
+        'throws',
+        {
+          invoke: (input) => {
+            invoked.push(input);
+            throw new Error(`The client could not be built for ${ALICE_EMAIL}`);
+          },
+        },
+      ],
+    ];
+
+    // The invoke is counted, so a purge that never asked passes none of these.
+    it.each(failures)(
+      'leaves the run clean and the account gone when the invoke %s',
+      async (_how, notifier) => {
+        expect(await purge(deps({ notifier }), PLENTY)).toBe(true);
+        expect(invoked).toHaveLength(1);
+        expect(await rows()).toEqual([BOB]);
+        expect(await assets()).toBe(0);
+        expect(pooled).toEqual(new Set([BOB_EMAIL]));
+        for (const line of watched.lines()) expect(line).not.toMatch(ADDRESS);
+      },
+    );
+
+    it.each(failures)('goes on to the next account when the invoke %s', async (_how, notifier) => {
+      await hold(BOB);
+      expect(await purge(deps({ notifier }), PLENTY)).toBe(true);
+      expect(invoked).toHaveLength(2);
+      expect(await rows()).toEqual([]);
+    });
+  });
+});
+
 // A hand `{}` runs the same purge and is not the schedule's firing, which the two alarms read.
 describe('the scheduled run’s own lines', () => {
   const context = (ms = 60_000) => ({ getRemainingTimeInMillis: () => ms });
@@ -354,5 +569,38 @@ describe('the scheduled run’s own lines', () => {
     connected((text, values) => db.query(text, values));
     await handler({}, context());
     expect(signals()).toEqual([]);
+  });
+
+  // The notifier it builds is the one that asks the mail function, so the notice reaches the client
+  // the SDK was given as an asynchronous invoke of the function the stack names.
+  it('queues the notice through the real notifier, and writes the run line alone', async () => {
+    connected((text, values) => db.query(text, values));
+    vi.spyOn(Date, 'now').mockReturnValue(AFTER);
+    await handler({ scheduled: true }, context());
+
+    const [command, ...rest] = lambdaSend.mock.calls.map(([sent]) => sent as InvokeCommand);
+    expect(rest).toEqual([]);
+    expect(command).toBeInstanceOf(InvokeCommand);
+    expect(command.input).toMatchObject({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' });
+    expect(JSON.parse(String(command.input.Payload))).toEqual(deletedNotice(ALICE, ALICE_EMAIL));
+    expect(signals()).toEqual([RAN]);
+  });
+
+  it('writes the run line alone when the real notifier’s invoke fails', async () => {
+    const watched = watchConsole();
+    lambdaSend.mockRejectedValueOnce(
+      Object.assign(new Error(`Rate exceeded for ${ALICE_EMAIL}`), {
+        name: 'TooManyRequestsException',
+      }),
+    );
+    connected((text, values) => db.query(text, values));
+    vi.spyOn(Date, 'now').mockReturnValue(AFTER);
+    await handler({ scheduled: true }, context());
+
+    expect(lambdaSend).toHaveBeenCalledTimes(1);
+    expect(await rows()).toEqual([BOB]);
+    expect(signals()).toEqual([RAN]);
+    for (const line of watched.lines()) expect(line).not.toMatch(ADDRESS);
+    watched.restore();
   });
 });

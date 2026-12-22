@@ -1629,10 +1629,11 @@ describe('the user stack purges the accounts whose deletion is due, hourly, in b
     });
   });
 
-  // The deletion's own three calls on ONE pool, and the cluster: what the core needs, no more.
-  it('connects to this stack’s cluster and deletes in this stack’s pool, and holds no other grant', () => {
+  // The deletion's own three calls on ONE pool, and the cluster: what the core needs, and the one
+  // invoke that asks the mail function for the notice.
+  it('connects to this stack’s cluster, deletes in this stack’s pool and invokes the mail function, and holds no other grant', () => {
     const grants = ['Resources', 'PurgeFunction', 'Properties', 'Policies', 0, 'Statement'];
-    expect(inlineStatements(user, 'PurgeFunction')).toHaveLength(2);
+    expect(inlineStatements(user, 'PurgeFunction')).toHaveLength(3);
     expect(grantAt(userDoc, grants, 'dsql:DbConnectAdmin')).toEqual({
       tag: '!GetAtt',
       value: 'UserCluster.ResourceArn',
@@ -1644,6 +1645,10 @@ describe('the user stack purges the accounts whose deletion is due, hourly, in b
         'cognito-idp:ListUsers',
       ]),
     ).toEqual({ tag: '!GetAtt', value: 'UserPool.Arn' });
+    expect(grantAt(userDoc, grants, 'lambda:InvokeFunction')).toEqual({
+      tag: '!GetAtt',
+      value: 'MailFunction.Arn',
+    });
     expect(intrinsicAt(userDoc, ...envVars('PurgeFunction'), 'DSQL_ENDPOINT')).toEqual({
       tag: '!GetAtt',
       value: 'UserCluster.Endpoint',
@@ -1651,6 +1656,10 @@ describe('the user stack purges the accounts whose deletion is due, hourly, in b
     expect(intrinsicAt(userDoc, ...envVars('PurgeFunction'), 'USER_POOL_ID')).toEqual({
       tag: '!Ref',
       value: 'UserPool',
+    });
+    expect(intrinsicAt(userDoc, ...envVars('PurgeFunction'), 'MAIL_FUNCTION_NAME')).toEqual({
+      tag: '!Ref',
+      value: 'MailFunction',
     });
   });
 

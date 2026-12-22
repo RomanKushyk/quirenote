@@ -618,11 +618,12 @@ jobs:
             })().catch((e) => { console.error(e); process.exit(1); });
           "
           # A sign-in five minutes old is refused before the pool is asked; a fresh one ends the
-          # sessions before the rows go and deletes the identity after them; the only super-admin
-          # is refused, the pool never asked.
+          # sessions before the rows go, deletes the identity after them and asks for the notice
+          # last; the only super-admin is refused, the pool never asked.
           node -e "
             const d = require('./deletion.js');
             if (typeof d.handler !== 'function') throw new Error('handler missing from deletion bundle');
+            process.env.MAIL_FUNCTION_NAME = 'mail';
             const SUB = '9f1e2d3c-0000-4000-8000-0000000000d4';
             const EMAIL = 'owner@quirenote.com';
             const NOW = 1790000000;
@@ -645,6 +646,7 @@ jobs:
               },
               userPoolId: 'eu-north-1_EXAMPLE',
               now: () => NOW * 1000,
+              notifier: { invoke: async (input) => { order.push(JSON.parse(input.Payload).kind); return {}; } },
             });
             const ask = (authTime) => ({
               routeKey: 'POST /me/deletion',
@@ -660,22 +662,24 @@ jobs:
               if (order.length) throw new Error('a refusal reached the pool or the rows: ' + order.join());
               const done = await d.deleteOwnAccount(deps(false), ask(NOW - 10));
               if (done.statusCode !== 200 || JSON.parse(done.body).status !== 'deleted') throw new Error('a fresh sign-in did not delete: ' + JSON.stringify(done));
-              if (order.join() !== 'signOut,row,deleteUser,row') throw new Error('the steps ran out of order: ' + order.join());
-              console.log('deletion bundle loads, refuses a sign-in five minutes old and the only super-admin before anything, and ends the sessions, deletes the row, then the identity, then the rows once more');
+              if (order.join() !== 'signOut,row,deleteUser,row,account-deleted') throw new Error('the steps ran out of order: ' + order.join());
+              console.log('deletion bundle loads, refuses a sign-in five minutes old and the only super-admin before anything, and ends the sessions, deletes the row, then the identity, then the rows once more, and asks for the notice last');
             })().catch((e) => { console.error(e); process.exit(1); });
           "
           # A run with no time left starts no deletion; with time it deletes what is due on Kyiv's
-          # date, the identity before the row, so a failure is still due at the next run.
+          # date, the identity before the row, so a failure is still due at the next run, and asks
+          # for the notice once the row is gone.
           node -e "
             const p = require('./purge.js');
             if (typeof p.handler !== 'function') throw new Error('handler missing from purge bundle');
+            process.env.MAIL_FUNCTION_NAME = 'mail';
             const run = async (remaining) => {
               const sent = [];
               const order = [];
               const client = {
                 query: async (text, values) => {
                   sent.push([text, values]);
-                  if (sent.length === 1) return { rows: [{ user_id: 'u1', email: 'due@quirenote.com' }] };
+                  if (sent.length === 1) return { rows: [{ user_id: 'u1', email: 'due@quirenote.com', settings: null }] };
                   if (text.includes('AS sole')) return { rows: [{ sole: false }] };
                   if (/^\s*SELECT role/.test(text)) return { rows: [{ role: 'user' }] };
                   if (/^\s*DELETE FROM app_user/.test(text)) order.push('row');
@@ -687,7 +691,8 @@ jobs:
                 adminDeleteUser: async () => { order.push('deleteUser'); return {}; },
                 listUsers: async () => ({ Users: [] }),
               };
-              const clean = await p.purge({ user: client, identity, userPoolId: 'eu-north-1_EXAMPLE', now: () => Date.parse('2026-11-29T22:05:00Z') }, () => remaining);
+              const notifier = { invoke: async (input) => { order.push(JSON.parse(input.Payload).kind); return {}; } };
+              const clean = await p.purge({ user: client, identity, userPoolId: 'eu-north-1_EXAMPLE', now: () => Date.parse('2026-11-29T22:05:00Z'), notifier }, () => remaining);
               return { sent, order, clean };
             };
             (async () => {
@@ -697,7 +702,8 @@ jobs:
               const timed = await run(120000);
               if (!timed.clean) throw new Error('a purge that deleted reported a failure');
               if (timed.order.indexOf('deleteUser') > timed.order.indexOf('row')) throw new Error('the row went before the identity: ' + timed.order.join());
-              console.log('purge bundle loads, starts nothing with no time left, asks for Kyiv’s date, and deletes the identity before the row');
+              if (timed.order.slice(-2).join() !== 'row,account-deleted') throw new Error('the notice was not asked for once, after the row: ' + timed.order.join());
+              console.log('purge bundle loads, starts nothing with no time left, asks for Kyiv’s date, deletes the identity before the row, and asks for the notice last');
             })().catch((e) => { console.error(e); process.exit(1); });
           "
           # The templates are React, bundled here alone: a message has to render in the bundle, both

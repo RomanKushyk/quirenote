@@ -13,16 +13,16 @@ const SENDER = 'Quirenote <support@quirenote.com>';
 const CONFIGURATION_SET = 'quirenote-mail';
 
 /** Cognito sends the invitation itself. `code` is a template of Cognito's too, its `{####}` unfilled
- *  here: it proves the path until the app has a kind of its own. */
+ *  here: no producer sends it, and an invoke by hand proves the path with it. */
 export type MailKind = Exclude<Kind, 'invitation'>;
 
 type Recipient = { address: string; language: Lang };
 
 /** `userId` always, since a log line may name an account by nothing else; `to` when its row is
  *  already gone. No `origin`: the function adds its environment's own. */
-export type MailEvent = {
-  [K in MailKind]: { kind: K; userId: string; to?: Recipient; params: Omit<Params[K], 'origin'> };
-}[MailKind];
+export type MailEvent<Of extends MailKind = MailKind> = {
+  [K in Of]: { kind: K; userId: string; to?: Recipient; params: Omit<Params[K], 'origin'> };
+}[Of];
 
 export interface MailDeps {
   connect: () => Promise<SqlClient & { end(): Promise<void> }>;
@@ -49,10 +49,15 @@ async function recipientOf(
 }
 
 /** The message and where it goes; `undefined` for an account that is not there. */
-async function composed(deps: MailDeps, { kind, userId, to, params }: MailEvent) {
+async function composed<K extends MailKind>(
+  deps: MailDeps,
+  { kind, userId, to, params }: MailEvent<K>,
+) {
   const recipient = to ?? (await recipientOf(deps.connect, userId));
   if (recipient === undefined) return undefined;
-  const message = await render(kind, recipient.language, { ...params, origin: deps.origin });
+  // `Omit` and the origin put back is `Params[K]`, which TypeScript does not work out for a `K`.
+  const whole = { ...params, origin: deps.origin } as Params[K];
+  const message = await render(kind, recipient.language, whole);
   return { address: recipient.address, ...message };
 }
 

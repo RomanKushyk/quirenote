@@ -1475,6 +1475,7 @@ Resources:
           AWS_REGION_NAME: !Ref AWS::Region
           NODE_OPTIONS: --enable-source-maps
           USER_POOL_ID: !Ref UserPool
+          MAIL_FUNCTION_NAME: !Ref MailFunction
       Policies:
         - Statement:
             - Sid: ConnectToDsqlAsAdmin
@@ -1489,6 +1490,10 @@ Resources:
                 - cognito-idp:AdminDeleteUser
                 - cognito-idp:ListUsers
               Resource: !GetAtt UserPool.Arn
+            - Sid: AskForTheNotice
+              Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt MailFunction.Arn
       Events:
         Deletion:
           Type: HttpApi
@@ -2214,7 +2219,7 @@ Resources:
 
   # THE ACCOUNTS WHOSE SCHEDULED DELETION IS DUE, deleted through the same core as one asked for at
   # once (`src/purge.ts`, *User schema and deletes*). In both environments, like the sweep; its
-  # watch is prod's alone. The deletion's own three calls on the pool, and nothing else.
+  # watch is prod's alone. The deletion's own three calls on the pool, and the notice it asks for.
   PurgeFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -2234,6 +2239,7 @@ Resources:
           AWS_REGION_NAME: !Ref AWS::Region
           NODE_OPTIONS: --enable-source-maps
           USER_POOL_ID: !Ref UserPool
+          MAIL_FUNCTION_NAME: !Ref MailFunction
       Policies:
         - Statement:
             - Sid: ConnectToDsqlAsAdmin
@@ -2247,6 +2253,10 @@ Resources:
                 - cognito-idp:AdminDeleteUser
                 - cognito-idp:ListUsers
               Resource: !GetAtt UserPool.Arn
+            - Sid: AskForTheNotice
+              Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt MailFunction.Arn
 
   PurgeLogGroup:
     Type: AWS::Logs::LogGroup

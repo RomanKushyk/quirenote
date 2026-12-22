@@ -737,7 +737,7 @@ describe('the approval handler holds exactly two grants, and they are different 
   });
 });
 
-describe('the deletion holds exactly two grants, and the function behind the writes holds no delete', () => {
+describe('the deletion holds exactly three grants, and the function behind the writes holds no delete', () => {
   const policies = props('DeleteAccountFunction').Policies as [
     { Statement: Record<string, unknown>[] },
   ];
@@ -747,7 +747,7 @@ describe('the deletion holds exactly two grants, and the function behind the wri
   // calls the core makes, on ONE pool, and nothing else. [*Auth model*]
   it('may end the sessions of, find and delete a user in ONE pool, and nothing else', () => {
     expect(policies).toHaveLength(1);
-    expect(policies[0].Statement).toHaveLength(2);
+    expect(policies[0].Statement).toHaveLength(3);
     expect(
       grantAt(doc, deletion, [
         'cognito-idp:AdminUserGlobalSignOut',
@@ -761,6 +761,21 @@ describe('the deletion holds exactly two grants, and the function behind the wri
     expect(grantAt(doc, deletion, 'dsql:DbConnectAdmin')).toEqual({
       tag: '!GetAtt',
       value: 'UserCluster.ResourceArn',
+    });
+  });
+
+  // It asks for the notices and holds no SES grant: the mail function alone sends.
+  it('may invoke the mail function and no other', () => {
+    expect(grantAt(doc, deletion, 'lambda:InvokeFunction')).toEqual({
+      tag: '!GetAtt',
+      value: 'MailFunction.Arn',
+    });
+  });
+
+  it('is told the mail function by the stack, not by a literal', () => {
+    expect(intrinsicAt(doc, ...envVars('DeleteAccountFunction'), 'MAIL_FUNCTION_NAME')).toEqual({
+      tag: '!Ref',
+      value: 'MailFunction',
     });
   });
 

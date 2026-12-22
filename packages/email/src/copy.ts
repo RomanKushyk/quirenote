@@ -16,6 +16,12 @@ export const SHARED: Record<Lang, { greeting: string; closing: [string, string];
     },
   };
 
+// An account that is gone is spoken of in the past.
+const FOOTER_DELETED: Record<Lang, string> = {
+  uk: 'Ви отримали цей лист, бо мали обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com.',
+  en: 'You’re receiving this email because you had a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com.',
+};
+
 const FOOTER_ACCOUNT: Record<Lang, string> = {
   uk: 'Ви отримали цей лист, бо маєте обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com.',
   en: 'You’re receiving this email because you have a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com.',
@@ -72,5 +78,90 @@ export const CODE = {
     noteLead: 'Didn’t request a code?',
     note: 'You can ignore this email; nothing will change. If you keep receiving them, write to support@quirenote.com.',
     footer: FOOTER_ACCOUNT.en,
+  },
+} satisfies Record<Lang, unknown>;
+
+export const DELETION_SCHEDULED = {
+  uk: {
+    subject: 'Обліковий запис буде видалено',
+    heading: (lastDay: string) => `Обліковий запис буде видалено після ${lastDay}`,
+    preheader: (lastDay: string) =>
+      `Після ${lastDay}. До кінця цього дня видалення можна скасувати.`,
+    requested: (day: string, time: string) =>
+      `${day} о ${time} за київським часом Ви попросили видалити обліковий запис через 30 днів.`,
+    scope:
+      'Буде видалено портфель — активи, транзакції й ціни, які Ви вводили, — і всі способи входу. Резервні копії бази очистяться протягом 35 днів.',
+    cancel: (lastDay: string) =>
+      `Якщо передумаєте, увійдіть до кінця ${lastDay} й натисніть «Скасувати видалення».`,
+    action: 'Увійти й скасувати',
+    noteLead: 'Ви не просили видаляти обліковий запис?',
+    note: 'Увійдіть, скасуйте видалення й напишіть на support@quirenote.com.',
+    footer: FOOTER_ACCOUNT.uk,
+  },
+  en: {
+    subject: 'Your account will be deleted',
+    heading: (lastDay: string) => `Your account will be deleted after ${lastDay}`,
+    preheader: (lastDay: string) => `After ${lastDay}. You can cancel until the end of that day.`,
+    requested: (day: string, time: string) =>
+      `On ${day} at ${time} Kyiv time, you asked for your account to be deleted in 30 days.`,
+    scope:
+      'This will delete your portfolio — the assets, transactions and prices you entered — and every way to sign in. Database backups are cleared within 35 days.',
+    cancel: (lastDay: string) =>
+      `If you change your mind, sign in by the end of ${lastDay} and press “Cancel deletion”.`,
+    action: 'Sign in to cancel',
+    noteLead: 'Didn’t request this?',
+    note: 'Sign in, cancel the deletion and write to support@quirenote.com.',
+    footer: FOOTER_ACCOUNT.en,
+  },
+} satisfies Record<Lang, unknown>;
+
+export const DELETION_CANCELLED = {
+  uk: {
+    subject: 'Видалення скасовано',
+    preheader: 'Обліковий запис і портфель залишаються без змін.',
+    cancelled: (day: string, time: string) =>
+      `${day} о ${time} за київським часом видалення облікового запису скасовано. Обліковий запис і портфель залишаються без змін.`,
+    ifYou: 'Якщо це були Ви, нічого робити не потрібно.',
+    noteLead: 'Це були не Ви?',
+    note: 'Отже, хтось інший увійшов у Ваш обліковий запис. Якнайшвидше напишіть на support@quirenote.com.',
+    footer: FOOTER_ACCOUNT.uk,
+  },
+  en: {
+    subject: 'Deletion cancelled',
+    preheader: 'Your account and portfolio remain unchanged.',
+    cancelled: (day: string, time: string) =>
+      `On ${day} at ${time} Kyiv time, the deletion of your account was cancelled. Your account and portfolio remain unchanged.`,
+    ifYou: 'If this was you, no action is needed.',
+    noteLead: 'Wasn’t you?',
+    note: 'Then someone else has signed in to your account. Write to support@quirenote.com as soon as possible.',
+    footer: FOOTER_ACCOUNT.en,
+  },
+} satisfies Record<Lang, unknown>;
+
+export const ACCOUNT_DELETED = {
+  uk: {
+    subject: 'Обліковий запис видалено',
+    preheader: 'Портфель і способи входу видалено.',
+    deleted: (day: string, time: string) =>
+      `${day} о ${time} за київським часом Ваш обліковий запис видалено, як Ви просили.`,
+    scope:
+      'Портфель і всі способи входу видалено без можливості відновлення. Резервні копії бази очистяться протягом 35 днів.',
+    thanks: 'Дякуємо, що користувалися Quirenote. Якщо захочете повернутися, подайте нову заявку.',
+    noteLead: 'Ви не просили видаляти обліковий запис?',
+    note: 'Напишіть на support@quirenote.com.',
+    footer: FOOTER_DELETED.uk,
+  },
+  en: {
+    subject: 'Your account has been deleted',
+    preheader: 'Your portfolio and sign-in methods have been deleted.',
+    deleted: (day: string, time: string) =>
+      `On ${day} at ${time} Kyiv time, your account was deleted, as you requested.`,
+    scope:
+      'Your portfolio and every way to sign in have been deleted and can’t be restored. Database backups are cleared within 35 days.',
+    thanks:
+      'Thank you for using Quirenote. If you’d like to return, you’re welcome to apply again.',
+    noteLead: 'Didn’t request this?',
+    note: 'Write to support@quirenote.com.',
+    footer: FOOTER_DELETED.en,
   },
 } satisfies Record<Lang, unknown>;

@@ -2232,7 +2232,14 @@ and is signed out rather than offered a cancel that fails. A sign-in in the requ
 counts as before it. The cancel asks for no sign-in fresher than that one, and none waiting answers
 204 as a DELETE of nothing does. THE PAGE THAT PRESSED SIGNS OUT AT ONCE, before any read can meet
 the gate, and lands on `/sign-in` with the deletion's own sentence, the scheduled one naming the day
-the route stored: the app mails nothing, so that sentence is the notice. FROM THE END OF THE LAST DAY THE GATE ANSWERS `no_application`, as
+the route stored. That sentence reaches one browser and Law 2297-VI, art. 21(3), asks for notice of a
+deletion, so EACH STEP IS MAILED TOO, in the account's language: the deletion scheduled, with its
+last day and how to cancel, the deletion cancelled, and the account deleted, at once or by the
+purge. A notice is asked for once its write has landed, and one that cannot be sent leaves the
+answer and the deletion as they are. A press that placed or lifted no hold sends none. A deletion
+asked for again sends its notice again, in the default language once the row that held the account's
+is gone: the ask before may have failed after its last delete, and a repeated letter is better than
+an account that got none. FROM THE END OF THE LAST DAY THE GATE ANSWERS `no_application`, as
 it answers a token whose account is gone, so no gate offers a cancel after the day. Cognito fires
 no trigger on a deletion, so whoever deletes an identity by hand clears its `app_user` row too, and
 nothing watches for one. AN OPERATOR DELETES AN ACCOUNT ON REQUEST through `DELETE /admin/users/{id}`,
@@ -2240,7 +2247,7 @@ behind the super-admin gate: an `active` or `rejected` one, never the caller's o
 pending application, which a decline deletes and which answers `undecided`, not the gate's
 `pending`. It runs the deletion's core in purge's order, sessions, identities, then the rows last,
 because the operator's next ask is what finishes a deletion cut short and the row is what that ask
-finds; a row already gone is a deletion that finished. The app mails nothing, so the operator tells
+finds; a row already gone is a deletion that finished. This deletion mails nobody, so the operator tells
 the person. THE
 APPLICATION IS THE APP'S
 OWN FORM, `/apply`, one address posted with no cookie, since its route reads none; the endpoint
@@ -2526,7 +2533,9 @@ objection is met: a census holds both columns to the gate, the deletion route, i
 purge. THE PURGE IS A SWEEP: a
 job of its own, in both environments, hourly on Kyiv's clock, deletes each account whose last day
 has ended with the same core's steps, its sessions and identities first and its rows last,
-since nobody asks again and the row is what the next run finds when one fails. The identities are
+since nobody asks again and the row is what the next run finds when one fails. The notice that the
+account is deleted goes after the rows, to the address and in the language read before them, and is
+not sent again if it fails, no later run finding the account. The identities are
 those under the address and those the row's `sub` keys, which the admin deletion reaches too:
 Cognito maps a Google profile's address again at each sign-in, so the address alone can miss it.
 A super-admin a deletion holds is no other active one, the gate admitting them nowhere, so the last free one is

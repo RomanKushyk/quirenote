@@ -5,7 +5,7 @@ import { SESv2Client, type SendEmailCommandInput } from '@aws-sdk/client-sesv2';
 import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { render } from '@quirenote/email';
+import { type Kind, type Params, render } from '@quirenote/email';
 
 import { ADDRESS, asRuntimePrints, watchConsole } from './__fixtures__/console';
 import { userDb } from './__fixtures__/pglite';
@@ -56,7 +56,8 @@ const deps = (over: Partial<MailDeps> = {}): MailDeps => ({
   ...over,
 });
 
-const event = (over: Partial<MailEvent> = {}): MailEvent => ({
+type CodeEvent = Extract<MailEvent, { kind: 'code' }>;
+const event = (over: Partial<CodeEvent> = {}): CodeEvent => ({
   kind: 'code',
   userId: ALICE,
   params: {},
@@ -67,8 +68,8 @@ const settings = (userId: string, text: string | null) =>
   db.query('UPDATE app_user SET settings = $2 WHERE user_id = $1', [userId, text]);
 
 /** The message the real templates make, in the shape `SendEmail` takes it. */
-const content = async (language: 'uk' | 'en', origin = ORIGIN) => {
-  const { subject, html, text } = await render('code', language, { origin });
+const contentOf = async <K extends Kind>(kind: K, language: 'uk' | 'en', params: Params[K]) => {
+  const { subject, html, text } = await render(kind, language, params);
   return {
     Simple: {
       Subject: { Data: subject, Charset: 'UTF-8' },
@@ -76,6 +77,7 @@ const content = async (language: 'uk' | 'en', origin = ORIGIN) => {
     },
   };
 };
+const content = (language: 'uk' | 'en', origin = ORIGIN) => contentOf('code', language, { origin });
 
 const settled = (run: Promise<unknown>) =>
   run.then(
@@ -156,7 +158,7 @@ describe('the message', () => {
   it('links to the origin the function was given, whatever the event carries', async () => {
     const prod = 'https://quirenote.com';
     await mail(deps({ origin: prod }), event());
-    const evil = { origin: 'https://evil.example' } as unknown as MailEvent['params'];
+    const evil = { origin: 'https://evil.example' } as unknown as CodeEvent['params'];
     await mail(deps(), event({ params: evil }));
 
     expect(sent[0].Content).toEqual(await content('uk', prod));
@@ -181,6 +183,94 @@ describe('an event that carries its own address', () => {
     expect(sent[0].Destination).toEqual({ ToAddresses: [BOB_EMAIL] });
     expect(sent[0].Content).toEqual(await content('en'));
   });
+});
+
+// Lambda hands the function what JSON made of the event, so none of these carries a `Date`.
+describe('the deletion notices', () => {
+  const REQUESTED_AT = '2026-11-07T12:32:00.000Z';
+  const scheduled: MailEvent = {
+    kind: 'deletion-scheduled',
+    userId: ALICE,
+    params: { requestedAt: REQUESTED_AT, lastDay: '2026-12-07' },
+  };
+  const cancelled: MailEvent = {
+    kind: 'deletion-cancelled',
+    userId: ALICE,
+    params: { cancelledAt: '2026-11-09T07:10:00.000Z' },
+  };
+  const deleted: MailEvent = {
+    kind: 'account-deleted',
+    userId: NOBODY,
+    to: { address: BOB_EMAIL, language: 'en' },
+    params: { deletedAt: '2026-12-07T22:05:00.000Z' },
+  };
+  const asLambdaDeliversIt = (event: MailEvent) => JSON.parse(JSON.stringify(event)) as MailEvent;
+
+  it.each([
+    ['uk', null],
+    ['en', '{"language":"en"}'],
+  ] as const)(
+    'renders a deletion-scheduled event as render() does, for an account in %s',
+    async (language, stored) => {
+      await settings(ALICE, stored);
+      await mail(deps(), asLambdaDeliversIt(scheduled));
+
+      expect(sent).toHaveLength(1);
+      expect(sent[0].Destination).toEqual({ ToAddresses: [ALICE_EMAIL] });
+      expect(sent[0].Content).toEqual(
+        await contentOf('deletion-scheduled', language, {
+          origin: ORIGIN,
+          requestedAt: REQUESTED_AT,
+          lastDay: '2026-12-07',
+        }),
+      );
+    },
+  );
+
+  it('renders a deletion-cancelled event as render() does, for the account in its language', async () => {
+    await settings(ALICE, '{"language":"en"}');
+    await mail(deps(), asLambdaDeliversIt(cancelled));
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].Destination).toEqual({ ToAddresses: [ALICE_EMAIL] });
+    expect(sent[0].Content).toEqual(
+      await contentOf('deletion-cancelled', 'en', {
+        origin: ORIGIN,
+        cancelledAt: '2026-11-09T07:10:00.000Z',
+      }),
+    );
+  });
+
+  // The account is already deleted, so there is no row to read the address or language from.
+  it('sends an account-deleted event to its own address and language, without opening a connection', async () => {
+    const connect = vi.fn(async () => {
+      throw new Error('a connection was opened');
+    });
+    await mail(deps({ connect }), asLambdaDeliversIt(deleted));
+
+    expect(connect).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].Destination).toEqual({ ToAddresses: [BOB_EMAIL] });
+    expect(sent[0].Content).toEqual(
+      await contentOf('account-deleted', 'en', {
+        origin: ORIGIN,
+        deletedAt: '2026-12-07T22:05:00.000Z',
+      }),
+    );
+    expect(watched.lines().some((line) => line.includes(NOBODY))).toBe(true);
+    for (const line of watched.lines()) expect(line).not.toMatch(ADDRESS);
+  });
+
+  it.each([scheduled, cancelled].map((ev) => [ev.kind, ev] as const))(
+    'sends no %s for an account that is not there, and logs the id',
+    async (_kind, ev) => {
+      await mail(deps(), asLambdaDeliversIt({ ...ev, userId: NOBODY }));
+
+      expect(sent).toEqual([]);
+      expect(watched.lines().some((line) => line.includes(NOBODY))).toBe(true);
+      for (const line of watched.lines()) expect(line).not.toMatch(ADDRESS);
+    },
+  );
 });
 
 describe('an unknown user', () => {
