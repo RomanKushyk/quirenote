@@ -7,13 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { userDb } from './__fixtures__/pglite';
 import { LIST_ROUTE, RESPONSES } from './admin-users';
-import { APPROVE_ROUTE, type IdentityClient, approve as approveRoute } from './approve';
+import { APPROVE_ROUTE, type IdentityClient, approve as adminRoute } from './approve';
 import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-user';
 import type { ApiEvent } from './http';
 import type { SqlClient } from './migrate';
 import { proveRouteContract, recorder } from './route-contract';
 
 const { observed, record } = recorder(LIST_ROUTE);
+
+const approveRoute = (client: SqlClient, idp: IdentityClient, event: ApiEvent) =>
+  adminRoute(client, idp, event, { notifier: { invoke: async () => ({}) }, now: Date.now });
 
 const approve = async (...args: Parameters<typeof approveRoute>): ReturnType<typeof approveRoute> =>
   record(args[2], await approveRoute(...args));

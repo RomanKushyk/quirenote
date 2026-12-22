@@ -221,6 +221,8 @@ Each section shows the message at 600 and 360 in both palettes, with its inbox l
 
 ### Deleted by the super-admin — `account-deleted-by-admin`
 
+*Its pre-header, first paragraph and note are overturned by [The delete letter claims no reason](#the-delete-letter-claims-no-reason).*
+
 ![Deleted by the super-admin](renders/account-deleted-by-admin.png)
 
 | Part | Українська | English |
@@ -236,6 +238,20 @@ Each section shows the message at 600 and 360 in both palettes, with its inbox l
 | Closing | З повагою, / команда Quirenote | Best regards, / The Quirenote team |
 | Footer | Ви отримали цей лист, бо мали обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com. | You’re receiving this email because you had a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com. |
 
+## The delete letter claims no reason
+
+`account-deleted-by-admin` was signed as «на Ваше прохання» / “at your request”, but `DELETE /admin/users/{id}` cannot tell a deletion the holder asked for from one that closes a breach, which the terms allow and no other route does. The letter now says only what happened, so it is true of both; a reason is the operator's own letter to give. Discourse's `account_deleted` states the act the same way, “has been deleted by a staff member”, and keeps any reason to a line of its own.
+
+![Deleted by the super-admin, no reason claimed](renders/account-deleted-by-admin-no-reason.png)
+
+These three parts change; the rest of the message stands as signed.
+
+| Part | Українська | English |
+| --- | --- | --- |
+| Pre-header | Портфель і способи входу видалено. | Your portfolio and sign-in methods have been deleted. |
+| Body | 12.11.2026 о 10:40 за київським часом адміністратор видалив Ваш обліковий запис. | On 12.11.2026 at 10:40 Kyiv time, an administrator deleted your account. |
+| Body | **Маєте запитання?** Напишіть на support@quirenote.com. | **Questions?** Write to support@quirenote.com. |
+
 ## The plain-text twin
 
 ![The passkey notice as text/plain](renders/passkey-added-text.png)
@@ -246,7 +262,7 @@ The text part carries the same blocks in the same order: the heading, the greeti
 
 - **#585** builds the layout and the invitation and code kinds from this page, ships the 40 plate of the «q» as a light and a dark PNG, the mail's own mark, and pins them in `mark.test.ts`. *Brand* already records that the mail's mark leads the app's.
 - **#587** renders the invitation for `CustomMessage_AdminCreateUser` and the code message for every other trigger source, in the `locale` attribute's language. The super-admin bootstrap also goes through `AdminCreateUser`, and that reader never applied: #587 gives it copy that does not claim an application.
-- **#589**, **#590** and **#591** each add their kinds from the sections above, under the keys the headings name. «На Ваше прохання» in `account-deleted-by-admin` holds only for a deletion on request; #591 sends other copy if the route deletes for any other reason. Every timestamp is the event's own, in Kyiv time; the deletion's day is the one the route stored.
+- **#589**, **#590** and **#591** each add their kinds from the sections above, under the keys the headings name. «На Ваше прохання» in `account-deleted-by-admin` holds only for a deletion on request; #591 sends other copy if the route deletes for any other reason (it does: [The delete letter claims no reason](#the-delete-letter-claims-no-reason)). Every timestamp is the event's own, in Kyiv time; the deletion's day is the one the route stored.
 - **#592** names these kinds where the apply page and the privacy notice say which mail comes.
 
 ## Rejected

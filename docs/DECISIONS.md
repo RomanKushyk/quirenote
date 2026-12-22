@@ -2247,8 +2247,17 @@ behind the super-admin gate: an `active` or `rejected` one, never the caller's o
 pending application, which a decline deletes and which answers `undecided`, not the gate's
 `pending`. It runs the deletion's core in purge's order, sessions, identities, then the rows last,
 because the operator's next ask is what finishes a deletion cut short and the row is what that ask
-finds; a row already gone is a deletion that finished. This deletion mails nobody, so the operator tells
-the person. THE
+finds; a row already gone is a deletion that finished. A SUPER-ADMIN'S RULING ON AN ACCOUNT IS MAILED
+TO ITS HOLDER, in the account's language: disabled, enabled again, deleted, each asked for once its
+write has landed and changing neither the answer nor the account when it cannot be sent. The
+disabled one goes before the sign-out, as Mastodon commits, notifies and only then runs what is left:
+a sign-out that fails is retried by rejecting again, and that call finds the row decided and cannot
+tell whether a letter went. The deleted one gives no reason: the route cannot tell a request from a
+breach, and the letter the terms promise before a breach closes an account is the operator's own. An
+account whose deletion is scheduled is mailed neither of the first two: one says the data is kept,
+the other that the holder signs in as before, but the purge deletes a held account whatever its
+status, and the gate refuses one enabled again until its deletion is cancelled. A declined
+application is mailed nothing. THE
 APPLICATION IS THE APP'S
 OWN FORM, `/apply`, one address posted with no cookie, since its route reads none; the endpoint
 answers every address with one constant, so the form can say only that it was recorded. A CALLER THE
@@ -2526,11 +2535,12 @@ applies again as any new one. The demo row and the only active super-admin are r
 anything is touched. A DELETION MAY WAIT THIRTY DAYS, the account held by `deletion_due` and
 `deletion_requested_at` until the end of its last day: the 30th Kyiv day, counting the day after the
 press as the first, with no roll past a weekend or holiday (Civil Code arts. 253 and 255), one rule
-in `packages/core` for the page that promises the day and the route that stores it. THE GATE ALONE
-READS THE HOLD of all the requests, in the statement that reads the row, and refuses every route
+in `packages/core` for the page that promises the day and the route that stores it. THE GATE
+READS THE HOLD for every request, in the statement that reads the row, and refuses every route
 before any read, so no read of the portfolio carries a filter for it, which is how the tombstone's
-objection is met: a census holds both columns to the gate, the deletion route, its core and the
-purge. THE PURGE IS A SWEEP: a
+objection is met: a census holds both columns to the gate, the deletion route, its core, the
+purge and the super-admin's rulings, which read whether a deletion waits only to hold back a notice
+it would make false. THE PURGE IS A SWEEP: a
 job of its own, in both environments, hourly on Kyiv's clock, deletes each account whose last day
 has ended with the same core's steps, its sessions and identities first and its rows last,
 since nobody asks again and the row is what the next run finds when one fails. The notice that the

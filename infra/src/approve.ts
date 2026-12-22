@@ -1,6 +1,7 @@
 // `POST /admin/users/{id}/approve` and `/reject` — the two routes a super-admin rules with —
 // `/enable`, which undoes an account's rejection, and `DELETE /admin/users/{id}`, the deletion an
-// account holder asks the operator for.
+// account holder asks the operator for. An account disabled, enabled or deleted here is mailed its
+// notice through `notify.ts`, but for the first two while a deletion is scheduled.
 //
 // APPROVE IS A COGNITO WRITE, NOT A STATUS FLIP. `user_id` holds the Cognito `sub` and the row was
 // written before any identity existed, so approval MINTS the identity and REKEYS the row onto it —
@@ -24,6 +25,7 @@ import {
   CognitoIdentityProviderClient,
   ListUsersCommand,
 } from '@aws-sdk/client-cognito-identity-provider';
+import { settingsOf } from '@quirenote/core/settings';
 
 import { deleteIdentities, deleteRows, keyedBySub, signOutEverywhere } from './account-delete';
 import { LIST_ROUTE, listUsers } from './admin-users';
@@ -49,6 +51,7 @@ import {
 } from './http';
 import { loggable } from './log';
 import type { SqlClient } from './migrate';
+import { type Notifier, notifier, notify } from './notify';
 import { ACCOUNT, giveDataset } from './provision';
 
 export const APPROVE_ROUTE = 'POST /admin/users/{id}/approve';
@@ -85,6 +88,13 @@ export type IdentityClient = {
     Limit: number;
     PaginationToken?: string;
   }): Promise<{ Users?: { Username?: string; UserStatus?: string }[]; PaginationToken?: string }>;
+};
+
+/** Each notice is asked for once its write has landed; a failure is logged and changes no answer. */
+export type Notices = {
+  notifier: Notifier;
+  /** Milliseconds, as `Date.now`. */
+  now: () => number;
 };
 
 const APPROVED = json(200, '{"status":"approved"}');
@@ -170,13 +180,13 @@ const REPLACE = `INSERT INTO app_user (user_id, email, status, role, applied_at,
  *  this reject is not the one that decided it. `RETURNING` is `asset-delete.ts`'s rule. */
 const DECIDE = `UPDATE app_user SET status = 'rejected', decided_at = now(), decided_by = $2
                 WHERE user_id = $1 AND status = $3
-                RETURNING user_id`;
+                RETURNING user_id, deletion_due::text AS due`;
 
 /** Guarded on `rejected`, as `DECIDE` is on the status it read. The decision pair names whoever
  *  ruled last, as a reject's does. */
 const REINSTATE = `UPDATE app_user SET status = 'active', decided_at = now(), decided_by = $2
                    WHERE user_id = $1 AND status = 'rejected'
-                   RETURNING user_id`;
+                   RETURNING user_id, deletion_due::text AS due`;
 
 /** Read BY ADDRESS rather than by id, because the row this call was rekeying may now be keyed by
  *  another approve's `sub`, or be gone, deleted by a decline. */
@@ -374,6 +384,7 @@ async function rejectRow(
   UserPoolId: string,
   row: Target,
   decidedBy: string,
+  notices: Notices,
 ): Promise<ApiResult> {
   // THE IDENTITY GOES FIRST, AND THE ORDER CHOOSES THE FAILURE DIRECTION: the other way round, a
   // disable failing after the row was written leaves a `rejected` row whose owner can still sign
@@ -421,7 +432,7 @@ async function rejectRow(
   // the point of no return: an approve that commits first leaves it nothing to match.
   const pending = row.status === 'pending';
   const { rows } = await client
-    .query<{ user_id: string }>(
+    .query<{ user_id: string; due?: string | null }>(
       pending ? REMOVE : DECIDE,
       pending ? [row.user_id] : [row.user_id, decidedBy, row.status],
     )
@@ -434,7 +445,15 @@ async function rejectRow(
     if (live) await restore(client, idp, UserPoolId, row);
     return ALREADY_DECIDED;
   }
-  if (!pending) return (await endSessions(idp, UserPoolId, row)) ? REJECTED : INTERNAL;
+  if (!pending) {
+    // BEFORE THE SIGN-OUT, which may fail: rejecting again finds the row decided and sends nothing.
+    // NONE WHILE A DELETION IS SCHEDULED: it says the data is kept, and the purge will delete it.
+    if (rows[0].due == null) {
+      const params = { disabledAt: new Date(notices.now()).toISOString() };
+      await notify(notices.notifier, { kind: 'account-disabled', userId: row.user_id, params });
+    }
+    return (await endSessions(idp, UserPoolId, row)) ? REJECTED : INTERNAL;
+  }
 
   // THE ONE STEP NOTHING UNDOES COMES LAST, once the row delete has ruled out a racing approve. The
   // alias reaches a local account; a Google profile made in an open window answers only the filter.
@@ -456,6 +475,7 @@ async function enableRow(
   UserPoolId: string,
   row: Target,
   decidedBy: string,
+  notices: Notices,
 ): Promise<ApiResult> {
   // An application is approved, not enabled.
   if (row.status === 'pending') return UNDECIDED;
@@ -465,8 +485,14 @@ async function enableRow(
     if ((err as { name?: string })?.name !== 'UserNotFoundException') throw err;
     console.log(`approve: ${row.user_id} is being enabled with no local identity to turn on`);
   });
-  const { rows } = await client.query<{ user_id: string }>(REINSTATE, [row.user_id, decidedBy]);
-  return rows.length === 0 ? ALREADY_DECIDED : ENABLED;
+  const { rows } = await client.query<{ due: string | null }>(REINSTATE, [row.user_id, decidedBy]);
+  if (rows.length === 0) return ALREADY_DECIDED;
+  // None while a deletion is scheduled, as a reject: the gate still refuses all but the cancel.
+  if (rows[0].due == null) {
+    const params = { enabledAt: new Date(notices.now()).toISOString() };
+    await notify(notices.notifier, { kind: 'account-enabled', userId: row.user_id, params });
+  }
+  return ENABLED;
 }
 
 /** Sessions, identities, then THE ROWS LAST, as `purge.ts` orders them: the row is what asking
@@ -477,6 +503,7 @@ async function deleteUser(
   UserPoolId: string,
   row: Target,
   callerId: string,
+  notices: Notices,
 ): Promise<ApiResult> {
   if (row.status === 'pending') return UNDECIDED;
   // WHO DELETES WHOM, before anything irreversible: the rows go, and the pool's trail names this
@@ -486,6 +513,13 @@ async function deleteUser(
   await signOutEverywhere(idp, UserPoolId, row.email, also);
   await deleteIdentities(idp, UserPoolId, row.email, also);
   await deleteRows(client, row.user_id);
+  // The row that held the address and the language is gone, so the notice carries both.
+  await notify(notices.notifier, {
+    kind: 'account-deleted-by-admin',
+    userId: row.user_id,
+    to: { address: row.email, language: settingsOf(row.settings).language },
+    params: { deletedAt: new Date(notices.now()).toISOString() },
+  });
   return DELETED;
 }
 
@@ -493,6 +527,7 @@ export async function approve(
   client: SqlClient,
   idp: IdentityClient,
   event: ApiEvent,
+  notices: Notices,
 ): Promise<ApiResult> {
   // THE WHOLE BODY IS INSIDE THE CATCH, THE GATE INCLUDED: `authorize` reads the cluster, so a
   // gate left outside would throw past `handler` and reach the caller as API Gateway's own 502.
@@ -534,14 +569,14 @@ export async function approve(
     if (row.role === 'demo') return DEMO;
 
     if (routeKey === DELETE_ROUTE) {
-      return await deleteUser(client, idp, UserPoolId, row, gate.caller.userId);
+      return await deleteUser(client, idp, UserPoolId, row, gate.caller.userId, notices);
     }
     if (routeKey === ENABLE_ROUTE) {
-      return await enableRow(client, idp, UserPoolId, row, gate.caller.userId);
+      return await enableRow(client, idp, UserPoolId, row, gate.caller.userId, notices);
     }
     return routeKey === APPROVE_ROUTE
       ? await approveRow(client, idp, UserPoolId, row, gate.caller.userId)
-      : await rejectRow(client, idp, UserPoolId, row, gate.caller.userId);
+      : await rejectRow(client, idp, UserPoolId, row, gate.caller.userId, notices);
   } catch (err) {
     // LOGGED, NOT RETURNED: the caller gets no constraint name.
     console.error('approve failed', loggable(err));
@@ -569,7 +604,7 @@ export async function handler(event: ApiEvent): Promise<ApiResult> {
   if (client === undefined) return INTERNAL;
 
   try {
-    return await approve(client, sdk, event);
+    return await approve(client, sdk, event, { notifier, now: Date.now });
   } finally {
     await client.end().catch((err: unknown) => console.error('approve disconnect failed', err));
   }

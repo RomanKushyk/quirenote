@@ -11,8 +11,8 @@ import { PALETTE } from './palette.ts';
 // The spec is docs/superpowers/specs/2026-11-07-email/README.md. Its sample values are used here,
 // so a render can be laid beside the signed frames.
 const ORIGIN = 'https://quirenote.com';
-// The deletion notices' instants and day are strings, as an event is when it crosses Lambda. Kyiv is
-// UTC+2 in November and December: 14:32, 09:10 and 00:05 on the spec's days.
+// The notices' instants and day are strings, as an event is when it crosses Lambda. Kyiv is UTC+2 in
+// November and December: 14:32, 09:10, 00:05, 16:05, 11:20 and 10:40 on the spec's days.
 const SAMPLE: { [K in Kind]: Params[K] } = {
   invitation: {
     origin: ORIGIN,
@@ -27,12 +27,22 @@ const SAMPLE: { [K in Kind]: Params[K] } = {
   },
   'deletion-cancelled': { origin: ORIGIN, cancelledAt: '2026-11-09T07:10:00.000Z' },
   'account-deleted': { origin: ORIGIN, deletedAt: '2026-12-07T22:05:00.000Z' },
+  'account-disabled': { origin: ORIGIN, disabledAt: '2026-11-07T14:05:00.000Z' },
+  'account-enabled': { origin: ORIGIN, enabledAt: '2026-11-10T09:20:00.000Z' },
+  'account-deleted-by-admin': { origin: ORIGIN, deletedAt: '2026-11-12T08:40:00.000Z' },
 };
 const ALL = KINDS.flatMap((kind) => LANGUAGES.map((language) => ({ kind, language })));
 // Cognito sends these two itself, filling `{####}` in; the app's own kinds go through SES.
 const COGNITO = ALL.filter(({ kind }) => kind === 'invitation' || kind === 'code');
-const DELETION_KINDS = ['deletion-scheduled', 'deletion-cancelled', 'account-deleted'] as const;
-const DELETION = DELETION_KINDS.flatMap((kind) =>
+const BY_ADMIN = ['account-disabled', 'account-enabled', 'account-deleted-by-admin'] as const;
+const NOTICE_KINDS = [
+  'deletion-scheduled',
+  'deletion-cancelled',
+  'account-deleted',
+  ...BY_ADMIN,
+] as const;
+const NOTICES = NOTICE_KINDS.flatMap((kind) => LANGUAGES.map((language) => ({ kind, language })));
+const BY_ADMIN_CASES = BY_ADMIN.flatMap((kind) =>
   LANGUAGES.map((language) => ({ kind, language })),
 );
 const rendered = async (kind: Kind, language: (typeof LANGUAGES)[number]) =>
@@ -59,14 +69,14 @@ describe('every kind renders in both languages, within the limits that drop or c
   );
 
   // SES sends these as they are, so a placeholder left in would reach the reader.
-  it.each(DELETION)('$kind/$language carries no {####}', async ({ kind, language }) => {
+  it.each(NOTICES)('$kind/$language carries no {####}', async ({ kind, language }) => {
     const { html, text } = await rendered(kind, language);
     expect(html).not.toContain('{####}');
     expect(text).not.toContain('{####}');
   });
 
-  it('lists the three deletion notices, so the loops over every kind read them', () => {
-    expect(KINDS).toEqual(expect.arrayContaining([...DELETION_KINDS]));
+  it('lists the six notices, so the loops over every kind read them', () => {
+    expect(KINDS).toEqual(expect.arrayContaining([...NOTICE_KINDS]));
   });
 
   it('carries the signed copy and the sample’s Kyiv time', async () => {
@@ -149,8 +159,9 @@ const FOOTER_DELETED = {
   en: 'You’re receiving this email because you had a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com.',
 };
 
-// The spec's tables for the three kinds, word for word.
-const SIGNED: Record<(typeof DELETION_KINDS)[number], Record<'uk' | 'en', Signed>> = {
+// The spec's tables for the notices, word for word; the admin's delete letter is the later section's,
+// which claims no reason: its route cannot tell a request from a breach.
+const SIGNED: Record<(typeof NOTICE_KINDS)[number], Record<'uk' | 'en', Signed>> = {
   'deletion-scheduled': {
     uk: {
       subject: 'Обліковий запис буде видалено',
@@ -231,8 +242,80 @@ const SIGNED: Record<(typeof DELETION_KINDS)[number], Record<'uk' | 'en', Signed
       footer: FOOTER_DELETED.en,
     },
   },
+  'account-disabled': {
+    uk: {
+      subject: 'Обліковий запис вимкнено',
+      preheader: 'Дані збережено. Щоб дізнатися причину, напишіть на support@quirenote.com.',
+      body: [
+        '07.11.2026 о 16:05 за київським часом адміністратор вимкнув Ваш обліковий запис. Увійти наразі неможливо, усі сеанси завершено. Ваші дані збережено.',
+      ],
+      noteLead: 'Маєте запитання?',
+      note: 'Щоб дізнатися причину, напишіть на support@quirenote.com.',
+      footer: FOOTER_ACCOUNT.uk,
+    },
+    en: {
+      subject: 'Your account has been disabled',
+      preheader: 'Your data is kept. To find out why, write to support@quirenote.com.',
+      body: [
+        'On 07.11.2026 at 16:05 Kyiv time, an administrator disabled your account. You can’t sign in for now, and all sessions have ended. Your data is kept.',
+      ],
+      noteLead: 'Questions?',
+      note: 'To find out why, write to support@quirenote.com.',
+      footer: FOOTER_ACCOUNT.en,
+    },
+  },
+  'account-enabled': {
+    uk: {
+      subject: 'Обліковий запис знову активний',
+      preheader: 'Можна знову входити. Дані залишилися без змін.',
+      body: [
+        '10.11.2026 о 11:20 за київським часом адміністратор знову ввімкнув Ваш обліковий запис. Ви можете входити, як і раніше; дані залишилися без змін.',
+      ],
+      action: 'Увійти',
+      noteLead: 'Не очікували цього листа?',
+      note: 'Напишіть на support@quirenote.com.',
+      footer: FOOTER_ACCOUNT.uk,
+    },
+    en: {
+      subject: 'Your account is active again',
+      preheader: 'You can sign in again. Your data is unchanged.',
+      body: [
+        'On 10.11.2026 at 11:20 Kyiv time, an administrator enabled your account again. You can sign in as before, and your data is unchanged.',
+      ],
+      action: 'Sign in',
+      noteLead: 'Weren’t expecting this email?',
+      note: 'Write to support@quirenote.com.',
+      footer: FOOTER_ACCOUNT.en,
+    },
+  },
+  'account-deleted-by-admin': {
+    uk: {
+      subject: 'Обліковий запис видалено',
+      preheader: 'Портфель і способи входу видалено.',
+      body: [
+        '12.11.2026 о 10:40 за київським часом адміністратор видалив Ваш обліковий запис.',
+        'Портфель і всі способи входу видалено без можливості відновлення. Резервні копії бази очистяться протягом 35 днів.',
+        'Дякуємо, що користувалися Quirenote. Якщо захочете повернутися, подайте нову заявку.',
+      ],
+      noteLead: 'Маєте запитання?',
+      note: 'Напишіть на support@quirenote.com.',
+      footer: FOOTER_DELETED.uk,
+    },
+    en: {
+      subject: 'Your account has been deleted',
+      preheader: 'Your portfolio and sign-in methods have been deleted.',
+      body: [
+        'On 12.11.2026 at 10:40 Kyiv time, an administrator deleted your account.',
+        'Your portfolio and every way to sign in have been deleted and can’t be restored. Database backups are cleared within 35 days.',
+        'Thank you for using Quirenote. If you’d like to return, you’re welcome to apply again.',
+      ],
+      noteLead: 'Questions?',
+      note: 'Write to support@quirenote.com.',
+      footer: FOOTER_DELETED.en,
+    },
+  },
 };
-const SIGNED_CASES = DELETION.map((c) => ({ ...c, copy: SIGNED[c.kind][c.language] }));
+const SIGNED_CASES = NOTICES.map((c) => ({ ...c, copy: SIGNED[c.kind][c.language] }));
 
 /** What a reader gets from the text part: its blocks on one line, whatever the 78-column wrap. */
 const reading = (text: string) => text.replace(/\s+/g, ' ').trim();
@@ -254,7 +337,7 @@ const headingOf = (html: string) => stripTags(html.match(/<h1\b[^>]*>([\s\S]*?)<
 const actionHref = (html: string) =>
   html.match(/<a\b(?=[^>]*\bdata-action)[^>]*\bhref="([^"]*)"/)?.[1];
 
-describe('the deletion notices', () => {
+describe('the notices', () => {
   // Blocks in the spec's order, the greeting and closing round them: a missing or reordered
   // paragraph, a wrong note or the account footer on the deleted account all fail it.
   it.each(SIGNED_CASES)(
@@ -323,6 +406,23 @@ describe('the deletion notices', () => {
     expect(reading(text)).toContain('05.01.2027');
     expect(reading(text)).toContain('10:15');
     expect(reading(text)).not.toContain('07.12.2026');
+  });
+
+  // The footer names the address on every letter, so a second mention in the text is the note's.
+  it.each(BY_ADMIN_CASES)(
+    '$kind/$language names the support address, in its text and in its html',
+    async ({ kind, language }) => {
+      const { html, text } = await rendered(kind, language);
+      expect(text.split('support@quirenote.com').length).toBeGreaterThan(2);
+      expect(html).toContain('support@quirenote.com');
+    },
+  );
+
+  // The route cannot tell a deletion on request from one for a breach, so the letter gives no reason.
+  it.each(LANGUAGES)('the admin’s delete letter in %s claims no request', async (language) => {
+    const { subject, preheader, html, text } = await rendered('account-deleted-by-admin', language);
+    for (const part of [subject, preheader, stripTags(html), text])
+      expect(part).not.toMatch(/прохання|request/i);
   });
 
   // The time is Kyiv's, and the day is Kyiv's with it: 22:30 UTC in November is already tomorrow,

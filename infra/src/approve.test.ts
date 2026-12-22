@@ -1,5 +1,5 @@
 // Approve is a COGNITO WRITE, not a status flip: `AdminCreateUser` is the only thing that mints
-// the `sub` the row is keyed by, and the invitation it sends is the one message in the whole flow.
+// the `sub` the row is keyed by, and it sends the invitation itself.
 //
 // TWO RULES GOVERN THE DISABLE/ENABLE MATRIX BELOW. Approve turns an identity off only when nothing
 // still refers to it; reject turns the address off before it knows its own write landed, so a
@@ -14,6 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { InvokeCommand } from '@aws-sdk/client-lambda';
 import type { PGlite } from '@electric-sql/pglite';
 import { TERMS_VERSION } from '@quirenote/core/terms';
 import ts from 'typescript';
@@ -39,16 +40,64 @@ import {
   RESPONSES,
   approve as approveRoute,
   handler as rawHandler,
+  type IdentityClient,
+  type Notices,
 } from './approve';
 import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-user';
-import type { ApiEvent } from './http';
+import { connect } from './dsql';
+import type { ApiEvent, ApiResult } from './http';
+import type { MailEvent } from './mail';
 import type { SqlClient } from './migrate';
+import type { Notifier } from './notify';
 import { proveRouteContract, recorder } from './route-contract';
+
+vi.mock('./dsql', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./dsql')>()),
+  connect: vi.fn(),
+}));
+
+// The handler's own clients: the identity one answers every call, and the mail one's sends are kept,
+// so nothing reaches AWS and what the handler invokes can be read.
+const lambdaSend = vi.hoisted(() => vi.fn<(command: unknown) => Promise<object>>(async () => ({})));
+vi.mock('@aws-sdk/client-lambda', async (actual) => ({
+  ...(await actual<typeof import('@aws-sdk/client-lambda')>()),
+  LambdaClient: vi.fn(function () {
+    return { send: lambdaSend };
+  }),
+}));
+vi.mock('@aws-sdk/client-cognito-identity-provider', async (actual) => ({
+  ...(await actual<typeof import('@aws-sdk/client-cognito-identity-provider')>()),
+  CognitoIdentityProviderClient: vi.fn(function () {
+    return { send: async () => ({}) };
+  }),
+}));
 
 const { observed, record } = recorder(APPROVE_ROUTE);
 
-const approve = async (...args: Parameters<typeof approveRoute>): ReturnType<typeof approveRoute> =>
-  record(args[2], await approveRoute(...args));
+const MAIL_FUNCTION = 'quirenote-mail-function';
+/** The clock every ruling reads, in milliseconds. */
+const NOW = Date.UTC(2026, 10, 12, 8, 40, 0);
+const NOW_ISO = new Date(NOW).toISOString();
+
+/** Every invoke the routes asked for, as the notifier received it. */
+let invoked: Parameters<Notifier['invoke']>[0][] = [];
+const recording: Notifier = {
+  invoke: async (input) => {
+    invoked.push(input);
+    return {};
+  },
+};
+/** The mail events those invokes carry, as the mail function reads them. */
+const sent = () => invoked.map(({ Payload }) => JSON.parse(Payload) as MailEvent);
+const noticesTo = (notifier: Notifier): Notices => ({ notifier, now: () => NOW });
+
+const approve = async (
+  client: SqlClient,
+  idp: IdentityClient,
+  event: ApiEvent,
+  notices: Notices = noticesTo(recording),
+): ReturnType<typeof approveRoute> =>
+  record(event, await approveRoute(client, idp, event, notices));
 
 const handler = async (...args: Parameters<typeof rawHandler>): ReturnType<typeof rawHandler> =>
   record(args[0], await rawHandler(...args));
@@ -247,8 +296,12 @@ beforeEach(async () => {
   db = await userDb();
   await db.exec(insert(ADMIN, ADMIN_EMAIL, 'active', 'super_admin'));
   askedFor = [];
+  invoked = [];
   vi.stubEnv('USER_POOL_ID', POOL);
   vi.stubEnv('OPEN_REGISTRATION', 'false');
+  vi.stubEnv('MAIL_FUNCTION_NAME', MAIL_FUNCTION);
+  lambdaSend.mockClear();
+  vi.mocked(connect).mockRejectedValue(new Error('no cluster in a test'));
 });
 
 afterEach(() => {
@@ -1265,12 +1318,34 @@ describe('every admin route reads the caller off the row', () => {
 });
 
 describe('the handler answers rather than throwing', () => {
-  // `connect()` cannot succeed here, which is what makes this meaningful: an uncaught throw would
-  // reach the caller as API Gateway's own 502, so the 500 is proof the failure was answered.
+  // An uncaught throw would reach the caller as API Gateway's own 502, so the 500 is proof the
+  // failure was answered.
   it('answers a connection failure with its own 500', async () => {
     await expect(handler(call(APPROVE_ROUTE))).resolves.toEqual(
       expect.objectContaining({ statusCode: 500, body: '{"error":"internal"}' }),
     );
+  });
+
+  it('queues a notice through the real notifier, at the clock’s own time', async () => {
+    await db.exec(insert(SUB, EMAIL, 'rejected'));
+    vi.mocked(connect).mockResolvedValue({
+      query: (text: string, values?: unknown[]) => db.query(text, values),
+      end: async () => {},
+    } as unknown as Awaited<ReturnType<typeof connect>>);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    try {
+      expect((await handler(call(ENABLE_ROUTE, SUB))).statusCode).toBe(200);
+    } finally {
+      clock.mockRestore();
+    }
+
+    const commands = lambdaSend.mock.calls.map(([command]) => command as InvokeCommand);
+    expect(commands).toEqual([expect.any(InvokeCommand)]);
+    expect(commands[0].input).toMatchObject({
+      FunctionName: MAIL_FUNCTION,
+      InvocationType: 'Event',
+    });
+    expect(JSON.parse(String(commands[0].input.Payload))).toEqual(enabledNotice);
   });
 });
 
@@ -1318,7 +1393,7 @@ function stripTs(source: string, file: string): string {
   return out + source.slice(at);
 }
 
-describe('the one mail in this flow is Cognito’s own', () => {
+describe('the function sends no mail itself, Cognito the invitation and the mail function the rest', () => {
   // Asserted on the source: a client never constructed cannot be observed not calling anything.
   it('constructs no mail client and imports no mail SDK', () => {
     const source = stripTs(
@@ -1421,6 +1496,29 @@ const holding = (profiles: Record<string, Profile>) => {
 /** The account a super-admin is asked to delete, keyed by the sub approval minted for it. */
 const LEAVING = '9f1e2d3c-0000-4000-8000-0000000000e8';
 const LEAVING_EMAIL = 'leaving@quirenote.com';
+
+// The first two name the account and nothing else: the mail function reads its address itself.
+const disabledNotice: MailEvent = {
+  kind: 'account-disabled',
+  userId: SUB,
+  params: { disabledAt: NOW_ISO },
+};
+const enabledNotice: MailEvent = {
+  kind: 'account-enabled',
+  userId: SUB,
+  params: { enabledAt: NOW_ISO },
+};
+// The row is gone by then, so this one carries the address and language it held.
+const deletedNotice = (
+  userId = LEAVING,
+  address = LEAVING_EMAIL,
+  language: 'uk' | 'en' = 'uk',
+): MailEvent => ({
+  kind: 'account-deleted-by-admin',
+  userId,
+  to: { address, language },
+  params: { deletedAt: NOW_ISO },
+});
 
 describe('deleting an account on request', () => {
   for (const status of ['active', 'rejected']) {
@@ -1594,10 +1692,11 @@ describe('a deletion cut short completes when asked again', () => {
     return { client, identity, calls: () => calls };
   };
 
-  it('from a cut at every step it takes, the row standing until the last one', async () => {
+  it('from a cut at every step it takes, the row standing until the last one, one notice in all', async () => {
     let cuts = 0;
     let rowGone = 0;
     for (let at = 1; ; at += 1) {
+      invoked = [];
       const userId = u(900_000 + at);
       const email = `cut-${at}@quirenote.com`;
       await seedAccount(db, userId, email, at * 1_000);
@@ -1612,20 +1711,417 @@ describe('a deletion cut short completes when asked again', () => {
       if (first.statusCode === 200) {
         // Past the last call: the cut never landed, and every earlier one did.
         expect(cut.calls()).toBe(at - 1);
+        expect(sent()).toEqual([deletedNotice(userId, email)]);
         break;
       }
       expect([at, first.statusCode]).toEqual([at, 500]);
       cuts += 1;
       if ((await rows(email)).length === 0) rowGone += 1;
+      // The notice follows the row, and a cut ask never reached the row’s end.
+      expect([at, invoked]).toEqual([at, []]);
 
       const again = await approve(db, idp, call(DELETE_ROUTE, userId));
       expect([at, again.statusCode]).toEqual([at, 200]);
       expect(await held(db, userId, datasets)).toEqual(nothing);
       expect(users.size).toBe(0);
+      expect([at, sent()]).toEqual([at, [deletedNotice(userId, email)]]);
     }
     expect(cuts).toBeGreaterThan(20);
     // THE ROW IS WHAT ASKING AGAIN FINDS: no cut leaves the account without it.
     expect(rowGone).toBe(0);
+  });
+});
+
+/** A notifier that reads the world as it is when invoked, which is what "after the write" means. */
+const observing = <T>(look: () => Promise<T>, seen: T[]): Notifier => ({
+  invoke: async (input) => {
+    invoked.push(input);
+    seen.push(await look());
+    return {};
+  },
+});
+
+const standing = async (email = EMAIL) =>
+  (await rows(email)).map(({ status, decided_by }) => ({ status, decided_by }));
+
+// The account's holder is told once its write has landed, and never for a ruling that changed
+// nothing: the notice is queued, and a failure to queue it is not the route's.
+describe('the notices a ruling queues', () => {
+  describe('disabling an account', () => {
+    it('invokes the mail function once, asynchronously, naming the account and no address', async () => {
+      await db.exec(insert(SUB, EMAIL, 'active'));
+      const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+
+      const res = await approve(db, idp, call(REJECT_ROUTE, SUB));
+
+      expect([res.statusCode, res.body]).toEqual([200, '{"status":"rejected"}']);
+      expect(invoked).toEqual([
+        expect.objectContaining({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' }),
+      ]);
+      expect(sent()).toEqual([disabledNotice]);
+      expect(sent()[0]).not.toHaveProperty('to');
+      expect(invoked[0].Payload).not.toMatch(ADDRESS);
+    });
+
+    it('sends it once the row is rejected', async () => {
+      await db.exec(insert(SUB, EMAIL, 'active'));
+      const seen: unknown[] = [];
+      const notifier = observing(async () => standing(), seen);
+
+      await approve(db, ruling({ [EMAIL]: { email: EMAIL } }).idp, call(REJECT_ROUTE, SUB), {
+        notifier,
+        now: () => NOW,
+      });
+
+      expect(seen).toEqual([[{ status: 'rejected', decided_by: ADMIN }]]);
+    });
+
+    // The row is decided, so no later call could send what this one lost: rejecting again finds
+    // it `rejected` and cannot tell whether a notice went.
+    it('answers 500 when the sign-out fails and still sends its notice, and rejecting again sends no second', async () => {
+      await db.exec(insert(SUB, EMAIL, 'active'));
+      const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+      const failing = {
+        ...idp,
+        adminUserGlobalSignOut: async () => {
+          throw new Error('TooManyRequestsException');
+        },
+      };
+      const watched = watchConsole();
+      try {
+        const res = await approve(db, failing, call(REJECT_ROUTE, SUB));
+        expect([res.statusCode, res.body]).toEqual([500, '{"error":"internal"}']);
+        expect(sent()).toEqual([disabledNotice]);
+
+        const off = { ...idp, adminGetUser: async () => ({ Enabled: false }) };
+        const again = await approve(db, off, call(REJECT_ROUTE, SUB));
+        expect(again.statusCode).toBe(409);
+        expect(sent()).toEqual([disabledNotice]);
+      } finally {
+        watched.restore();
+      }
+    });
+  });
+
+  describe('enabling an account', () => {
+    it('invokes the mail function once, asynchronously, naming the account and no address', async () => {
+      await db.exec(insert(SUB, EMAIL, 'rejected'));
+      const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+
+      const res = await approve(db, idp, call(ENABLE_ROUTE, SUB));
+
+      expect([res.statusCode, res.body]).toEqual([200, '{"status":"enabled"}']);
+      expect(invoked).toEqual([
+        expect.objectContaining({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' }),
+      ]);
+      expect(sent()).toEqual([enabledNotice]);
+      expect(sent()[0]).not.toHaveProperty('to');
+      expect(invoked[0].Payload).not.toMatch(ADDRESS);
+    });
+
+    it('sends it once the row is active again', async () => {
+      await db.exec(insert(SUB, EMAIL, 'rejected'));
+      const seen: unknown[] = [];
+      const notifier = observing(async () => standing(), seen);
+
+      await approve(db, ruling({ [EMAIL]: { email: EMAIL } }).idp, call(ENABLE_ROUTE, SUB), {
+        notifier,
+        now: () => NOW,
+      });
+
+      expect(seen).toEqual([[{ status: 'active', decided_by: ADMIN }]]);
+    });
+  });
+
+  describe('deleting an account', () => {
+    it.each([
+      [null, 'uk'],
+      ['{"language":"en"}', 'en'],
+    ] as const)(
+      'invokes the mail function once with the address and language the row held, settings %s',
+      async (settings, language) => {
+        await seedAccount(db, LEAVING, LEAVING_EMAIL, 1_000);
+        await db.query('UPDATE app_user SET settings = $1 WHERE user_id = $2', [settings, LEAVING]);
+        const { idp } = holding({ [LEAVING_EMAIL]: { email: LEAVING_EMAIL } });
+
+        const res = await approve(db, idp, call(DELETE_ROUTE, LEAVING));
+
+        expect([res.statusCode, res.body]).toEqual([200, '{"status":"deleted"}']);
+        expect(invoked).toEqual([
+          expect.objectContaining({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' }),
+        ]);
+        expect(sent()).toEqual([deletedNotice(LEAVING, LEAVING_EMAIL, language)]);
+      },
+    );
+
+    it('tells the holder of a disabled account too', async () => {
+      await seedAccount(db, LEAVING, LEAVING_EMAIL, 1_000, { status: 'rejected' });
+      const { idp } = holding({ [LEAVING_EMAIL]: { email: LEAVING_EMAIL } });
+
+      expect((await approve(db, idp, call(DELETE_ROUTE, LEAVING))).statusCode).toBe(200);
+      expect(sent()).toEqual([deletedNotice()]);
+    });
+
+    // The row is what the address was read from, and it is gone before the notice is asked for.
+    it('sends it once the rows and the identities are gone', async () => {
+      await seedAccount(db, LEAVING, LEAVING_EMAIL, 1_000);
+      const { idp, users } = holding({ [LEAVING_EMAIL]: { email: LEAVING_EMAIL } });
+      const seen: unknown[] = [];
+      const notifier = observing(
+        async () => ({ rows: await rows(LEAVING_EMAIL), pooled: users.size }),
+        seen,
+      );
+
+      await approve(db, idp, call(DELETE_ROUTE, LEAVING), { notifier, now: () => NOW });
+
+      expect(seen).toEqual([{ rows: [], pooled: 0 }]);
+      expect(sent()).toEqual([deletedNotice()]);
+    });
+  });
+
+  // The notice is asked for after the write, so failing to ask costs a log line and nothing else.
+  // The invoke is counted: a route that never asked would pass these without it.
+  describe('an invoke that fails', () => {
+    const failures: [string, Notifier][] = [
+      [
+        'rejects',
+        {
+          invoke: async (input) => {
+            invoked.push(input);
+            throw Object.assign(new Error(`Rate exceeded for ${EMAIL}`), {
+              name: 'TooManyRequestsException',
+            });
+          },
+        },
+      ],
+      [
+        'throws',
+        {
+          invoke: (input) => {
+            invoked.push(input);
+            throw new Error(`The client could not be built for ${EMAIL}`);
+          },
+        },
+      ],
+    ];
+    const cases: {
+      name: string;
+      kind: string;
+      id: string;
+      run: (notices: Notices) => Promise<ApiResult>;
+      answered: readonly [number, string];
+      stands: () => Promise<unknown>;
+      stood: unknown;
+    }[] = [
+      {
+        name: 'disabling',
+        kind: 'account-disabled',
+        id: SUB,
+        run: async (notices) => {
+          await db.exec(insert(SUB, EMAIL, 'active'));
+          const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+          return approve(db, idp, call(REJECT_ROUTE, SUB), notices);
+        },
+        answered: [200, '{"status":"rejected"}'],
+        stands: standing,
+        stood: [{ status: 'rejected', decided_by: ADMIN }],
+      },
+      {
+        name: 'enabling',
+        kind: 'account-enabled',
+        id: SUB,
+        run: async (notices) => {
+          await db.exec(insert(SUB, EMAIL, 'rejected'));
+          const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+          return approve(db, idp, call(ENABLE_ROUTE, SUB), notices);
+        },
+        answered: [200, '{"status":"enabled"}'],
+        stands: standing,
+        stood: [{ status: 'active', decided_by: ADMIN }],
+      },
+      {
+        name: 'deleting',
+        kind: 'account-deleted-by-admin',
+        id: LEAVING,
+        run: async (notices) => {
+          await seedAccount(db, LEAVING, LEAVING_EMAIL, 1_000);
+          const { idp } = holding({ [LEAVING_EMAIL]: { email: LEAVING_EMAIL } });
+          return approve(db, idp, call(DELETE_ROUTE, LEAVING), notices);
+        },
+        answered: [200, '{"status":"deleted"}'],
+        stands: async () => ({
+          rows: await rows(LEAVING_EMAIL),
+          assets: (await db.query('SELECT 1 FROM asset')).rows.length,
+        }),
+        stood: { rows: [], assets: 0 },
+      },
+    ];
+
+    describe.each(cases)('$name', ({ kind, id, run, answered, stands, stood }) => {
+      let watched: ReturnType<typeof watchConsole>;
+      beforeEach(() => {
+        watched = watchConsole();
+      });
+      afterEach(() => watched.restore());
+
+      it.each(failures)(
+        'answers as it would without it when the invoke %s, and leaves the database so',
+        async (_how, notifier) => {
+          const res = await run(noticesTo(notifier));
+          expect([res.statusCode, res.body]).toEqual(answered);
+          expect(invoked).toHaveLength(1);
+          expect(await stands()).toEqual(stood);
+          const lines = watched.lines();
+          expect(lines.some((line) => line.includes(kind) && line.includes(id))).toBe(true);
+          for (const line of lines) expect(line).not.toMatch(ADDRESS);
+        },
+      );
+    });
+  });
+
+  // Nothing was decided, so nothing is told.
+  describe('a refusal, a ruling that changed nothing, or a failure', () => {
+    const schedule = (userId: string) =>
+      db.query(
+        `UPDATE app_user SET deletion_due = '2099-12-31', deletion_requested_at = now()
+          WHERE user_id = $1`,
+        [userId],
+      );
+    // Already off in the pool, so the repeat has nothing to disable.
+    const off = { adminGetUser: async () => ({ Enabled: false }) };
+
+    it.each([
+      [
+        'approving an application',
+        200,
+        async () => {
+          await db.exec(insert(PLACEHOLDER, EMAIL, 'pending'));
+          return approve(db, spy().idp, call(APPROVE_ROUTE));
+        },
+      ],
+      [
+        'declining a pending application',
+        200,
+        async () => {
+          await db.exec(insert(PLACEHOLDER, EMAIL, 'pending'));
+          return approve(db, spy().idp, call(REJECT_ROUTE));
+        },
+      ],
+      [
+        'rejecting an account already rejected',
+        409,
+        async () => {
+          await db.exec(insert(SUB, EMAIL, 'rejected'));
+          const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+          return approve(db, { ...idp, ...off }, call(REJECT_ROUTE, SUB));
+        },
+      ],
+      [
+        'enabling an account already on',
+        409,
+        async () => {
+          await db.exec(insert(SUB, EMAIL, 'active'));
+          return approve(db, ruling({ [EMAIL]: { email: EMAIL } }).idp, call(ENABLE_ROUTE, SUB));
+        },
+      ],
+      // The disabled letter says the data is kept, the enabled one that sign-in works as before.
+      // Neither is true while a deletion is scheduled.
+      [
+        'disabling an account whose deletion is scheduled',
+        200,
+        async () => {
+          await db.exec(insert(SUB, EMAIL, 'active'));
+          await schedule(SUB);
+          return approve(db, ruling({ [EMAIL]: { email: EMAIL } }).idp, call(REJECT_ROUTE, SUB));
+        },
+      ],
+      [
+        'enabling an account whose deletion is scheduled',
+        200,
+        async () => {
+          await db.exec(insert(SUB, EMAIL, 'rejected'));
+          await schedule(SUB);
+          return approve(db, ruling({ [EMAIL]: { email: EMAIL } }).idp, call(ENABLE_ROUTE, SUB));
+        },
+      ],
+      [
+        'a reject whose write matched no row',
+        409,
+        async () => {
+          await db.exec(insert(SUB, EMAIL, 'active'));
+          const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+          return approve(swallowing('UPDATE app_user'), idp, call(REJECT_ROUTE, SUB));
+        },
+      ],
+      [
+        'an enable whose write matched no row',
+        409,
+        async () => {
+          await db.exec(insert(SUB, EMAIL, 'rejected'));
+          const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+          return approve(swallowing('UPDATE app_user'), idp, call(ENABLE_ROUTE, SUB));
+        },
+      ],
+      [
+        'a reject whose write failed',
+        500,
+        async () => {
+          await db.exec(insert(SUB, EMAIL, 'active'));
+          const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+          return approve(failingOn('UPDATE app_user'), idp, call(REJECT_ROUTE, SUB));
+        },
+      ],
+      [
+        'an enable whose write failed',
+        500,
+        async () => {
+          await db.exec(insert(SUB, EMAIL, 'rejected'));
+          const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+          return approve(failingOn('UPDATE app_user'), idp, call(ENABLE_ROUTE, SUB));
+        },
+      ],
+      [
+        'a deletion of the caller’s own row',
+        409,
+        async () => approve(db, holding({}).idp, call(DELETE_ROUTE, ADMIN)),
+      ],
+      [
+        'a deletion of the demo account',
+        409,
+        async () => {
+          await db.exec(insert(DEMO_USER_ID, DEMO_USER_EMAIL, 'active', 'demo'));
+          return approve(db, holding({}).idp, call(DELETE_ROUTE, DEMO_USER_ID));
+        },
+      ],
+      [
+        'a deletion of a pending application',
+        409,
+        async () => {
+          await db.exec(insert(PLACEHOLDER, EMAIL, 'pending'));
+          return approve(db, holding({}).idp, call(DELETE_ROUTE, PLACEHOLDER));
+        },
+      ],
+      [
+        'a deletion that failed before the row went',
+        500,
+        async () => {
+          await seedAccount(db, LEAVING, LEAVING_EMAIL, 1_000);
+          const { idp } = holding({ [LEAVING_EMAIL]: { email: LEAVING_EMAIL } });
+          return approve(failingOn('DELETE FROM app_user'), idp, call(DELETE_ROUTE, LEAVING));
+        },
+      ],
+    ] as [string, number, () => Promise<ApiResult>][])(
+      '%s answers %i and invokes nothing',
+      async (_what, status, run) => {
+        const watched = watchConsole();
+        try {
+          expect((await run()).statusCode).toBe(status);
+          expect(invoked).toEqual([]);
+        } finally {
+          watched.restore();
+        }
+      },
+    );
   });
 });
 

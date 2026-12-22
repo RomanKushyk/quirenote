@@ -682,7 +682,7 @@ describe('the handler is wired to the user cluster and logs like its neighbours'
   });
 });
 
-describe('the approval handler holds exactly two grants, and they are different in kind', () => {
+describe('the approval handler holds exactly three grants, and they are different in kind', () => {
   const policies = props('ApproveFunction').Policies as [{ Statement: Record<string, unknown>[] }];
   const approve = ['Resources', 'ApproveFunction', 'Properties', 'Policies', 0, 'Statement'];
 
@@ -694,7 +694,7 @@ describe('the approval handler holds exactly two grants, and they are different 
   // account deleted on request or rejected. [*Auth model*]
   it('may create, read, disable, re-enable, sign out, find and delete a user in ONE pool, and nothing else', () => {
     expect(policies).toHaveLength(1);
-    expect(policies[0].Statement).toHaveLength(2);
+    expect(policies[0].Statement).toHaveLength(3);
     expect(
       grantAt(doc, approve, [
         'cognito-idp:AdminCreateUser',
@@ -710,10 +710,25 @@ describe('the approval handler holds exactly two grants, and they are different 
 
   it('may connect to the user cluster and to no other', () => {
     expect(policies).toHaveLength(1);
-    expect(policies[0].Statement).toHaveLength(2);
+    expect(policies[0].Statement).toHaveLength(3);
     expect(grantAt(doc, approve, 'dsql:DbConnectAdmin')).toEqual({
       tag: '!GetAtt',
       value: 'UserCluster.ResourceArn',
+    });
+  });
+
+  // It asks for the notices and holds no SES grant: the mail function alone sends.
+  it('may invoke the mail function and no other', () => {
+    expect(grantAt(doc, approve, 'lambda:InvokeFunction')).toEqual({
+      tag: '!GetAtt',
+      value: 'MailFunction.Arn',
+    });
+  });
+
+  it('is told the mail function by the stack, not by a literal', () => {
+    expect(intrinsicAt(doc, ...envVars('ApproveFunction'), 'MAIL_FUNCTION_NAME')).toEqual({
+      tag: '!Ref',
+      value: 'MailFunction',
     });
   });
 

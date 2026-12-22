@@ -676,6 +676,7 @@ Resources:
           AWS_REGION_NAME: !Ref AWS::Region
           NODE_OPTIONS: --enable-source-maps
           USER_POOL_ID: !Ref UserPool
+          MAIL_FUNCTION_NAME: !Ref MailFunction
           # THE THIRD CONSUMER OF THE ONE SWITCH: the gate is what writes a row for somebody who got in
           # while the door was open, so a switch driving only the other two would let them through the
           # pool and then refuse them at every route.
@@ -700,6 +701,10 @@ Resources:
                 - cognito-idp:AdminUserGlobalSignOut
                 - cognito-idp:ListUsers
               Resource: !GetAtt UserPool.Arn
+            - Sid: AskForTheNotice
+              Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt MailFunction.Arn
       Events:
         # The list a ruling starts from, past the same gate the two rulings stand behind.
         List:

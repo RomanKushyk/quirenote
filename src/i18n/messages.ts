@@ -1032,7 +1032,7 @@ export const en = {
       delete: {
         title: 'Delete the account?',
         body: (email: string) =>
-          `The account ${email} and its whole portfolio are deleted for good. The app sends no mail, so tell the person yourself.`,
+          `The account ${email} and its whole portfolio are deleted for good.`,
       },
     },
     refused: {
@@ -2751,8 +2751,7 @@ export const uk: Dict = {
       },
       delete: {
         title: 'Видалити обліковий запис?',
-        body: (email) =>
-          `Обліковий запис ${email} і весь його портфель буде видалено назавжди. Застосунок не надсилає листів — повідомте людину самі.`,
+        body: (email) => `Обліковий запис ${email} і весь його портфель буде видалено назавжди.`,
       },
     },
     refused: {

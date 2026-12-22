@@ -3,13 +3,22 @@ import type { ReactNode } from 'react';
 import { kyivDateIso, kyivTimeHm } from '@quirenote/core/dates';
 import type { Lang } from '@quirenote/core/money';
 
-import { ACCOUNT_DELETED, CODE, DELETION_CANCELLED, DELETION_SCHEDULED, INVITATION } from './copy';
+import {
+  ACCOUNT_DELETED,
+  ACCOUNT_DELETED_BY_ADMIN,
+  ACCOUNT_DISABLED,
+  ACCOUNT_ENABLED,
+  CODE,
+  DELETION_CANCELLED,
+  DELETION_SCHEDULED,
+  INVITATION,
+} from './copy';
 import { Action, Credential, Note, Paragraph } from './layout';
 
 /** Cognito fills its code, or the temporary password, into this placeholder. */
 const COGNITO_CODE = '{####}';
 
-/** The deletion notices' params are text, an ISO instant or a `yyyy-MM-dd` day: they arrive in an
+/** The notices' params are text, an ISO instant or a `yyyy-MM-dd` day: they arrive in an
  *  event, which is JSON. */
 export type Params = {
   /** `expiresAt` is the instant the temporary password lapses; it is shown in Kyiv time. */
@@ -19,6 +28,9 @@ export type Params = {
   'deletion-scheduled': { origin: string; requestedAt: string; lastDay: string };
   'deletion-cancelled': { origin: string; cancelledAt: string };
   'account-deleted': { origin: string; deletedAt: string };
+  'account-disabled': { origin: string; disabledAt: string };
+  'account-enabled': { origin: string; enabledAt: string };
+  'account-deleted-by-admin': { origin: string; deletedAt: string };
 };
 export type Kind = keyof Params;
 
@@ -39,6 +51,23 @@ const kyivMoment = (iso: string): [day: string, time: string] => {
   const instant = new Date(iso);
   return [kyivDay(instant), kyivTimeHm(instant)];
 };
+
+const deleted = (
+  copy: (typeof ACCOUNT_DELETED | typeof ACCOUNT_DELETED_BY_ADMIN)[Lang],
+  deletedAt: string,
+): Message => ({
+  subject: copy.subject,
+  preheader: copy.preheader,
+  footer: copy.footer,
+  content: (
+    <>
+      <Paragraph>{copy.deleted(...kyivMoment(deletedAt))}</Paragraph>
+      <Paragraph>{copy.scope}</Paragraph>
+      <Paragraph>{copy.thanks}</Paragraph>
+      <Note lead={copy.noteLead}>{copy.note}</Note>
+    </>
+  ),
+});
 
 export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message } = {
   invitation(language, { origin, email, expiresAt }) {
@@ -113,19 +142,38 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
     };
   },
   'account-deleted'(language, { deletedAt }) {
-    const copy = ACCOUNT_DELETED[language];
+    return deleted(ACCOUNT_DELETED[language], deletedAt);
+  },
+  'account-disabled'(language, { disabledAt }) {
+    const copy = ACCOUNT_DISABLED[language];
     return {
       subject: copy.subject,
       preheader: copy.preheader,
       footer: copy.footer,
       content: (
         <>
-          <Paragraph>{copy.deleted(...kyivMoment(deletedAt))}</Paragraph>
-          <Paragraph>{copy.scope}</Paragraph>
-          <Paragraph>{copy.thanks}</Paragraph>
+          <Paragraph>{copy.disabled(...kyivMoment(disabledAt))}</Paragraph>
           <Note lead={copy.noteLead}>{copy.note}</Note>
         </>
       ),
     };
+  },
+  'account-enabled'(language, { origin, enabledAt }) {
+    const copy = ACCOUNT_ENABLED[language];
+    return {
+      subject: copy.subject,
+      preheader: copy.preheader,
+      footer: copy.footer,
+      content: (
+        <>
+          <Paragraph>{copy.enabled(...kyivMoment(enabledAt))}</Paragraph>
+          <Action language={language} label={copy.action} href={`${origin}/sign-in`} />
+          <Note lead={copy.noteLead}>{copy.note}</Note>
+        </>
+      ),
+    };
+  },
+  'account-deleted-by-admin'(language, { deletedAt }) {
+    return deleted(ACCOUNT_DELETED_BY_ADMIN[language], deletedAt);
   },
 };

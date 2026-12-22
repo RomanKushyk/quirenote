@@ -165,3 +165,63 @@ export const ACCOUNT_DELETED = {
     footer: FOOTER_DELETED.en,
   },
 } satisfies Record<Lang, unknown>;
+
+export const ACCOUNT_DISABLED = {
+  uk: {
+    subject: 'Обліковий запис вимкнено',
+    preheader: 'Дані збережено. Щоб дізнатися причину, напишіть на support@quirenote.com.',
+    disabled: (day: string, time: string) =>
+      `${day} о ${time} за київським часом адміністратор вимкнув Ваш обліковий запис. Увійти наразі неможливо, усі сеанси завершено. Ваші дані збережено.`,
+    noteLead: 'Маєте запитання?',
+    note: 'Щоб дізнатися причину, напишіть на support@quirenote.com.',
+    footer: FOOTER_ACCOUNT.uk,
+  },
+  en: {
+    subject: 'Your account has been disabled',
+    preheader: 'Your data is kept. To find out why, write to support@quirenote.com.',
+    disabled: (day: string, time: string) =>
+      `On ${day} at ${time} Kyiv time, an administrator disabled your account. You can’t sign in for now, and all sessions have ended. Your data is kept.`,
+    noteLead: 'Questions?',
+    note: 'To find out why, write to support@quirenote.com.',
+    footer: FOOTER_ACCOUNT.en,
+  },
+} satisfies Record<Lang, unknown>;
+
+export const ACCOUNT_ENABLED = {
+  uk: {
+    subject: 'Обліковий запис знову активний',
+    preheader: 'Можна знову входити. Дані залишилися без змін.',
+    enabled: (day: string, time: string) =>
+      `${day} о ${time} за київським часом адміністратор знову ввімкнув Ваш обліковий запис. Ви можете входити, як і раніше; дані залишилися без змін.`,
+    action: 'Увійти',
+    noteLead: 'Не очікували цього листа?',
+    note: 'Напишіть на support@quirenote.com.',
+    footer: FOOTER_ACCOUNT.uk,
+  },
+  en: {
+    subject: 'Your account is active again',
+    preheader: 'You can sign in again. Your data is unchanged.',
+    enabled: (day: string, time: string) =>
+      `On ${day} at ${time} Kyiv time, an administrator enabled your account again. You can sign in as before, and your data is unchanged.`,
+    action: 'Sign in',
+    noteLead: 'Weren’t expecting this email?',
+    note: 'Write to support@quirenote.com.',
+    footer: FOOTER_ACCOUNT.en,
+  },
+} satisfies Record<Lang, unknown>;
+
+// It claims no reason: the route that sends it cannot tell a request from a breach.
+export const ACCOUNT_DELETED_BY_ADMIN = {
+  uk: {
+    ...ACCOUNT_DELETED.uk,
+    deleted: (day: string, time: string) =>
+      `${day} о ${time} за київським часом адміністратор видалив Ваш обліковий запис.`,
+    noteLead: 'Маєте запитання?',
+  },
+  en: {
+    ...ACCOUNT_DELETED.en,
+    deleted: (day: string, time: string) =>
+      `On ${day} at ${time} Kyiv time, an administrator deleted your account.`,
+    noteLead: 'Questions?',
+  },
+} satisfies Record<Lang, unknown>;

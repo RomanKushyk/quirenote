@@ -515,15 +515,22 @@ describe('a scheduled deletion holds the account', () => {
   });
 
   // NO PORTFOLIO READ GAINS A FILTER FOR THE HOLD, the tombstone's objection (*User schema and
-  // deletes*): the gate refuses before any read, and only the deletion's own modules name it.
-  it('is named in no module but the gate, the deletion route, its core and the purge', () => {
+  // deletes*): the gate refuses before any read. Past the deletion's own modules only the
+  // super-admin's rulings name it, to hold back a letter that would be false, never to filter.
+  it('is named in no module but the gate, the deletion route, its core, the purge and the rulings', () => {
     const dir = dirname(fileURLToPath(import.meta.url));
     const naming = readdirSync(dir)
       .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.endsWith('.d.ts'))
       .filter((f) =>
         /\bdeletion_(due|requested_at)\b/.test(stripTs(readFileSync(join(dir, f), 'utf8'), f)),
       );
-    expect(naming.sort()).toEqual(['account-delete.ts', 'authorize.ts', 'deletion.ts', 'purge.ts']);
+    expect(naming.sort()).toEqual([
+      'account-delete.ts',
+      'approve.ts',
+      'authorize.ts',
+      'deletion.ts',
+      'purge.ts',
+    ]);
   });
 });
 
