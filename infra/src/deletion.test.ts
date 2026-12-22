@@ -6,6 +6,7 @@ import { InvokeCommand } from '@aws-sdk/client-lambda';
 import { MAX_BODY_BYTES } from '@quirenote/core/ops';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { insertSessions, u } from './__fixtures__/account-rows';
 import { ADDRESS, watchConsole } from './__fixtures__/console';
 import { userDb } from './__fixtures__/pglite';
 import { insertUser, writeLedger } from './__fixtures__/user-ledger';
@@ -506,6 +507,35 @@ describe('scheduling the deletion for 30 days on', () => {
       expect(calls).toEqual([]);
     },
   );
+});
+
+// EVERY SESSION OF THE ACCOUNT ENDS WITH ITS DELETION, now or held (ASVS 5.0 7.4.2): by its id, and by
+// its address for an unlinked Google profile that has a `sub` of its own. Another account's stays.
+describe('a deletion, now or held, ends every session of the account and nobody else’s', () => {
+  const OTHER_EMAIL = 'someone-else@quirenote.com';
+  const live = async () => {
+    await insertSessions(db, SUB, 2, { email: EMAIL });
+    await insertSessions(db, u(7_001), 1, { email: EMAIL });
+    const [other] = await insertSessions(db, u(7_002), 1, { email: OTHER_EMAIL });
+    return other;
+  };
+  const left = async () =>
+    (await db.query<{ id_hash: string }>('SELECT id_hash FROM "session"')).rows.map(
+      (row) => row.id_hash,
+    );
+
+  it('ends them when the account is deleted at once', async () => {
+    const other = await live();
+    expect(answer(await post(NOW_BODY))).toEqual([200, { status: 'deleted' }]);
+    expect(await left()).toEqual([other]);
+  });
+
+  it('ends them when the deletion is held for 30 days, the account staying', async () => {
+    const other = await live();
+    expect(answer(await post(LATER_BODY))).toEqual([202, { status: 'scheduled', date: DUE }]);
+    expect(await rowOf()).toHaveLength(1);
+    expect(await left()).toEqual([other]);
+  });
 });
 
 describe('cancelling a scheduled deletion', () => {

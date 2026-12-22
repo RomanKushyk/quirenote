@@ -63,9 +63,9 @@ export async function purge(deps: PurgeDeps, remainingMs: () => number): Promise
       // THE ROWS AFTER THE IDENTITIES, unlike a deletion asked for: nobody asks again, and the row
       // is what the next run finds, so it goes last and a failure anywhere before it resumes.
       const also = await keyedBySub(deps.identity, deps.userPoolId, userId);
-      await signOutEverywhere(deps.identity, deps.userPoolId, email, also);
+      await signOutEverywhere(deps.user, deps.identity, deps.userPoolId, { userId, email }, also);
       await deleteIdentities(deps.identity, deps.userPoolId, email, also);
-      await deleteRows(deps.user, userId);
+      await deleteRows(deps.user, userId, email);
       // Not asked again: the next run finds no row, so one that fails is its log line and no more.
       await notify(deps.notifier, {
         kind: 'account-deleted',

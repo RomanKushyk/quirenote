@@ -140,6 +140,62 @@ describe('deleting an account', () => {
     expect(await sessionsHeld()).toEqual(before.filter((s) => s.user_id !== BOB));
   });
 
+  // THE ADDRESS IS A SECOND KEY (ASVS 5.0 7.4.2, every session of the user): an unlinked Google
+  // profile has a `sub` of its own, and its session carries the account's address under that.
+  it('ends every session of the account, those under its address too, and nobody else’s', async () => {
+    await seed(BOB, BOB_EMAIL, 1_000);
+    expect(await sessionsHeld()).toHaveLength(2);
+    await insertSessions(db, u(7_001), 1, { email: BOB_EMAIL });
+    const [other] = await insertSessions(db, u(7_002), 1, { email: ALICE_EMAIL });
+    const { idp } = pool({ [BOB_EMAIL]: { email: BOB_EMAIL } });
+
+    await deleteAccount(cluster, idp, POOL, { userId: BOB, email: BOB_EMAIL });
+
+    expect((await sessionsHeld()).map((s) => s.id_hash)).toEqual([other]);
+  });
+
+  // THE SESSIONS END BEFORE COGNITO IS ASKED to end the account's tokens: an ID token turned away
+  // by the pool must not still open a session here.
+  it('has ended every session of the account, its address’s included, when Cognito is first asked', async () => {
+    await seed(BOB, BOB_EMAIL, 1_000);
+    await insertSessions(db, u(7_001), 1, { email: BOB_EMAIL });
+    await insertSessions(db, u(7_002), 1, { email: ALICE_EMAIL });
+    const { idp } = pool({ [BOB_EMAIL]: { email: BOB_EMAIL } });
+    const left: number[] = [];
+    const asking: AccountIdentity = {
+      ...idp,
+      adminUserGlobalSignOut: async (input) => {
+        const { rows } = await db.query<{ n: number }>(
+          'SELECT count(*)::int AS n FROM "session" WHERE user_id = $1 OR email = $2',
+          [BOB, BOB_EMAIL],
+        );
+        left.push(rows[0].n);
+        return idp.adminUserGlobalSignOut(input);
+      },
+    };
+
+    await deleteAccount(cluster, asking, POOL, { userId: BOB, email: BOB_EMAIL });
+
+    expect(left).toEqual([0]);
+  });
+
+  // A SIGN-IN UNDER WAY can open one after the first pass, until its identity is gone.
+  it('ends one opened under the address before the identity went', async () => {
+    await seed(BOB, BOB_EMAIL, 1_000);
+    const { idp } = pool({ [BOB_EMAIL]: { email: BOB_EMAIL } });
+    const racing: AccountIdentity = {
+      ...idp,
+      adminDeleteUser: async (input) => {
+        await insertSessions(db, u(7_001), 1, { email: BOB_EMAIL });
+        return idp.adminDeleteUser(input);
+      },
+    };
+
+    await deleteAccount(cluster, racing, POOL, { userId: BOB, email: BOB_EMAIL });
+
+    expect(await sessionsHeld()).toEqual([]);
+  });
+
   it('removes more sessions than one batch holds within the one call, a batch at a time', async () => {
     await seed(ALICE, ALICE_EMAIL, 1_000);
     await seed(BOB, BOB_EMAIL, 2_000);

@@ -11,6 +11,7 @@
 // operator's out-of-band suspension fails; and a row that still wants it, where `pending` wants it
 // as much as `active` does. Where the evidence is missing, the call fails towards the state a
 // retry can repair.
+import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   datasetsOf,
   held,
+  insertSessions,
   nothing,
   pool,
   seedAccount,
@@ -1326,11 +1328,26 @@ describe('the handler answers rather than throwing', () => {
     );
   });
 
+  // `pg` EMITS A DROPPED CONNECTION as well as rejecting its query, and an `error` nobody listens for
+  // ends the process before a decline has put its disable back.
+  it('listens for a dropped connection', async () => {
+    const connection = Object.assign(new EventEmitter(), {
+      query: (text: string, values?: unknown[]) => db.query(text, values),
+      end: async () => {},
+    });
+    vi.mocked(connect).mockResolvedValue(
+      connection as unknown as Awaited<ReturnType<typeof connect>>,
+    );
+    await handler(call(ENABLE_ROUTE, SUB));
+    expect(() => connection.emit('error', new Error('terminated'))).not.toThrow();
+  });
+
   it('queues a notice through the real notifier, at the clock’s own time', async () => {
     await db.exec(insert(SUB, EMAIL, 'rejected'));
     vi.mocked(connect).mockResolvedValue({
       query: (text: string, values?: unknown[]) => db.query(text, values),
       end: async () => {},
+      on: () => {},
     } as unknown as Awaited<ReturnType<typeof connect>>);
     const clock = vi.spyOn(Date, 'now').mockReturnValue(NOW);
     try {
@@ -1629,6 +1646,121 @@ describe('deleting an account on request', () => {
     const again = await rows(LEAVING_EMAIL);
     expect(again).toEqual([expect.objectContaining({ status: 'pending', decided: false })]);
     expect(again[0].user_id).not.toBe(LEAVING);
+  });
+});
+
+// EVERY SESSION OF THE ACCOUNT ENDS WITH THE RULING (ASVS 5.0 7.4.2), by its id and by its address:
+// an unlinked Google profile has a `sub` of its own, and a pending application's row id is a
+// placeholder that its identity's sub is not. Another account's session is the one a ruling leaves.
+describe('a ruling that takes an account away ends every session of it, and nobody else’s', () => {
+  /** Two sessions under `userId`, one under another sub with the same address, and another
+   *  account's: the last one's hash. */
+  const sessionsOf = async (userId: string, address: string) => {
+    await insertSessions(db, userId, 2, { email: address });
+    await insertSessions(db, u(7_001), 1, { email: address });
+    const [other] = await insertSessions(db, u(7_002), 1, { email: 'someone-else@quirenote.com' });
+    return other;
+  };
+  const left = async () =>
+    (await db.query<{ id_hash: string }>('SELECT id_hash FROM "session"')).rows.map(
+      (row) => row.id_hash,
+    );
+
+  it('ends them when a pending application is declined', async () => {
+    await db.exec(insert(PLACEHOLDER, EMAIL, 'pending'));
+    const other = await sessionsOf(SUB, EMAIL);
+
+    const res = await approve(db, spy().idp, call(REJECT_ROUTE));
+
+    expect(res.statusCode).toBe(200);
+    expect(await left()).toEqual([other]);
+  });
+
+  // A SIGN-IN UNDER WAY can open one after the first pass, until its identity is gone.
+  for (const [what, id, email, status, route] of [
+    ['a decline', PLACEHOLDER, EMAIL, 'pending', REJECT_ROUTE],
+    ['a deletion', LEAVING, LEAVING_EMAIL, 'active', DELETE_ROUTE],
+  ] as const) {
+    it(`ends one opened under the address before ${what} has deleted the identity`, async () => {
+      await db.exec(insert(id, email, status));
+      const { idp } = holding({ [email]: { email } });
+      const racing = {
+        ...idp,
+        adminDeleteUser: async (input: { UserPoolId: string; Username: string }) => {
+          await insertSessions(db, u(7_001), 1, { email });
+          return idp.adminDeleteUser(input);
+        },
+      };
+
+      const res = await approve(db, racing, call(route, id));
+
+      expect(res.statusCode).toBe(200);
+      expect(await left()).toEqual([]);
+    });
+  }
+
+  // THE DISABLE IS PUT BACK when the decline stops here and another admin has approved meanwhile.
+  it('re-enables the identity when the sessions cannot end and the row was approved meanwhile', async () => {
+    await db.exec(insert(PLACEHOLDER, EMAIL, 'pending'));
+    const { idp } = spy();
+    const enabled: string[] = [];
+    const on = {
+      ...idp,
+      adminGetUser: async () => ({ Enabled: true }),
+      adminEnableUser: async ({ Username }: { UserPoolId: string; Username: string }) => {
+        enabled.push(Username);
+      },
+    };
+    const failing: SqlClient = {
+      query: async <R>(text: string, values?: unknown[]) => {
+        if (/DELETE\s+FROM\s+"?session/i.test(text)) {
+          await db.query(`UPDATE app_user SET status = 'active' WHERE user_id = $1`, [PLACEHOLDER]);
+          throw Object.assign(new Error('the connection dropped'), { code: '08006' });
+        }
+        return db.query<R>(text, values) as Promise<{ rows: R[] }>;
+      },
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await approve(failing, on, call(REJECT_ROUTE));
+
+    expect(res.statusCode).toBe(500);
+    expect(enabled).toEqual([EMAIL]);
+  });
+
+  it('ends them when an active account is disabled', async () => {
+    await db.exec(insert(SUB, EMAIL, 'active'));
+    const other = await sessionsOf(SUB, EMAIL);
+    const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+
+    const res = await approve(db, idp, call(REJECT_ROUTE, SUB));
+
+    expect([res.statusCode, res.body]).toEqual([200, '{"status":"rejected"}']);
+    expect(await left()).toEqual([other]);
+  });
+
+  // THE REPAIR FOR A SIGN-OUT THAT FAILED: rejecting again ends what survived.
+  it('ends the ones that survived when a rejected account is rejected again', async () => {
+    await db.exec(insert(SUB, EMAIL, 'rejected'));
+    const other = await sessionsOf(SUB, EMAIL);
+    const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+    const off = { ...idp, adminGetUser: async () => ({ Enabled: false }) };
+
+    const res = await approve(db, off, call(REJECT_ROUTE, SUB));
+
+    expect(res.statusCode).toBe(409);
+    expect(await left()).toEqual([other]);
+  });
+
+  it('ends them when an account is deleted on request', async () => {
+    await db.exec(insert(LEAVING, LEAVING_EMAIL, 'active'));
+    const other = await sessionsOf(LEAVING, LEAVING_EMAIL);
+    const { idp } = holding({ [LEAVING_EMAIL]: { email: LEAVING_EMAIL } });
+
+    const res = await approve(db, idp, call(DELETE_ROUTE, LEAVING));
+
+    expect([res.statusCode, res.body]).toEqual([200, '{"status":"deleted"}']);
+    expect(await left()).toEqual([other]);
   });
 });
 

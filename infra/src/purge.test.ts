@@ -5,6 +5,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { InvokeCommand } from '@aws-sdk/client-lambda';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { insertSessions, u } from './__fixtures__/account-rows';
 import { ADDRESS, watchConsole } from './__fixtures__/console';
 import { userDb } from './__fixtures__/pglite';
 import { insertUser, writeLedger } from './__fixtures__/user-ledger';
@@ -179,6 +180,34 @@ describe('the purge', () => {
     expect(await assets()).toBe(0);
     expect(pooled).toEqual(new Set([BOB_EMAIL]));
     expect(calls).toContain(`signOut ${ALICE_EMAIL}`);
+  });
+
+  // EVERY SESSION OF THE ACCOUNT ENDS WITH IT (ASVS 5.0 7.4.2), by its id and by its address: an
+  // unlinked Google profile has a `sub` of its own. Another account's stays.
+  it('ends every session of the account it deletes, its address’s included, and nobody else’s', async () => {
+    await insertSessions(db, ALICE, 2, { email: ALICE_EMAIL });
+    await insertSessions(db, u(7_001), 1, { email: ALICE_EMAIL });
+    const [other] = await insertSessions(db, BOB, 1, { email: BOB_EMAIL });
+
+    expect(await purge(deps(), PLENTY)).toBe(true);
+
+    const { rows: left } = await db.query<{ id_hash: string }>('SELECT id_hash FROM "session"');
+    expect(left.map((row) => row.id_hash)).toEqual([other]);
+  });
+
+  // A SIGN-IN UNDER WAY can open one after the first pass, until its identity is gone.
+  it('ends one opened under the address before the identity went', async () => {
+    const racing: AccountIdentity = {
+      ...identity,
+      adminDeleteUser: async (input) => {
+        await insertSessions(db, u(7_001), 1, { email: ALICE_EMAIL });
+        return identity.adminDeleteUser(input);
+      },
+    };
+
+    expect(await purge(deps({ identity: racing }), PLENTY)).toBe(true);
+
+    expect((await db.query('SELECT id_hash FROM "session"')).rows).toEqual([]);
   });
 
   it('leaves an account no deletion waits on, and one whose day is still to end', async () => {

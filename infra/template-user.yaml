@@ -462,7 +462,7 @@ Resources:
         'GET /admin/archive/operations/{id}':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
-        # The relay's ten. A ceiling per route bounds its requests, not the concurrency they share.
+        # The relay's eleven. A ceiling per route bounds its requests, not the concurrency they share.
         'POST /auth/start':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
@@ -491,6 +491,9 @@ Resources:
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
         'POST /auth/passkey/complete':
+          ThrottlingRateLimit: 2
+          ThrottlingBurstLimit: 5
+        'POST /auth/session':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
         'GET /view':
@@ -561,6 +564,7 @@ Resources:
           AllowMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
           AllowHeaders:
             [
+              account-id,
               authorization,
               content-digest,
               content-type,
@@ -576,6 +580,7 @@ Resources:
           AllowMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
           AllowHeaders:
             [
+              account-id,
               authorization,
               content-digest,
               content-type,
@@ -645,9 +650,9 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /applications
-            # NO `Auth` BLOCK, AND ABSENCE IS THE DECISION, as on the relay's nine: this endpoint creates
+            # NO `Auth` BLOCK, AND ABSENCE IS THE DECISION, as on the relay's eleven: this endpoint creates
             # the row every other route is checked against, so there is nothing to check it with.
-            # `public-api.test.ts` names these ten as the only routes allowed to be here.
+            # `public-api.test.ts` names these twelve as the only routes allowed to be here.
 
   ApplicationsLogGroup:
     Type: AWS::Logs::LogGroup
@@ -1046,8 +1051,9 @@ Resources:
                 JitterStrategy: FULL
             End: true
 
-  # THE ONE HOLDER OF THE CLIENT SECRET AND READER OF THE ACCESS TOKEN IT SEALS, with no cluster. Its
-  # routes take no bearer token, only its cookies, so `x-csrf` and `Sec-Fetch-Site` guard them.
+  # THE ONE HOLDER OF THE CLIENT SECRET AND READER OF THE ACCESS TOKEN IT SEALS, and the writer of the
+  # sessions. Its routes take no bearer token, only its cookies, so `x-csrf` and `Sec-Fetch-Site`
+  # guard them.
   AuthRelayFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -1061,6 +1067,8 @@ Resources:
       Timeout: 5
       Environment:
         Variables:
+          DSQL_ENDPOINT: !GetAtt UserCluster.Endpoint
+          AWS_REGION_NAME: !Ref AWS::Region
           NODE_OPTIONS: --enable-source-maps
           USER_POOL_ID: !Ref UserPool
           # THE CLIENT, NEVER ITS SECRET: that is read from Cognito and cached per environment, so no
@@ -1104,6 +1112,11 @@ Resources:
               Effect: Allow
               Action: cognito-idp:AdminUserGlobalSignOut
               Resource: !GetAtt UserPool.Arn
+            # The sessions' table (*Auth model*), as the cluster's one role: the handler bounds it.
+            - Sid: ConnectToDsqlAsAdmin
+              Effect: Allow
+              Action: dsql:DbConnectAdmin
+              Resource: !GetAtt UserCluster.ResourceArn
       Events:
         Start:
           Type: HttpApi
@@ -1165,6 +1178,12 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /auth/passkey/complete
+        Session:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PublicApi
+            Method: POST
+            Path: /auth/session
 
   AuthRelayLogGroup:
     Type: AWS::Logs::LogGroup

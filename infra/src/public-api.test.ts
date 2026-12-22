@@ -25,6 +25,7 @@ import {
   PASSKEY_START_ROUTE,
   REFRESH_ROUTE,
   RESPOND_ROUTE,
+  SESSION_ROUTE,
   SIGN_OUT_GLOBAL_ROUTE,
   SIGN_OUT_ROUTE,
   START_ROUTE,
@@ -177,6 +178,7 @@ describe('every other route is behind the pool, and the pool is the only issuer'
     PASSKEY_LIST_ROUTE,
     PASSKEY_START_ROUTE,
     PASSKEY_COMPLETE_ROUTE,
+    SESSION_ROUTE,
   ];
 
   // A `Globals:` block is the one way auth can move without a route moving: `Globals.HttpApi.Auth`
@@ -305,12 +307,12 @@ describe('the route is throttled below the stage it sits in', () => {
   });
 });
 
-describe('the relay: ten POSTs outside the authorizer, reading its two secrets', () => {
+describe('the relay: eleven POSTs outside the authorizer, reading its two secrets', () => {
   const relay = ['Resources', 'AuthRelayFunction', 'Properties', 'Policies', 0, 'Statement'];
 
   // OUTSIDE THE AUTHORIZER BECAUSE THEY ARE HOW A TOKEN IS OBTAINED OR SPENT: a caller reaching them
   // holds none yet, or holds only the cookies. [*Auth model*]
-  it('routes the six sign-in routes, sign-out everywhere and the three passkey calls at the relay, each a POST with no authorizer', () => {
+  it('routes the six sign-in routes, sign-out everywhere, the three passkey calls and the session at the relay, each a POST with no authorizer', () => {
     const routes = declaredRoutes().filter((r) => r.fn === 'AuthRelayFunction');
     expect(routes.map((r) => r.key)).toEqual([
       START_ROUTE,
@@ -323,6 +325,7 @@ describe('the relay: ten POSTs outside the authorizer, reading its two secrets',
       PASSKEY_LIST_ROUTE,
       PASSKEY_START_ROUTE,
       PASSKEY_COMPLETE_ROUTE,
+      SESSION_ROUTE,
     ]);
     for (const route of routes) {
       expect([route.key, route.api, route.authorizer]).toEqual([route.key, 'PublicApi', undefined]);
@@ -348,8 +351,9 @@ describe('the relay: ten POSTs outside the authorizer, reading its two secrets',
 
   // TWO ACTIONS ON ONE POOL — the secret's read, pool-wide by the accepted cost of storing it nowhere,
   // and sign-out everywhere, which a Google token's scope cannot authorize — and the one bot-check
-  // parameter; the passkey calls take the user's access token, which Cognito checks alone.
-  it('may read the client secret and end a user’s sessions in this pool, read its bot-check secret, and do nothing else', () => {
+  // parameter; the passkey calls take the user's access token, which Cognito checks alone. The user
+  // cluster is where its sessions are.
+  it('may read the client secret and end a user’s sessions in this pool, read its bot-check secret, reach the user cluster, and do nothing else', () => {
     const policies = props('AuthRelayFunction').Policies as {
       Statement: Record<string, unknown>[];
     }[];
@@ -359,6 +363,7 @@ describe('the relay: ten POSTs outside the authorizer, reading its two secrets',
       'ssm:GetParameter',
       'kms:Decrypt',
       'cognito-idp:AdminUserGlobalSignOut',
+      'dsql:DbConnectAdmin',
     ]);
     for (const action of [
       'cognito-idp:DescribeUserPoolClient',
@@ -390,14 +395,16 @@ describe('the relay: ten POSTs outside the authorizer, reading its two secrets',
 
   // NO SECRET IN ITS CONFIGURATION: the pool, the client, the managed-login domain and the bot-check
   // parameter are named, and both secrets are read.
-  it('is told the pool, the client, the auth domain, the bot check and its dev bypass, and nothing else', () => {
+  it('is told the pool, the client, the auth domain, the user cluster, the bot check and its dev bypass, and nothing else', () => {
     const vars = (props('AuthRelayFunction').Environment as { Variables?: Record<string, unknown> })
       ?.Variables;
     expect(Object.keys(vars ?? {}).sort()).toEqual([
       'AUTH_DOMAIN',
+      'AWS_REGION_NAME',
       'BOT_CHECK_BYPASS_PARAMETER',
       'BOT_CHECK_HOSTNAMES',
       'BOT_CHECK_PARAMETER',
+      'DSQL_ENDPOINT',
       'NODE_OPTIONS',
       'USER_POOL_CLIENT_ID',
       'USER_POOL_ID',
@@ -405,6 +412,10 @@ describe('the relay: ten POSTs outside the authorizer, reading its two secrets',
     expect(intrinsicAt(doc, ...envVars('AuthRelayFunction'), 'BOT_CHECK_PARAMETER')).toEqual({
       tag: '!Sub',
       value: '/quirenote/${Environment}/turnstile-secret',
+    });
+    expect(intrinsicAt(doc, ...envVars('AuthRelayFunction'), 'DSQL_ENDPOINT')).toEqual({
+      tag: '!GetAtt',
+      value: 'UserCluster.Endpoint',
     });
     expect(intrinsicAt(doc, ...envVars('AuthRelayFunction'), 'AUTH_DOMAIN')).toEqual({
       tag: '!Ref',
@@ -464,10 +475,11 @@ describe('the browser origins are named per environment', () => {
       // cross-origin, and the preflight refuses a header the list does not name — a failure that
       // appears only in a browser, never in `curl`. `if-none-match` is not safelisted either, and
       // it is how the read revalidates; a write sends `if-match` and its `idempotency-key`, and
-      // a staged part its `content-digest`.
+      // a staged part its `content-digest`. `account-id` names the account a tab shows (#923).
       expect([name, arm.AllowHeaders?.slice().sort()]).toEqual([
         name,
         [
+          'account-id',
           'authorization',
           'content-digest',
           'content-type',

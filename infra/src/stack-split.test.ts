@@ -729,6 +729,7 @@ describe('the user stacks reach the archive through a read-only role the archive
       'ArchiveAdminFunction',
       'ArchiveOperationsFunction',
       'ArchiveRecorderFunction',
+      'AuthRelayFunction',
       'BackupWakeFunction',
       'DeleteAccountFunction',
       'MailFunction',

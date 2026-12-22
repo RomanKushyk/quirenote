@@ -53,6 +53,7 @@ import { loggable } from './log';
 import type { SqlClient } from './migrate';
 import { type Notifier, notifier, notify } from './notify';
 import { ACCOUNT, giveDataset } from './provision';
+import { endSessionsOf } from './session';
 
 export const APPROVE_ROUTE = 'POST /admin/users/{id}/approve';
 export const REJECT_ROUTE = 'POST /admin/users/{id}/reject';
@@ -365,10 +366,21 @@ async function approveRow(
 
 /** Every session of a rejected account (ASVS 5.0.0 7.4.2), a Google profile left unlinked included,
  *  which the disable misses. Past the decision: a failure is reported, rejecting again retries. */
-async function endSessions(idp: IdentityClient, UserPoolId: string, row: Target): Promise<boolean> {
+async function endSessions(
+  client: SqlClient,
+  idp: IdentityClient,
+  UserPoolId: string,
+  row: Target,
+): Promise<boolean> {
   try {
     const also = await keyedBySub(idp, UserPoolId, row.user_id);
-    await signOutEverywhere(idp, UserPoolId, row.email, also);
+    await signOutEverywhere(
+      client,
+      idp,
+      UserPoolId,
+      { userId: row.user_id, email: row.email },
+      also,
+    );
     return true;
   } catch (err) {
     console.error(
@@ -421,7 +433,7 @@ async function rejectRow(
   // the DECISION: `decided_at` and `decided_by` go on naming whoever ruled first. Such a row is a
   // suspended account, a declined application leaving none.
   if (row.status === 'rejected') {
-    return (await endSessions(idp, UserPoolId, row)) ? ALREADY_DECIDED : INTERNAL;
+    return (await endSessions(client, idp, UserPoolId, row)) ? ALREADY_DECIDED : INTERNAL;
   }
 
   // THE WRITE REPORTS ITSELF, or a reject that matched nothing answers success having changed
@@ -431,15 +443,19 @@ async function rejectRow(
   // A PENDING APPLICATION IS DELETED, NOT DECIDED, owning no account and no dataset. The delete is
   // the point of no return: an approve that commits first leaves it nothing to match.
   const pending = row.status === 'pending';
+  const undone = async (err: unknown) => {
+    if (live) await restore(client, idp, UserPoolId, row);
+    throw err;
+  };
+  // ITS SESSIONS BEFORE IT, while a failure can still be asked again: by the address, which alone
+  // finds them, the row's id being a placeholder.
+  if (pending) await endSessionsOf(client, row.user_id, row.email).catch(undone);
   const { rows } = await client
     .query<{ user_id: string; due?: string | null }>(
       pending ? REMOVE : DECIDE,
       pending ? [row.user_id] : [row.user_id, decidedBy, row.status],
     )
-    .catch(async (err: unknown) => {
-      if (live) await restore(client, idp, UserPoolId, row);
-      throw err;
-    });
+    .catch(undone);
   if (rows.length === 0) {
     console.error(`approve: reject matched no row for ${row.user_id}; it was decided elsewhere`);
     if (live) await restore(client, idp, UserPoolId, row);
@@ -452,16 +468,20 @@ async function rejectRow(
       const params = { disabledAt: new Date(notices.now()).toISOString() };
       await notify(notices.notifier, { kind: 'account-disabled', userId: row.user_id, params });
     }
-    return (await endSessions(idp, UserPoolId, row)) ? REJECTED : INTERNAL;
+    return (await endSessions(client, idp, UserPoolId, row)) ? REJECTED : INTERNAL;
   }
 
   // THE ONE STEP NOTHING UNDOES COMES LAST, once the row delete has ruled out a racing approve. The
   // alias reaches a local account; a Google profile made in an open window answers only the filter.
   try {
     await deleteIdentities(idp, UserPoolId, row.email);
+    // AND ITS SESSIONS ONCE MORE, for a sign-in that stored one while this ran.
+    await endSessionsOf(client, row.user_id, row.email);
   } catch (err) {
     // NO CALL CAN RETRY THIS, the row being gone: an operator deletes what is left (*Auth model*).
-    console.error(`approve: row ${row.user_id} is deleted and an identity under it is not: ${err}`);
+    console.error(
+      `approve: row ${row.user_id} is deleted and an identity or a session under it may not be: ${err}`,
+    );
     return INTERNAL;
   }
   return REJECTED;
@@ -510,9 +530,9 @@ async function deleteUser(
   // function. Ids, never the address (*Deployment*).
   console.log(`approve: ${callerId} is deleting the account of row ${row.user_id}`);
   const also = await keyedBySub(idp, UserPoolId, row.user_id);
-  await signOutEverywhere(idp, UserPoolId, row.email, also);
+  await signOutEverywhere(client, idp, UserPoolId, { userId: row.user_id, email: row.email }, also);
   await deleteIdentities(idp, UserPoolId, row.email, also);
-  await deleteRows(client, row.user_id);
+  await deleteRows(client, row.user_id, row.email);
   // The row that held the address and the language is gone, so the notice carries both.
   await notify(notices.notifier, {
     kind: 'account-deleted-by-admin',
@@ -602,6 +622,9 @@ export async function handler(event: ApiEvent): Promise<ApiResult> {
     return undefined;
   });
   if (client === undefined) return INTERNAL;
+  // As the relay's: a dropped connection is emitted too, and unheard it ends the process before a
+  // decline has put its disable back.
+  client.on('error', () => undefined);
 
   try {
     return await approve(client, sdk, event, { notifier, now: Date.now });

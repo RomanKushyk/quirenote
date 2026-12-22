@@ -97,6 +97,7 @@ beforeEach(async () => {
   vi.mocked(connect).mockResolvedValue({
     query: (text: string, values?: unknown[]) => db.query(text, values),
     end: async () => {},
+    on: () => {},
   } as unknown as Awaited<ReturnType<typeof connect>>);
 });
 

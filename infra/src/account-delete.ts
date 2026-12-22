@@ -2,6 +2,7 @@
 // asking again goes on from where one stopped (*User schema and deletes*, *Auth model*).
 import { BATCH_ROWS } from './collect';
 import type { SqlClient } from './migrate';
+import { endSessionsOf } from './session';
 
 /** The pool's three calls a deletion makes, each of which takes the address as an alias. */
 export type AccountIdentity = {
@@ -28,11 +29,6 @@ const SOLE = `SELECT EXISTS (SELECT 1 FROM app_user
 // Children first, over EVERY dataset the user owns, which `dataset-scope.test.ts` lets this module
 // alone reach; each its own transaction under DSQL's row ceiling, a key-set taking the `LIMIT`.
 const BATCHES = [
-  // SESSIONS FIRST: until a deploy's migration has made their table, a deletion stops here with no
-  // row gone.
-  `DELETE FROM session WHERE id_hash IN (
-     SELECT s.id_hash FROM session s WHERE s.user_id = $1 LIMIT $2)
-   RETURNING id_hash`,
   `DELETE FROM user_price WHERE (dataset_id, asset_id, as_of) IN (
      SELECT p.dataset_id, p.asset_id, p.as_of FROM user_price p
        JOIN dataset g ON g.id = p.dataset_id JOIN app_user u ON u.user_id = g.user_id
@@ -73,8 +69,12 @@ const LAST = [
 ];
 
 /** Every row the user owns, then its `app_user` row: what a deletion takes, and what an open
- *  window's gate takes back when the identity it provisioned for is gone (`authorize.ts`). */
-export async function deleteRows(client: SqlClient, userId: string): Promise<void> {
+ *  window's gate takes back when the identity it provisioned for is gone (`authorize.ts`). With
+ *  `email`, the address's sessions too, for a sign-in that stored one while the deletion ran. */
+export async function deleteRows(client: SqlClient, userId: string, email?: string): Promise<void> {
+  // SESSIONS FIRST: until a deploy's migration has made their table, a deletion stops here with no
+  // row gone.
+  await endSessionsOf(client, userId, email);
   for (const sql of BATCHES) {
     while ((await client.query(sql, [userId, BATCH_ROWS])).rows.length > 0);
   }
@@ -163,14 +163,16 @@ export async function keyedBySub(
   return found;
 }
 
-/** Ends every session under the address, each Google profile it finds and each of `also` (ASVS 5.0.0
- *  7.4.2); one already gone counts as ended. */
+/** Ends every session of the user and under the address, then Cognito's for the address, each Google
+ *  profile it finds and each of `also` (ASVS 5.0.0 7.4.2); one already gone counts as ended. */
 export async function signOutEverywhere(
+  client: SqlClient,
   idp: Pick<AccountIdentity, 'adminUserGlobalSignOut' | 'listUsers'>,
   UserPoolId: string,
-  email: string,
+  { userId, email }: { userId: string; email: string },
   also: string[] = [],
 ): Promise<void> {
+  await endSessionsOf(client, userId, email);
   for (const Username of new Set([email, ...(await federated(idp, UserPoolId, email)), ...also])) {
     await idp.adminUserGlobalSignOut({ UserPoolId, Username }).catch(ignoringGone);
   }
@@ -194,7 +196,7 @@ export async function deleteAccount(
 
   // SESSIONS FIRST (ASVS 5.0.0 7.4.2); an ID token already issued is turned away by the row's
   // absence once it is gone, and an open window's gate asks the pool before it provisions one.
-  await signOutEverywhere(idp, UserPoolId, email, also);
+  await signOutEverywhere(client, idp, UserPoolId, account, also);
 
   await deleteRows(client, userId);
 
@@ -202,6 +204,6 @@ export async function deleteAccount(
   await deleteIdentities(idp, UserPoolId, email, also);
   // AND THE ROWS ONCE MORE, for an open window's gate that provisioned between the two; one that
   // writes after this pass finds the identity gone and takes its write back (`authorize.ts`).
-  await deleteRows(client, userId);
+  await deleteRows(client, userId, email);
   return 'deleted';
 }

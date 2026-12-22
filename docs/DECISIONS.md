@@ -1990,6 +1990,29 @@ contents": AES-256-GCM under a key HKDF draws from the client secret, as Auth.js
 `AUTH_SECRET`, so there is no second secret to store. The cookie lives as long as the token and is
 cleared wherever the refresh cookie is, and revoking a refresh token revokes every access token it
 issued (AWS, *Ending user sessions with token revocation*).
+A COMPLETED SIGN-IN ALSO OPENS A SESSION ON THE SERVER, beside those tokens: a row of `session`
+(*User schema and deletes*) under an id of 256 random bits, which one more `__Host-Http-` cookie
+holds and the table keeps only the SHA-256 of; the row's access token is sealed under a key HKDF
+draws from the id, so a copy of the table signs nobody in. No data route reads it yet. Every sign-in
+gets a new id, and the session the browser presented ends in the same transaction (ASVS 5.0 7.2.3,
+7.2.4). Who signed in is read from the ID token, its use, audience and issuer checked and its
+signature not, since it came from Cognito over TLS (OIDC Core §3.1.3.7); whether through Google is
+the route's word, as Cognito lists a linked account's identities after a password sign-in too. A
+SESSION THAT CANNOT BE STORED FAILS THE SIGN-IN: the tokens just issued are revoked, no cookie is
+set and the browser keeps what it had, so while the cluster cannot be reached nobody signs in. A
+first sign-in's new password is sent to Cognito only once the table answers, since Cognito keeps the
+password whatever follows and answers its challenge once. ITS
+TWO LIMITS ARE THE ROW'S: two hours since its last use and 24 since it opened, the cookie kept for
+the longer. `POST /auth/session` answers the account of a live one, when it signed in and whether
+through Google, and 401 otherwise; asking moves neither limit. IT ENDS WHEREVER THE TOKENS DO: a
+sign-out, a refresh Cognito refuses or finds replayed, and a session found over by sign-out
+everywhere end this browser's row, and sign-out everywhere, a disable, a decline and a deletion end
+every row under the account's `sub`, the last three under its address too, which reaches a Google
+profile left unlinked. A row that cannot be ended answers a failure with every cookie kept, so
+asking again ends it. A deletion and a decline end them once more after the identity goes, for a
+sign-in that stored one meanwhile; one Cognito had answered and that stores after this pass keeps its
+row until its limits end it. A refresh with no refresh cookie ends nothing, that session being left to its
+own idle limit.
 SIGN-IN IS THE APP'S OWN SCREEN, not managed login: a deviation from RFC 10017 §7.3, which says a
 browser app on OAuth or OpenID Connect "MUST use a redirect-based flow", ruled by the owner knowing
 it. It is IDENTIFIER-FIRST because the pool is — Cognito issues no passkey challenge without a
@@ -2129,10 +2152,11 @@ token that opens is answered the same way, so a Google session leaves through th
 cookie decides, as it does on the refresh route: it is re-set on every refresh and outlives the access
 cookie, which lives only as long as its token, so an access cookie missing or unopenable beside a
 refresh cookie stays a plain `not_authorized`, which the app settles with one refresh. THE RELAY
-ENDS THEM, with `AdminUserGlobalSignOut` on its own pool by IAM and the token's pool username, because a Google sign-in's token lacks the `aws.cognito.signin.user.admin` scope
+ENDS THEM, the account's rows first, since a retry after Cognito's part meets a dead token and
+would reach no other row, then with `AdminUserGlobalSignOut` on its own pool by IAM and the token's pool username, because a Google sign-in's token lacks the `aws.cognito.signin.user.admin` scope
 `GlobalSignOut` takes; then it revokes and clears this browser's cookies as a sign-out does, and
-names Cognito's logout while Google is on. Any other refusal, or a failure before Cognito ends
-them, ends nothing, so a retry still carries what it ends; after it, this browser is signed out though a revoke
+names Cognito's logout while Google is on. Any other refusal ends nothing, and a failure before
+Cognito ends them keeps every cookie, so a retry still carries what it ends; after it, this browser is signed out though a revoke
 fails, since every token is dead. NOT EVERYTHING ENDS AT ONCE: Cognito says other requests "might be valid until your user's
 token expires", and the API's authorizer checks the signature and `exp` alone, so an ID token
 already issued is accepted for the rest of its hour, and another device's tab reads until its next
@@ -2187,12 +2211,15 @@ DELETED AT THE DECISION, ITS IDENTITY WITH IT: a `pending` row owns no account a
 neither outlives it, and the address may apply again, as Mastodon and Lemmy let a deleted applicant.
 While a registration window is open a decline keeps nobody out, the gate admitting any verified
 address that holds no row and whose identity the pool still holds enabled.
-Reject disables the identity under the address, deletes the row guarded on `pending`, then deletes
-the identity and any Google profile `ListUsers` finds under the address, which the alias misses.
+Reject disables the identity under the address, ends the address's sessions while a failure can still
+be asked again, deletes the row guarded on `pending`, then deletes
+the identity and any Google profile `ListUsers` finds under the address, which the alias misses,
+and the sessions a sign-in stored meanwhile.
 The row delete is the point of no return, DSQL letting the earliest commit win against
 a racing approve, and the one step nothing undoes comes after it, where the Saga pattern puts it and
-where Mastodon suspends and GitLab blocks before they delete. A delete that fails answers 500 and
-leaves an identity no row admits and no call can retry, the row being gone: an operator deletes it. Rejecting an `active` account stays a status and a disable, the account
+where Mastodon suspends and GitLab blocks before they delete. What fails after it
+answers 500 and leaves an identity or a session no row admits and no call can retry, the row being
+gone: an operator deletes it. Rejecting an `active` account stays a status and a disable, the account
 owning a dataset, and is the one `rejected` row. Once the row is decided it signs the account out
 everywhere (ASVS 5.0 7.4.2), as the deletion does: the disable already revoked the local profile's
 tokens, so the sign-out reaches a Google profile left unlinked. A failed sign-out answers 500 with
@@ -2205,7 +2232,7 @@ wrong state an error. AN ACCOUNT HOLDER DELETES THEIR OWN ACCOUNT through
 and refused at five minutes as sign-out everywhere refuses. The backend owns it, as Auth0, Okta and
 Entra keep deletion, `DeleteUser` taking an access token no page holds; a function of its own serves
 it, so the one behind every portfolio write holds no delete. The deletion ends every session first,
-`AdminUserGlobalSignOut` on the local account and on each Google profile under the address, so no
+its rows and then `AdminUserGlobalSignOut` on the local account and on each Google profile under the address, so no
 other device takes a fresh token while the rows go; an ID token already issued is turned away by
 the row's absence once it is gone. AN OPEN WINDOW'S GATE ASKS THE POOL BEFORE IT PROVISIONS AND
 AGAIN AFTER, `AdminGetUser` by the token's `cognito:username`, matched on its `sub`: Cognito's
@@ -2526,13 +2553,13 @@ sealed access token, and when the row was made, last used and ends. Every column
 `expires_at` is the absolute end, fixed at sign-in; idleness is judged from `last_used_at` where a
 session is read, and never moves it. NO KEY TIES IT TO `app_user`: a sign-in can come before the
 account's row, and an approval rekeys a pending one. An index by account serves ending all of its
-sessions. Nothing writes or reads one yet.
+sessions. The auth relay writes and reads it (*Auth model*).
 AN ACCOUNT IS DELETED BY AN APPLICATION CASCADE TOO, over every table that holds its data —
 `app_user`, `account`, `dataset`, `asset`, `transaction`, `user_price`, `mutation_key`,
 `import_manifest`, `import_part` and `session` — and a census test holds every table the user
 cluster's migrations make to that list or to the list of tables that hold nobody's data, so a table added
 later fails until it is placed. One core, `account-delete.ts`, deletes whichever account it is
-given: every Cognito session first; then its `session` rows; then each data table in bounded batches
+given: its `session` rows, under its id and its address; every Cognito session; then each data table in bounded batches
 over every generation the account holds, the live one and a staging included, children first, each batch a statement of its
 own under the row ceiling; then, in one transaction, the pointers, the datasets, the account and the
 row, so no request between them finds a row to provision a dataset for; the identity; then the
@@ -2574,14 +2601,16 @@ failure, `40001` or `XX000`, is retried after short delays, the key row read fir
 commit that landed under the error; a stale `If-Match` is 412, never 409, and never retried. A SCHEMA THE CODE WILL NEED SHIPS A MERGE BEFORE THAT CODE, the code
 being live before the schema — except a table no deployed code writes, which may be recreated in the
 merge that switches its reader, the reader failing until the migration applies, and `session`,
-whose table, clean-up and deletion ship together: nothing writes it, and the deletion empties it
+whose table, clean-up and deletion ship together: the deletion empties it
 before any other table, so until the migration applies an account's deletion fails with no row gone
 and completes when asked again. The gate's take-back of a row it has just provisioned fails there
 too and leaves the row, which takes an open registration and an identity deleted, or a pool that
 does not answer, mid-request. A migration that
 drops a table refuses first while it holds a row. A version cut carries every merge since the last
-one, so production meets each window at once: approval, the bootstrap and the gate, which reads the
-terms on every signed-in route, wait there for the cut's migrations.
+one, so production meets each window at once: approval, the bootstrap, the gate, which reads the
+terms on every signed-in route, every sign-in, which stores its session, and every decline, disable
+and sign-out everywhere, which end them, wait there for the cut's migrations; a disable has by then
+written its row, and rejecting again ends the sessions.
 **Why.** Generated DDL carries no `IF NOT EXISTS` and DSQL has no cross-statement rollback, so a
 file that fails partway cannot be retried — the retry dies on the first statement, which already
 exists. The mutated-row ceiling is per transaction and one asset's saved prices can exceed it, while

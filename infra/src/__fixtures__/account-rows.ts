@@ -53,12 +53,13 @@ export const ledger = (n: number, prices = 2): LedgerRows => ({
 
 /** `count` sessions of `userId`, all live or all expired, each under a hash of its own, and the
  *  hashes in the order written. One statement, so a test can hold more than a batch; `userId` need
- *  not have an `app_user` row, which a session does not require. */
+ *  not have an `app_user` row, which a session does not require. `email` is the address they carry,
+ *  which another `userId` can share: an unlinked Google profile under the account's address. */
 export async function insertSessions(
   db: PGlite,
   userId: string,
   count: number,
-  { expired = false }: { expired?: boolean } = {},
+  { expired = false, email = 'session@quirenote.com' }: { expired?: boolean; email?: string } = {},
 ): Promise<string[]> {
   const [created, lastUsed, ends] = expired
     ? ["interval '25 hours'", "interval '2 hours'", "- interval '1 hour'"]
@@ -66,12 +67,12 @@ export async function insertSessions(
   const { rows } = await db.query<{ id_hash: string }>(
     `INSERT INTO "session" (id_hash, user_id, email, username, email_verified, google,
                             authenticated_at, access_token, created_at, last_used_at, expires_at)
-     SELECT $1::text || lpad(to_hex(n), 32, '0'), $2::uuid, 'session@quirenote.com',
-            'session@quirenote.com', true, false, now() - ${created}, 'sealed',
+     SELECT $1::text || lpad(to_hex(n), 32, '0'), $2::uuid, $4::text,
+            $4::text, true, false, now() - ${created}, 'sealed',
             now() - ${created}, now() - ${lastUsed}, now() ${ends}
        FROM generate_series(1, $3::int) AS n
      RETURNING id_hash`,
-    [randomBytes(16).toString('hex'), userId, count],
+    [randomBytes(16).toString('hex'), userId, count, email],
   );
   return rows.map((r) => r.id_hash);
 }

@@ -171,11 +171,17 @@ export async function deleteOwnAccount(deps: DeletionDeps, event: ApiEvent): Pro
     if (timing === 'later') {
       // Only an account that holds a row can be held.
       if (!('caller' in gate)) return FORBIDDEN;
-      const { userId, email } = gate.caller;
+      const { userId } = gate.caller;
       if (await soleSuperAdmin(deps.user, userId)) return SOLE_SUPER_ADMIN;
       // SESSIONS FIRST, as the deletion ends them: a failure holds nothing, and asking again is
       // asked of a sign-in the gate still admits.
-      await signOutEverywhere(deps.identity, UserPoolId, email, username ? [username] : []);
+      await signOutEverywhere(
+        deps.user,
+        deps.identity,
+        UserPoolId,
+        gate.caller,
+        username ? [username] : [],
+      );
       const pressed = new Date(deps.now());
       const requestedAt = pressed.toISOString();
       const hold = [userId, deletionLastDay(pressed), requestedAt];

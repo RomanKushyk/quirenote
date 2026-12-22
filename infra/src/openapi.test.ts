@@ -59,6 +59,7 @@ import {
   RESPOND_BODY,
   RESPOND_ROUTE,
   RESPONSES as RELAY_RESPONSES,
+  SESSION_ROUTE,
   SIGN_OUT_GLOBAL_BODY,
   SIGN_OUT_GLOBAL_ROUTE,
   SIGN_OUT_ROUTE,
@@ -559,9 +560,10 @@ describe('the routes, the authorizer, and the routes outside it', () => {
     PASSKEY_LIST_ROUTE,
     PASSKEY_START_ROUTE,
     PASSKEY_COMPLETE_ROUTE,
+    SESSION_ROUTE,
   ];
 
-  it('declares the thirty-eight routes and no others', () => {
+  it('declares the thirty-nine routes and no others', () => {
     expect(specRoutes(spec).sort()).toEqual(
       [
         APPLY_ROUTE,

@@ -8,7 +8,7 @@ import { DRAFT_KEY, SETTINGS_KEY } from '../../lib/storage-keys';
 import { LegalDocument } from '../legal/LegalDocument';
 
 /** The day the notice's text last changed; it reads at the top (*Legal documents*). */
-const UPDATED = '2026-12-17';
+const UPDATED = '2026-12-22';
 
 type Rows = Dict['privacy']['sections']['cookies']['rows'];
 
@@ -18,6 +18,7 @@ const ENTRIES: [name: string | undefined, row: keyof Rows][] = [
   ['__Host-Http-refresh', 'refresh'],
   ['__Host-Http-origin', 'origin'],
   ['__Host-Http-access', 'access'],
+  ['__Host-Http-session', 'session'],
   ['__Host-Http-google', 'google'],
   // Named in the copy: it is Cognito's, on another host.
   [undefined, 'cognito'],
