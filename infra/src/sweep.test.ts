@@ -1,14 +1,15 @@
 // The daily sweep over PGlite: what `dataset.clear` leaves and an import left idle, collected with
-// no write from their owners, and only while the function has time for it (*User schema and
-// deletes*, #529).
+// no write from their owners, and the sessions past their end, only while the function has time
+// for it (*User schema and deletes*, #529).
 import { randomUUID } from 'node:crypto';
 
 import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { insertSessions } from './__fixtures__/account-rows';
 import { userDb } from './__fixtures__/pglite';
 import { insertUser, writeLedger, type LedgerRows } from './__fixtures__/user-ledger';
-import { IDLE_LIMIT } from './collect';
+import { BATCH_ROWS, IDLE_LIMIT } from './collect';
 import { connect } from './dsql';
 import type { SqlClient } from './migrate';
 import { handler, sweep } from './sweep';
@@ -20,6 +21,10 @@ vi.mock('./dsql', async (importOriginal) => ({
 
 const ALICE = '9f1e2d3c-0000-4000-8000-0000000000a1';
 const BOB = '9f1e2d3c-0000-4000-8000-0000000000b2';
+/** Holds sessions and no `app_user` row, which a session does not need. */
+const GHOST = '9f1e2d3c-0000-4000-8000-0000000000c3';
+/** A delete from the sessions table, however it is spelt. */
+const SESSION_DELETE = /\bDELETE\s+FROM\s+"?session"?\b/i;
 const RAN = { metric: 'sweepRun', value: 1 };
 const FAILED = { metric: 'sweepRunFailed', value: 1 };
 /** SHA-256 in canonical base64, as the manifest's check asks. */
@@ -211,9 +216,10 @@ describe('a collection that fails', () => {
     await cleared(ALICE, 'alice@quirenote.com', 10);
     await cleared(BOB, 'bob@quirenote.com', 40);
     let attempts = 0;
+    // The datasets' deletes alone are refused and counted: the sessions' own is another failure.
     const refusing: SqlClient = {
       query: (text, values) => {
-        if (!/^\s*DELETE/.test(text)) return db.query(text, values);
+        if (!/^\s*DELETE/.test(text) || SESSION_DELETE.test(text)) return db.query(text, values);
         attempts += 1;
         return Promise.reject(new Error('the cluster went away'));
       },
@@ -234,6 +240,130 @@ describe('a collection that fails', () => {
             : db.query(text, values),
       };
       await expect(sweep(conflicting, ample)).resolves.toBe(true);
+    },
+  );
+});
+
+// A session carries its own end, so the sweep takes it with no user to look it up by, a user with
+// no row included. Unless a case says otherwise it holds no dataset to collect, so the session
+// clean-up is the only work.
+describe('a session past its end', () => {
+  /** Every session still held, by hash. */
+  const left = async () =>
+    (await db.query<{ id_hash: string }>('SELECT id_hash FROM "session"')).rows
+      .map((r) => r.id_hash)
+      .sort();
+  const expired = async () =>
+    (
+      await db.query<{ n: number }>(
+        'SELECT count(*)::int AS n FROM "session" WHERE expires_at <= now()',
+      )
+    ).rows[0].n;
+  /** The cluster, except that a delete from the sessions' table is refused with `error`. */
+  const refusingSessions = (error: Error): SqlClient => ({
+    query: <R>(text: string, values?: unknown[]) =>
+      SESSION_DELETE.test(text) ? Promise.reject(error) : db.query<R>(text, values),
+  });
+  const wentAway = () => new Error('the cluster went away');
+
+  it('is removed and a live one is kept, whether or not its user has a row', async () => {
+    await insertUser(db, ALICE, 'alice@quirenote.com');
+    const live = [...(await insertSessions(db, ALICE, 1)), ...(await insertSessions(db, GHOST, 1))];
+    await insertSessions(db, ALICE, 2, { expired: true });
+    await insertSessions(db, GHOST, 2, { expired: true });
+    expect(await left()).toHaveLength(6);
+
+    await expect(sweep(cluster, ample)).resolves.toBe(true);
+
+    expect(await left()).toEqual([...live].sort());
+  });
+
+  it('is removed in one run past one batch, and no delete takes more than a batch', async () => {
+    await insertSessions(db, ALICE, BATCH_ROWS * 2 + 200, { expired: true });
+    const [kept] = await insertSessions(db, GHOST, 1);
+    const sizes: number[] = [];
+    const sizing: SqlClient = {
+      query: async <R>(text: string, values?: unknown[]) => {
+        const result = await db.query<R>(text, values);
+        if (SESSION_DELETE.test(text)) sizes.push(result.affectedRows ?? result.rows.length);
+        return result;
+      },
+    };
+
+    await expect(sweep(sizing, ample)).resolves.toBe(true);
+
+    expect(await left()).toEqual([kept]);
+    expect(sizes.filter((n) => n > 0)).toEqual([BATCH_ROWS, BATCH_ROWS, 200]);
+  });
+
+  it('is left alone with no time at all, and with the ten seconds kept back', async () => {
+    await insertSessions(db, ALICE, 3, { expired: true });
+
+    await expect(sweep(cluster, () => 0)).resolves.toBe(true);
+    expect(await expired()).toBe(3);
+    await sweep(cluster, () => 10_000);
+    expect(await expired()).toBe(3);
+    await sweep(cluster, () => 10_001);
+    expect(await expired()).toBe(0);
+  });
+
+  it('is left for the next run when the time runs out part-way, which finishes the job', async () => {
+    await insertSessions(db, ALICE, BATCH_ROWS + 200, { expired: true });
+    const [kept] = await insertSessions(db, ALICE, 1);
+    let sent = 0;
+    // Time enough for the first batch, and none after it.
+    const counting: SqlClient = {
+      query: <R>(text: string, values?: unknown[]) => {
+        if (SESSION_DELETE.test(text)) sent += 1;
+        return db.query<R>(text, values);
+      },
+    };
+
+    await expect(sweep(counting, () => (sent > 0 ? 0 : ample()))).resolves.toBe(true);
+    expect(await expired()).toBe(200);
+
+    await sweep(cluster, ample);
+    expect(await left()).toEqual([kept]);
+  });
+
+  it('is reported when its removal fails, and the datasets are still collected', async () => {
+    await cleared(ALICE, 'alice@quirenote.com', 10);
+    const stays = await insertSessions(db, ALICE, 1, { expired: true });
+
+    await expect(sweep(refusingSessions(wentAway()), ample)).resolves.toBe(false);
+
+    expect(await garbage(ALICE)).toBe(0);
+    expect(await left()).toEqual(stays);
+    expect(console.error).toHaveBeenCalled();
+  });
+
+  it('is still removed when a dataset collection failed, which is reported too', async () => {
+    await cleared(ALICE, 'alice@quirenote.com', 10);
+    await insertSessions(db, ALICE, 2, { expired: true });
+    const refusingDatasets: SqlClient = {
+      query: <R>(text: string, values?: unknown[]) =>
+        /^\s*DELETE/.test(text) && !SESSION_DELETE.test(text)
+          ? Promise.reject(wentAway())
+          : db.query<R>(text, values),
+    };
+
+    await expect(sweep(refusingDatasets, ample)).resolves.toBe(false);
+
+    expect(await expired()).toBe(0);
+  });
+
+  // Both codes DSQL reports a lost write conflict under, as `retryable` in `provision.ts` reads them.
+  it.each(['40001', 'XX000'])(
+    'is no failure when its delete lost a write conflict (%s), which the next run retries',
+    async (code) => {
+      await insertSessions(db, ALICE, 1, { expired: true });
+      const conflict = Object.assign(new Error('change conflicts'), { code });
+
+      await expect(sweep(refusingSessions(conflict), ample)).resolves.toBe(true);
+      expect(await expired()).toBe(1);
+
+      await expect(sweep(cluster, ample)).resolves.toBe(true);
+      expect(await expired()).toBe(0);
     },
   );
 });
@@ -337,6 +467,17 @@ describe('the scheduled run’s own lines', () => {
   it('writes the failed line beside the run line when a collection fails, and still answers', async () => {
     await cleared(ALICE, 'alice@quirenote.com', 10);
     connected(refusingDeletes);
+    await handler({ scheduled: true }, context());
+    expect(signals()).toEqual([RAN, FAILED]);
+  });
+
+  it('writes the failed line beside the run line when only the session clean-up fails', async () => {
+    await insertSessions(db, ALICE, 1, { expired: true });
+    connected((text, values) =>
+      SESSION_DELETE.test(text)
+        ? Promise.reject(new Error('the cluster went away'))
+        : cluster.query(text, values),
+    );
     await handler({ scheduled: true }, context());
     expect(signals()).toEqual([RAN, FAILED]);
   });

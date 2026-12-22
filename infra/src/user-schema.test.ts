@@ -118,7 +118,7 @@ describe('the draft applies as Postgres', () => {
     expect(applied).toBeGreaterThan(0);
   });
 
-  it('creates exactly the eleven tables the spec, the official rate, the dataset, the mutation keys, the import staging and the archive’s operations name', async () => {
+  it('creates exactly the twelve tables the spec, the official rate, the dataset, the mutation keys, the import staging, the archive’s operations and the sessions name', async () => {
     const { rows } = await db.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' ORDER BY table_name`,
@@ -133,6 +133,7 @@ describe('the draft applies as Postgres', () => {
       'import_part',
       'mutation_key',
       'official_rate',
+      'session',
       'transaction',
       'user_price',
     ]);
@@ -162,8 +163,9 @@ describe('the draft applies as Postgres', () => {
         ORDER BY c.table_name`,
     );
     const leading = Object.fromEntries(rows.map((r) => [r.table_name, r.column_name]));
-    // Two tables no user owns: NBU's rate is every viewer's, keyed by its day, and an archive
-    // operation is the archive's, keyed by a random id as `price_capture` is.
+    // Three tables lead with something else: NBU's rate is every viewer's, keyed by its day; an
+    // archive operation is the archive's, keyed by a random id as `price_capture` is; and a session
+    // is found by the hash of its id alone, so the hash leads and `user_id` has an index of its own.
     expect(leading).toEqual({
       account: 'user_id',
       app_user: 'user_id',
@@ -174,6 +176,7 @@ describe('the draft applies as Postgres', () => {
       import_part: 'dataset_id',
       mutation_key: 'user_id',
       official_rate: 'rate_date',
+      session: 'id_hash',
       transaction: 'dataset_id',
       user_price: 'dataset_id',
     });
@@ -898,6 +901,137 @@ describe('mutation_key', () => {
       `SELECT indexname FROM pg_indexes WHERE tablename = 'mutation_key' ORDER BY indexname`,
     );
     expect(rows.map((r) => r.indexname)).toEqual(['mutation_key_user_id_key_pk']);
+  });
+});
+
+// A sign-in held on the server, found by the hash of its id. It references no other table: a
+// session may stand a while after its user's row is gone, and the sweep takes it once it expires.
+describe('session', () => {
+  const COLUMNS = [
+    'id_hash',
+    'user_id',
+    'email',
+    'username',
+    'email_verified',
+    'google',
+    'authenticated_at',
+    'access_token',
+    'created_at',
+    'last_used_at',
+    'expires_at',
+  ];
+  /** A hash of its own per call, 64 lower-case hex digits; sequential, so a failure reproduces. */
+  const nextHash = () => {
+    seq += 1;
+    return `'${seq.toString(16).padStart(64, '0')}'`;
+  };
+  /** A live session; `over` replaces a column's SQL value. */
+  const open = (over: Record<string, string> = {}) => {
+    const row: Record<string, string> = {
+      id_hash: nextHash(),
+      user_id: USER,
+      email: `'owner@quirenote.com'`,
+      username: `'owner@quirenote.com'`,
+      email_verified: 'true',
+      google: 'false',
+      authenticated_at: `'2026-12-01 10:00:00+00'`,
+      access_token: `'sealed'`,
+      created_at: `'2026-12-01 10:00:01+00'`,
+      last_used_at: `'2026-12-01 10:00:01+00'`,
+      expires_at: `'2026-12-02 10:00:01+00'`,
+      ...over,
+    };
+    return `INSERT INTO "session" (${Object.keys(row).join(', ')})
+            VALUES (${Object.values(row).join(', ')});`;
+  };
+
+  // THE ACCEPTING TWIN COMES FIRST, as above; each refusal below also names what refused it, since a
+  // table that is not there refuses every insert and `refuses()` could not tell.
+  it('accepts a session', async () => {
+    await accepts(open());
+  });
+
+  it('holds each column in the type DSQL could never change later, every one NOT NULL', async () => {
+    const { rows } = await db.query<{
+      column_name: string;
+      data_type: string;
+      is_nullable: string;
+    }>(
+      `SELECT column_name, data_type, is_nullable FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'session'`,
+    );
+    expect(Object.fromEntries(rows.map((r) => [r.column_name, r.data_type]))).toEqual({
+      id_hash: 'text',
+      user_id: 'uuid',
+      email: 'text',
+      username: 'text',
+      email_verified: 'boolean',
+      google: 'boolean',
+      authenticated_at: 'timestamp with time zone',
+      access_token: 'text',
+      created_at: 'timestamp with time zone',
+      last_used_at: 'timestamp with time zone',
+      expires_at: 'timestamp with time zone',
+    });
+    expect(rows.filter((r) => r.is_nullable !== 'NO')).toEqual([]);
+  });
+
+  it.each(COLUMNS)('refuses a NULL %s, which DSQL could never require later', async (column) => {
+    await expect(db.exec(open({ [column]: 'NULL' }))).rejects.toThrow(
+      new RegExp(`null value in column "${column}"`),
+    );
+  });
+
+  it.each([
+    ['63 characters', `'${'a'.repeat(63)}'`],
+    ['65 characters', `'${'a'.repeat(65)}'`],
+    ['upper-case hex', `'${'A'.repeat(64)}'`],
+    ['64 characters that are not hex', `'${'z'.repeat(64)}'`],
+  ])('refuses an id_hash of %s, never a sha256 in lower-case hex', async (_, id_hash) => {
+    await expect(db.exec(open({ id_hash }))).rejects.toThrow(/session_id_hash_ck/);
+  });
+
+  it('accepts an expires_at one second after created_at', async () => {
+    await accepts(open({ expires_at: `'2026-12-01 10:00:02+00'` }));
+  });
+
+  it.each([
+    ['equal to', `'2026-12-01 10:00:01+00'`],
+    ['before', `'2026-12-01 10:00:00+00'`],
+  ])('refuses an expires_at %s created_at', async (_, expires_at) => {
+    await expect(db.exec(open({ expires_at }))).rejects.toThrow(/session_window_ck/);
+  });
+
+  it('refuses the same hash twice', async () => {
+    const id_hash = nextHash();
+    await accepts(open({ id_hash }));
+    await expect(db.exec(open({ id_hash }))).rejects.toThrow(/session_id_hash_pk/);
+  });
+
+  it('accepts a session whose user has no row', async () => {
+    await accepts(open({ user_id: nextId() }));
+  });
+
+  it('lets a user’s row be deleted while a session of theirs stands', async () => {
+    const id = nextId();
+    await accepts(`INSERT INTO app_user (user_id, email, status, role, applied_at)
+                     VALUES (${id}, 'session-holder@quirenote.com', 'pending', 'user', now());`);
+    await accepts(open({ user_id: id }));
+    await accepts(`DELETE FROM app_user WHERE user_id = ${id};`);
+    const { rows } = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM "session" WHERE user_id = ${id}`,
+    );
+    expect(rows[0].n).toBe(1);
+  });
+
+  // The sweep reads the whole table once a day, so no index on `expires_at` costing a write per
+  // sign-in; the one besides the key is the user's, for ending every session of an account.
+  it('carries its primary key and an index on user_id, and no other', async () => {
+    const { rows } = await db.query<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'session' ORDER BY indexname`,
+    );
+    expect(rows.map((r) => r.indexname)).toEqual(['session_id_hash_pk', 'session_user_id']);
+    expect(rows[1].indexdef).toMatch(/\(user_id\)$/);
   });
 });
 

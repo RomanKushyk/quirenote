@@ -1,6 +1,6 @@
 // An account with rows in every per-user table, the census that finds them, and a pool that holds
 // its identities: what a deletion is tested against, the core's own tests and the admin route's.
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 
 import type { PGlite } from '@electric-sql/pglite';
 
@@ -20,6 +20,7 @@ export const PER_USER = [
   'import_manifest',
   'import_part',
   'mutation_key',
+  'session',
   'transaction',
   'user_price',
 ];
@@ -50,8 +51,33 @@ export const ledger = (n: number, prices = 2): LedgerRows => ({
   })),
 });
 
+/** `count` sessions of `userId`, all live or all expired, each under a hash of its own, and the
+ *  hashes in the order written. One statement, so a test can hold more than a batch; `userId` need
+ *  not have an `app_user` row, which a session does not require. */
+export async function insertSessions(
+  db: PGlite,
+  userId: string,
+  count: number,
+  { expired = false }: { expired?: boolean } = {},
+): Promise<string[]> {
+  const [created, lastUsed, ends] = expired
+    ? ["interval '25 hours'", "interval '2 hours'", "- interval '1 hour'"]
+    : ["interval '1 hour'", "interval '0 seconds'", "+ interval '23 hours'"];
+  const { rows } = await db.query<{ id_hash: string }>(
+    `INSERT INTO "session" (id_hash, user_id, email, username, email_verified, google,
+                            authenticated_at, access_token, created_at, last_used_at, expires_at)
+     SELECT $1::text || lpad(to_hex(n), 32, '0'), $2::uuid, 'session@quirenote.com',
+            'session@quirenote.com', true, false, now() - ${created}, 'sealed',
+            now() - ${created}, now() - ${lastUsed}, now() ${ends}
+       FROM generate_series(1, $3::int) AS n
+     RETURNING id_hash`,
+    [randomBytes(16).toString('hex'), userId, count],
+  );
+  return rows.map((r) => r.id_hash);
+}
+
 /** A user with rows in every per-user table: a live dataset, a cleared one the sweep has not
- *  reached, a staged import with a part in, and an idempotency key. */
+ *  reached, a staged import with a part in, an idempotency key, and a live and an expired session. */
 export async function seedAccount(
   db: PGlite,
   userId: string,
@@ -90,6 +116,8 @@ export async function seedAccount(
              now() + interval '24 hours')`,
     [userId, 'a'.repeat(64)],
   );
+  await insertSessions(db, userId, 1);
+  await insertSessions(db, userId, 1, { expired: true });
 }
 
 /** The dataset ids a user owns, read before the deletion takes the `dataset` rows away. */

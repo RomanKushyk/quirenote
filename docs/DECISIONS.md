@@ -1309,7 +1309,8 @@ failure: one that fails every attempt Lambda makes, or that Lambda holds past th
 cap, lands in the dead-letter queue, which `DlqAlarm` watches, and one a retry recovers is seen by
 nothing. THE DAILY SWEEP OF CLEARED DATA TAKES THE SAME TWO ALARMS, counted off its own log group
 as the capture's are: a run that finishes logs one line, and a run that threw, or in which a
-collection failed, a failed one, so a run that stops for want of time is no failure, and nor is a
+collection or the clearing of expired sessions failed, a failed one, so a run that stops for want of
+time is no failure, and nor is a
 lost write conflict, the contention the next run retries. A run that threw logs no run line, and
 one cut off by its timeout logs nothing, no dead-letter queue standing behind a user-stack
 schedule. ITS SILENCE ALARM READS TWO DAYS, as the rate job's does: the sliding window can miss a
@@ -2500,7 +2501,9 @@ collector's batches for each while its remaining time allows, so every statement
 still joins one caller's generation. A run that stops early leaves the rest for the next. THE BOUND
 IS THIRTY DAYS from «Стерти дані», kept with room to spare: collection of a cleared dataset starts
 at the first run after the clear, and an idle import's at the first after its limit, a day past it
-at most. Nothing collects on a read or on a settings write.
+at most. Nothing collects on a read or on a settings write. The same run then deletes the sessions
+past their absolute end, in bounded batches, last, so neither work stops the other: a failure in
+either is logged and marks the run failed (*Alerting*).
 Every account holder
 has a dataset: a backfill gave the ones provisioned before the switch theirs, and provisioning
 writes one with the account. No portfolio route reads or writes the super-admin's, which the
@@ -2516,14 +2519,21 @@ without the other. `app_user.deletion_due`, a date, and `deletion_requested_at` 
 deletion's last day and when it was asked for; both nullable, NULL while none waits, and
 `app_user_deletion_ck` refuses one without the other. An archive operation a super-admin starts is
 a row of `archive_operation`, keyed by a random id because no user owns it, its starter an audit
-note no key names, as `decided_by` is.
+note no key names, as `decided_by` is. A SESSION IS A ROW OF `session`, keyed by the SHA-256 of the
+id the browser will hold and never by the id: the account's `sub`, address and pool username,
+whether the address is verified and the sign-in Google's, when Cognito dates the sign-in, the
+sealed access token, and when the row was made, last used and ends. Every column is NOT NULL.
+`expires_at` is the absolute end, fixed at sign-in; idleness is judged from `last_used_at` where a
+session is read, and never moves it. NO KEY TIES IT TO `app_user`: a sign-in can come before the
+account's row, and an approval rekeys a pending one. An index by account serves ending all of its
+sessions. Nothing writes or reads one yet.
 AN ACCOUNT IS DELETED BY AN APPLICATION CASCADE TOO, over every table that holds its data —
 `app_user`, `account`, `dataset`, `asset`, `transaction`, `user_price`, `mutation_key`,
-`import_manifest` and `import_part` — and a census test holds every table the user cluster's
-migrations make to that list or to the list of tables that hold nobody's data, so a table added
+`import_manifest`, `import_part` and `session` — and a census test holds every table the user
+cluster's migrations make to that list or to the list of tables that hold nobody's data, so a table added
 later fails until it is placed. One core, `account-delete.ts`, deletes whichever account it is
-given: every session first; then each data table in bounded batches over every generation the
-account holds, the live one and a staging included, children first, each batch a statement of its
+given: every Cognito session first; then its `session` rows; then each data table in bounded batches
+over every generation the account holds, the live one and a staging included, children first, each batch a statement of its
 own under the row ceiling; then, in one transaction, the pointers, the datasets, the account and the
 row, so no request between them finds a row to provision a dataset for; the identity; then the
 rows once more, which an open window's gate provisioned if it found the identity still standing
@@ -2563,7 +2573,12 @@ in a statement of its own, its failure logged, and nothing sweeps keys on a sche
 failure, `40001` or `XX000`, is retried after short delays, the key row read first, which answers a
 commit that landed under the error; a stale `If-Match` is 412, never 409, and never retried. A SCHEMA THE CODE WILL NEED SHIPS A MERGE BEFORE THAT CODE, the code
 being live before the schema — except a table no deployed code writes, which may be recreated in the
-merge that switches its reader, the reader failing until the migration applies. A migration that
+merge that switches its reader, the reader failing until the migration applies, and `session`,
+whose table, clean-up and deletion ship together: nothing writes it, and the deletion empties it
+before any other table, so until the migration applies an account's deletion fails with no row gone
+and completes when asked again. The gate's take-back of a row it has just provisioned fails there
+too and leaves the row, which takes an open registration and an identity deleted, or a pool that
+does not answer, mid-request. A migration that
 drops a table refuses first while it holds a row. A version cut carries every merge since the last
 one, so production meets each window at once: approval, the bootstrap and the gate, which reads the
 terms on every signed-in route, wait there for the cut's migrations.
@@ -2633,7 +2648,11 @@ while the statement runs on in the server, a cancel request is unprobed here, an
 has come near the ceiling, so either would be a second connection path guarding a failure never
 observed. · Steps inside one request that commit on their own: the request would land
 in part, which no stored response describes. · Storing a refusal: a corrected request under the
-same key would replay it. · A scheduled sweep of expired keys: *Alerting* prices a scheduled
+same key would replay it. · One session expiry that each use moves, as Auth.js keeps: it loses the
+absolute end OWASP asks for "regardless of session activity", so the two are kept apart, as Supabase Auth keeps `not_after`
+and `refreshed_at`. · Clearing expired sessions at a sign-in: they would outlive their end for as
+long as nobody signs in, and the daily sweep already runs. · An index on a session's end: the sweep
+reads a small table once a day, and every sign-in would pay for it. · A scheduled sweep of expired keys: *Alerting* prices a scheduled
 function at two alarms, and a key costs nothing until its owner writes again. · Collecting garbage
 on a read: practice collects where data is written — git after a command that writes, SQLite at
 commit — and the reads stay read-only transactions. · A timestamp per part so parts could be staged

@@ -11,8 +11,10 @@ import { format } from 'node:util';
 import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ledger, u } from './__fixtures__/account-rows';
 import { ADDRESS, asRuntimePrints, watchConsole } from './__fixtures__/console';
 import { freshDb } from './__fixtures__/pglite';
+import { insertUser, writeLedger } from './__fixtures__/user-ledger';
 import { DEMO_ACCOUNT_ID, DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-user';
 import { connect } from './dsql';
 import type { IdentityAdminClient, SqlClient } from './migrate';
@@ -59,12 +61,15 @@ const APP_USER_DELETION = '019_app_user_deletion.sql';
 const ASSET_COLOR_SLOTS = '020_asset_color_slots.sql';
 const SELL_WITHHOLDING = '021_sell_withholding.sql';
 const GIFT = '022_gift.sql';
+const SESSION = '023_session.sql';
+/** Everything `023` is applied on top of. */
+const THROUGH_GIFT = MIGRATIONS.slice(0, MIGRATIONS.indexOf(GIFT) + 1);
 
 describe('the file list', () => {
   // NOT A GLOB, deliberately: `001`, `002` and `004` are the ARCHIVE's, applied by
   // `ensureSchema` in capture.ts, and globbing `migrations/**/*.sql` by filename would
   // run the user schema before them.
-  it('names the user schema, the demo row, the case rule, the dropped column, the demo account, the official rate, the dataset, its backfill, its keys, its catch-up, the mutation keys, the import’s staging, the account’s settings column, the archive’s operations, the terms an account accepted, its scheduled deletion, the asset’s eight colour slots, the sell’s withholding and the gift’s checks, in that order, and nothing else', () => {
+  it('names the user schema, the demo row, the case rule, the dropped column, the demo account, the official rate, the dataset, its backfill, its keys, its catch-up, the mutation keys, the import’s staging, the account’s settings column, the archive’s operations, the terms an account accepted, its scheduled deletion, the asset’s eight colour slots, the sell’s withholding, the gift’s checks and the sessions’ table, in that order, and nothing else', () => {
     expect(MIGRATIONS).toEqual([
       USER_SCHEMA,
       DEMO_ROW,
@@ -85,6 +90,7 @@ describe('the file list', () => {
       ASSET_COLOR_SLOTS,
       SELL_WITHHOLDING,
       GIFT,
+      SESSION,
     ]);
   });
 });
@@ -165,6 +171,15 @@ describe('statementsOf', () => {
     // Five checks, each dropped and added back, and the amount column's NOT NULL: well over five.
     expect(gift.length).toBeGreaterThan(5);
     for (const s of gift) expect(s).toMatch(/^ALTER TABLE "transaction" /);
+  });
+
+  it('splits the sessions into their table and its index', () => {
+    const sessions = statementsOf(read(SESSION));
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]).toMatch(/^CREATE TABLE "session" \(/);
+    expect(sessions[1].replace(/;$/, '')).toBe(
+      'CREATE INDEX "session_user_id" ON "session" USING btree ("user_id")',
+    );
   });
 
   it('leaves no breakpoint marker inside a statement', () => {
@@ -255,6 +270,34 @@ describe('rewriteForDsql', () => {
       } else {
         expect(rewriteForDsql(stmt)).toBe(stmt);
       }
+    }
+  });
+
+  it('inserts ASYNC into the sessions’ index line, strips its USING btree, and leaves their table alone', () => {
+    const [table, index] = statementsOf(read(SESSION));
+    expect(rewriteForDsql(table)).toBe(table);
+    const rewritten = rewriteForDsql(index);
+    expect(rewritten.replace(/;$/, '')).toBe(
+      'CREATE INDEX ASYNC "session_user_id" ON "session" ("user_id")',
+    );
+    expect(rewriteForDsql(rewritten)).toBe(rewritten);
+  });
+
+  // `finishIndex` reads the name back through `regclass`, which quotes a reserved word, and
+  // `sys.jobs` spells it bare: a build still running would then be reported as having no job.
+  it('names no index by a word PostgreSQL would quote', async () => {
+    const db = await freshDb();
+    const names = MIGRATIONS.flatMap((file) =>
+      statementsOf(read(file)).flatMap(
+        (s) => /^CREATE (?:UNIQUE )?INDEX "([^"]+)"/.exec(s)?.[1] ?? [],
+      ),
+    );
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) {
+      const { rows } = await db.query<{ quoted: string }>('SELECT quote_ident($1) AS quoted', [
+        name,
+      ]);
+      expect(rows[0].quoted).toBe(name);
     }
   });
 
@@ -689,6 +732,60 @@ describe('applyFile', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ role: 'demo', status: 'active', decided_at: null });
   });
+
+  // `023` adds a table beside rows already there, and only held rows can show it leaves them be.
+  // Its text is read inside each case, so a missing file fails the case and not the whole suite.
+  const stored = async () => {
+    const tables = ['app_user', 'account', 'dataset', 'asset', 'transaction', 'user_price'];
+    const held: Record<string, string[]> = {};
+    for (const table of tables) {
+      const { rows } = await db.query<{ row: string }>(
+        `SELECT to_jsonb(t)::text AS row FROM "${table}" t ORDER BY 1`,
+      );
+      held[table] = rows.map((r) => r.row);
+    }
+    return held;
+  };
+
+  it('applies `023` on a schema holding no rows, and a re-run skips both statements', async () => {
+    for (const file of THROUGH_GIFT) await applyFile(db, file, statementsOf(read(file)));
+    const sessions = statementsOf(read(SESSION));
+
+    expect(await applyFile(db, SESSION, sessions)).toEqual({
+      file: SESSION,
+      applied: 2,
+      skipped: 0,
+      pending: 0,
+    });
+    expect(await applyFile(db, SESSION, sessions)).toEqual({
+      file: SESSION,
+      applied: 0,
+      skipped: 2,
+      pending: 0,
+    });
+    const { rows } = await db.query<{ n: number }>('SELECT count(*)::int AS n FROM "session"');
+    expect(rows[0].n).toBe(0);
+  });
+
+  it('applies `023` over the rows `003` to `022` hold, and leaves every one as it was', async () => {
+    for (const file of THROUGH_GIFT) await applyFile(db, file, statementsOf(read(file)));
+    await insertUser(db, u(1), 'owner@quirenote.com');
+    await writeLedger(db, u(1), ledger(1_000));
+    const before = await stored();
+    // Rows in every table, or the comparison below would hold for an emptied one too.
+    for (const rows of Object.values(before)) expect(rows.length).toBeGreaterThan(0);
+
+    expect(await applyFile(db, SESSION, statementsOf(read(SESSION)))).toEqual({
+      file: SESSION,
+      applied: 2,
+      skipped: 0,
+      pending: 0,
+    });
+
+    expect(await stored()).toEqual(before);
+    const { rows } = await db.query<{ n: number }>('SELECT count(*)::int AS n FROM "session"');
+    expect(rows[0].n).toBe(0);
+  });
 });
 
 // `40001` IS CONTENTION, NOT A REFUSAL. Dropping a six-table schema is a large
@@ -865,6 +962,7 @@ describe('migrate', () => {
         { file: ASSET_COLOR_SLOTS, applied: 0, skipped: 0, pending: 2, ms: expect.any(Number) },
         { file: SELL_WITHHOLDING, applied: 0, skipped: 0, pending: 2, ms: expect.any(Number) },
         { file: GIFT, applied: 0, skipped: 0, pending: gift, ms: expect.any(Number) },
+        { file: SESSION, applied: 0, skipped: 0, pending: 2, ms: expect.any(Number) },
       ],
     });
   });
@@ -892,6 +990,7 @@ describe('migrate', () => {
     await applyFile(db, ASSET_COLOR_SLOTS, statementsOf(read(ASSET_COLOR_SLOTS)));
     await applyFile(db, SELL_WITHHOLDING, statementsOf(read(SELL_WITHHOLDING)));
     await applyFile(db, GIFT, statementsOf(read(GIFT)));
+    await applyFile(db, SESSION, statementsOf(read(SESSION)));
     expect(await migrate(db, { mode: 'dry-run' })).toEqual({
       mode: 'dry-run',
       schema: 'public',
@@ -916,6 +1015,7 @@ describe('migrate', () => {
         { file: ASSET_COLOR_SLOTS, applied: 0, skipped: 2, pending: 0, ms: expect.any(Number) },
         { file: SELL_WITHHOLDING, applied: 0, skipped: 2, pending: 0, ms: expect.any(Number) },
         { file: GIFT, applied: 0, skipped: gift, pending: 0, ms: expect.any(Number) },
+        { file: SESSION, applied: 0, skipped: 2, pending: 0, ms: expect.any(Number) },
       ],
     });
   });
@@ -1009,6 +1109,7 @@ describe('migrate', () => {
         { file: ASSET_COLOR_SLOTS, applied: 2, skipped: 0, pending: 0, ms: expect.any(Number) },
         { file: SELL_WITHHOLDING, applied: 2, skipped: 0, pending: 0, ms: expect.any(Number) },
         { file: GIFT, applied: gift, skipped: 0, pending: 0, ms: expect.any(Number) },
+        { file: SESSION, applied: 2, skipped: 0, pending: 0, ms: expect.any(Number) },
       ]);
       expect(report.teardown).toEqual({
         schema: report.schema,
@@ -1124,6 +1225,7 @@ describe('the invocation budget', () => {
       2,
       2,
       statementsOf(read(GIFT)).length,
+      2,
     ]);
 
     // The same cluster as `above`, emptied: the worker holds one, so `above` is spent by now.
@@ -1160,9 +1262,10 @@ describe('the invocation budget', () => {
       2,
       2,
       statementsOf(read(GIFT)).length,
+      2,
     ]);
     expect(report.files.map((f) => f.applied)).toEqual([
-      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
   });
 

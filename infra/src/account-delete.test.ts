@@ -4,11 +4,12 @@ import type { PGlite } from '@electric-sql/pglite';
 import { TERMS_VERSION } from '@quirenote/core/terms';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { userDb } from './__fixtures__/pglite';
+import { ceilingClient, userDb } from './__fixtures__/pglite';
 import {
   PER_USER,
   datasetsOf as datasetsIn,
   held as heldIn,
+  insertSessions,
   ledger,
   nothing,
   pool,
@@ -23,6 +24,7 @@ import {
   soleSuperAdmin,
 } from './account-delete';
 import { applications } from './applications';
+import { BATCH_ROWS } from './collect';
 import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-user';
 import type { SqlClient } from './migrate';
 import { provision } from './provision';
@@ -37,6 +39,9 @@ const BOB_EMAIL = 'bob@quirenote.com';
  *  below: a table added later is deleted with the account or said to hold nobody's data. The
  *  archive's tables are another cluster's, provider data shared by every environment (`migrate.ts`). */
 const SHARED = ['archive_operation', 'official_rate'];
+
+/** A delete from the sessions' table, however it is spelt. */
+const SESSION_DELETE = /\bDELETE\s+FROM\s+"?session"?\b/i;
 
 let db: PGlite;
 const cluster: SqlClient = { query: (text, values) => db.query(text, values) };
@@ -106,6 +111,107 @@ describe('deleting an account', () => {
     await deleteAccount(cluster, idp, POOL, { userId: BOB, email: BOB_EMAIL });
 
     expect(await held(BOB, datasets)).toEqual(nothing);
+  });
+
+  const sessionsHeld = async () =>
+    (
+      await db.query<{ id_hash: string; user_id: string }>(
+        'SELECT id_hash, user_id FROM "session" ORDER BY id_hash',
+      )
+    ).rows;
+
+  it('leaves none of its sessions and all of everyone else’s', async () => {
+    await seed(ALICE, ALICE_EMAIL, 1_000);
+    await seed(BOB, BOB_EMAIL, 2_000);
+    // Sessions of a user with no row, which a deletion of another account leaves as it finds them.
+    const stranger = u(5_000);
+    await insertSessions(db, stranger, 1);
+    await insertSessions(db, stranger, 1, { expired: true });
+    const before = await sessionsHeld();
+    expect(before.filter((s) => s.user_id === BOB)).toHaveLength(2);
+    expect(before).toHaveLength(6);
+    const { idp } = pool({
+      [ALICE_EMAIL]: { email: ALICE_EMAIL },
+      [BOB_EMAIL]: { email: BOB_EMAIL },
+    });
+
+    await deleteAccount(cluster, idp, POOL, { userId: BOB, email: BOB_EMAIL });
+
+    expect(await sessionsHeld()).toEqual(before.filter((s) => s.user_id !== BOB));
+  });
+
+  it('removes more sessions than one batch holds within the one call, a batch at a time', async () => {
+    await seed(ALICE, ALICE_EMAIL, 1_000);
+    await seed(BOB, BOB_EMAIL, 2_000);
+    await insertSessions(db, BOB, BATCH_ROWS * 2 + 100);
+    await insertSessions(db, BOB, BATCH_ROWS + 1, { expired: true });
+    const datasets = await datasetsOf(BOB);
+    const { idp } = pool({
+      [ALICE_EMAIL]: { email: ALICE_EMAIL },
+      [BOB_EMAIL]: { email: BOB_EMAIL },
+    });
+    // A transaction over the batch is refused, as DSQL refuses one over its row ceiling.
+    const { client, seen } = ceilingClient(db, BATCH_ROWS);
+
+    await deleteAccount(client, idp, POOL, { userId: BOB, email: BOB_EMAIL });
+
+    expect((await held(BOB, datasets)).session).toBe(0);
+    expect((await sessionsHeld()).filter((s) => s.user_id === ALICE)).toHaveLength(2);
+    expect(seen.peak).toBe(BATCH_ROWS);
+  });
+
+  // SESSIONS FIRST: a deletion that stops on its first data table has already ended every session,
+  // so a half-deleted account holds none that a request could still open.
+  it('deletes its sessions before any other row', async () => {
+    await seed(BOB, BOB_EMAIL, 1_000);
+    const datasets = await datasetsOf(BOB);
+    const before = await held(BOB, datasets);
+    expect(before.session).toBe(2);
+    const { idp } = pool({ [BOB_EMAIL]: { email: BOB_EMAIL } });
+    const stopping: SqlClient = {
+      query: (text, values) =>
+        /^\s*DELETE/.test(text) && !SESSION_DELETE.test(text)
+          ? Promise.reject(new Error('cut short'))
+          : db.query(text, values),
+    };
+
+    await expect(
+      deleteAccount(stopping, idp, POOL, { userId: BOB, email: BOB_EMAIL }),
+    ).rejects.toThrow('cut short');
+
+    expect(await held(BOB, datasets)).toEqual({ ...before, session: 0 });
+  });
+
+  // A DEPLOY'S CODE IS LIVE BEFORE ITS MIGRATION: until `023` has run, the delete of the sessions
+  // meets a table that is not there. The deletion stops before it has touched anything else, and
+  // asking again once the table exists finishes it.
+  it('stops with every other row and the identity in place when the sessions’ table is missing, and completes when asked again', async () => {
+    await seed(BOB, BOB_EMAIL, 1_000);
+    const datasets = await datasetsOf(BOB);
+    const before = await held(BOB, datasets);
+    const { idp, users, log } = pool({ [BOB_EMAIL]: { email: BOB_EMAIL } });
+    const missing: SqlClient = {
+      query: (text, values) =>
+        SESSION_DELETE.test(text)
+          ? Promise.reject(
+              Object.assign(new Error('relation "session" does not exist'), { code: '42P01' }),
+            )
+          : db.query(text, values),
+    };
+
+    await expect(
+      deleteAccount(missing, idp, POOL, { userId: BOB, email: BOB_EMAIL }),
+    ).rejects.toMatchObject({ code: '42P01' });
+
+    expect(await held(BOB, datasets)).toEqual(before);
+    expect(users.has(BOB_EMAIL)).toBe(true);
+    expect(log.filter((l) => l.startsWith('delete'))).toEqual([]);
+
+    expect(await deleteAccount(cluster, idp, POOL, { userId: BOB, email: BOB_EMAIL })).toBe(
+      'deleted',
+    );
+    expect(await held(BOB, datasets)).toEqual(nothing);
+    expect(users.size).toBe(0);
   });
 
   it('ends every session, then deletes the identity and every Google profile under the address', async () => {

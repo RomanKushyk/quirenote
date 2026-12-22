@@ -51,6 +51,7 @@ export const MIGRATIONS = [
   '020_asset_color_slots.sql',
   '021_sell_withholding.sql',
   '022_gift.sql',
+  '023_session.sql',
 ] as const;
 
 /** What both `pg` and PGlite give back, and all this module needs of either. */

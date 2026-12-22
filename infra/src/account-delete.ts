@@ -28,6 +28,11 @@ const SOLE = `SELECT EXISTS (SELECT 1 FROM app_user
 // Children first, over EVERY dataset the user owns, which `dataset-scope.test.ts` lets this module
 // alone reach; each its own transaction under DSQL's row ceiling, a key-set taking the `LIMIT`.
 const BATCHES = [
+  // SESSIONS FIRST: until a deploy's migration has made their table, a deletion stops here with no
+  // row gone.
+  `DELETE FROM session WHERE id_hash IN (
+     SELECT s.id_hash FROM session s WHERE s.user_id = $1 LIMIT $2)
+   RETURNING id_hash`,
   `DELETE FROM user_price WHERE (dataset_id, asset_id, as_of) IN (
      SELECT p.dataset_id, p.asset_id, p.as_of FROM user_price p
        JOIN dataset g ON g.id = p.dataset_id JOIN app_user u ON u.user_id = g.user_id

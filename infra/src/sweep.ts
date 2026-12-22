@@ -1,8 +1,11 @@
 // The daily sweep: what users cleared or left idle, collected through `collect.ts` with no write from
-// them (*User schema and deletes*); a run out of time leaves the rest for the next (*Alerting*).
-import { collect } from './collect';
+// them, then the sessions past their end (*User schema and deletes*); a run out of time leaves the
+// rest for the next (*Alerting*).
+import { BATCH_ROWS, collect } from './collect';
 import { connect } from './dsql';
+import { loggable } from './log';
 import type { Budget, SqlClient } from './migrate';
+import { retryable } from './provision';
 
 /** Left unspent so the batch in flight ends before the function's timeout cuts the run line. */
 const RESERVE_MS = 10_000;
@@ -16,8 +19,25 @@ const USERS = `SELECT u.user_id FROM app_user u
                                 AND g.id IS DISTINCT FROM u.import_dataset_id)
                 ORDER BY u.user_id`;
 
-/** Collects for each user with something to collect while `remainingMs` leaves more than the
- *  reserve; `false` when a collection failed. */
+// By its absolute end alone: a session idle past its limit is refused where it is read.
+const EXPIRED = `DELETE FROM session WHERE id_hash IN (
+                   SELECT s.id_hash FROM session s WHERE s.expires_at <= now() LIMIT $1)
+                 RETURNING id_hash`;
+
+/** Deletes expired sessions a batch at a time while `more` allows; `false` when it failed, a lost
+ *  write conflict being contention the next run retries, as `collect` counts it. */
+async function clearSessions(client: SqlClient, more: () => boolean): Promise<boolean> {
+  try {
+    while (more() && (await client.query(EXPIRED, [BATCH_ROWS])).rows.length > 0);
+    return true;
+  } catch (err) {
+    console.error('session clean-up failed', loggable(err));
+    return retryable(err);
+  }
+}
+
+/** Collects for each user with something to collect, then clears the expired sessions, while
+ *  `remainingMs` leaves more than the reserve; `false` when either failed. */
 export async function sweep(client: SqlClient, remainingMs: () => number): Promise<boolean> {
   const more = () => remainingMs() > RESERVE_MS;
   const { rows } = await client.query<{ user_id: string }>(USERS);
@@ -27,7 +47,7 @@ export async function sweep(client: SqlClient, remainingMs: () => number): Promi
     // `clean` last, so a failed user does not skip the next one's collection.
     clean = (await collect(client, userId, more)) && clean;
   }
-  return clean;
+  return (await clearSessions(client, more)) && clean;
 }
 
 export interface SweepEvent {

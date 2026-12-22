@@ -429,7 +429,8 @@ jobs:
             }).catch((e) => { console.error(e); process.exit(1); });
           "
           # The budget is what matters: with no time left a run reads who to collect for and starts
-          # no collection, and with time it collects, or a cleared dataset outlives the notice.
+          # no collection, and with time it collects, or a cleared dataset outlives the notice, and
+          # clears expired sessions. Each delete by its table, or either would answer for both.
           node -e "
             const s = require('./sweep.js');
             if (typeof s.handler !== 'function') throw new Error('handler missing from sweep bundle');
@@ -442,9 +443,11 @@ jobs:
             run(0).then(async (idle) => {
               if (idle.sent.length !== 1) throw new Error('a sweep with no time left sent ' + idle.sent.length + ' statements');
               const timed = await run(60000);
-              if (!timed.sent.some((t) => /^\s*DELETE/.test(t))) throw new Error('a sweep with time left deleted nothing: ' + timed.sent.length);
+              for (const table of ['user_price', 'session']) {
+                if (!timed.sent.some((t) => t.trimStart().startsWith('DELETE FROM ' + table + ' '))) throw new Error('a sweep with time left deleted nothing from ' + table + ': ' + timed.sent.length);
+              }
               if (!timed.clean) throw new Error('a sweep with nothing to collect reported a failure');
-              console.log('sweep bundle loads, starts no collection with no time left, and collects while there is');
+              console.log('sweep bundle loads, starts no collection with no time left, and collects and clears sessions while there is');
             }).catch((e) => { console.error(e); process.exit(1); });
           "
           # CloudFormation waits on this bundle's answer, so one that cannot load holds the archive
