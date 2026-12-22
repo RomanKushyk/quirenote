@@ -731,6 +731,7 @@ describe('the user stacks reach the archive through a read-only role the archive
       'ArchiveRecorderFunction',
       'BackupWakeFunction',
       'DeleteAccountFunction',
+      'MailFunction',
       'MigrateFunction',
       'MutationsFunction',
       'PurgeFunction',
@@ -820,7 +821,7 @@ describe('the user stack holds user data and nothing else', () => {
     expect(idsOfType(user, 'AWS::SQS::Queue')).toEqual([]);
   });
 
-  it('holds the runner, the trigger, the application, the approval, the archive read, its operations and their recorder, the relay, the view, the write, the deletion, two watches, the wake, the rate job, the sweep and the purge', () => {
+  it('holds the runner, the trigger, the application, the approval, the archive read, its operations and their recorder, the relay, the view, the write, the deletion, two watches, the wake, the rate job, the sweep, the purge and the mail', () => {
     expect(handlers(user).sort()).toEqual([
       'applications.handler',
       'approve.handler',
@@ -831,6 +832,7 @@ describe('the user stack holds user data and nothing else', () => {
       'backup-freshness.handler',
       'backup-wake.handler',
       'deletion.handler',
+      'mail.handler',
       'migrate.handler',
       'mutations.handler',
       'pool-usage.handler',
@@ -1741,6 +1743,119 @@ describe('the user stack purges the accounts whose deletion is due, hourly, in b
   });
 });
 
+// THE ONE SENDER of what the app mails (`src/mail.ts`): producers invoke it, and hold no SES grant.
+describe('the user stack mails from one function, in both environments', () => {
+  const GRANTS = ['Resources', 'MailFunction', 'Properties', 'Policies', 0, 'Statement'];
+  const ALARMS = ['MailBounceRateAlarm', 'MailComplaintRateAlarm'];
+
+  it('sends in dev and prod, and watches the account’s reputation in prod alone', () => {
+    for (const id of ['MailFunction', 'MailLogGroup']) {
+      expect([id, user.Resources[id]?.Type]).not.toEqual([id, undefined]);
+      expect([id, user.Resources[id]?.Condition]).toEqual([id, undefined]);
+    }
+    for (const id of ALARMS) expect([id, user.Resources[id]?.Condition]).toEqual([id, 'IsProd']);
+  });
+
+  // EVERY IDENTITY, NOT THE DOMAIN'S ALONE: in the sandbox SES authorises a send against the
+  // recipient's own verified identity too. The From is what the grant narrows by instead.
+  it('may connect to this stack’s cluster and send as support@, and holds no other grant', () => {
+    const statements = inlineStatements(user, 'MailFunction');
+    expect(statements).toHaveLength(2);
+    expect(grantAt(userDoc, GRANTS, 'dsql:DbConnectAdmin')).toEqual({
+      tag: '!GetAtt',
+      value: 'UserCluster.ResourceArn',
+    });
+    const send = statements.findIndex((s) => s.Action === 'ses:SendEmail');
+    expect(statements[send]).toMatchObject({
+      Effect: 'Allow',
+      Condition: { StringEquals: { 'ses:FromAddress': 'support@quirenote.com' } },
+    });
+    expect(Object.keys((statements[send] as { Condition: object }).Condition)).toEqual([
+      'StringEquals',
+    ]);
+    const arn = 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}';
+    expect(userDoc.getIn([...GRANTS, send, 'Resource'])).toHaveProperty('items.length', 2);
+    expect([0, 1].map((i) => intrinsicAt(userDoc, ...GRANTS, send, 'Resource', i))).toEqual([
+      { tag: '!Sub', value: `${arn}:identity/*` },
+      { tag: '!Sub', value: `${arn}:configuration-set/quirenote-mail` },
+    ]);
+  });
+
+  it('is the only resource of either stack that names an SES action', () => {
+    const naming = [...resources(archive), ...resources(user)]
+      .filter(([, r]) => /"ses:[a-z*]/i.test(JSON.stringify(r)))
+      .map(([id]) => id);
+    expect(naming).toEqual(['MailFunction']);
+  });
+
+  it.each(ENVS)(
+    '%s: is capped by a boundary that sends under the same From and no other',
+    (env) => {
+      const { Statement } = JSON.parse(readFileSync(boundaryFile(env), 'utf8')) as {
+        Statement: { Action?: string | string[] }[];
+      };
+      expect(Statement.filter((s) => [s.Action].flat().some((a) => a?.startsWith('ses:')))).toEqual(
+        [
+          {
+            Sid: 'SendMail',
+            Effect: 'Allow',
+            Action: 'ses:SendEmail',
+            Resource: [
+              'arn:aws:ses:eu-north-1:*:identity/*',
+              'arn:aws:ses:eu-north-1:*:configuration-set/quirenote-mail',
+            ],
+            Condition: { StringEquals: { 'ses:FromAddress': 'support@quirenote.com' } },
+          },
+        ],
+      );
+    },
+  );
+
+  it('is told its cluster and its environment’s own origin', () => {
+    expect(intrinsicAt(userDoc, ...envVars('MailFunction'), 'DSQL_ENDPOINT')).toEqual({
+      tag: '!GetAtt',
+      value: 'UserCluster.Endpoint',
+    });
+    const variables = user.Resources.MailFunction?.Properties?.Environment?.Variables;
+    expect(variables?.APP_ORIGIN).toEqual([
+      'IsProd',
+      'https://quirenote.com',
+      'https://dev.quirenote.com',
+    ]);
+  });
+
+  it('keeps its log group thirty days', () => {
+    const group = ['Resources', 'MailLogGroup', 'Properties'];
+    expect(intrinsicAt(userDoc, ...group, 'LogGroupName')).toEqual({
+      tag: '!Sub',
+      value: '/aws/lambda/${MailFunction}',
+    });
+    expect(intrinsicAt(userDoc, ...group, 'RetentionInDays')).toEqual({
+      tag: undefined,
+      value: 30,
+    });
+  });
+
+  // SES puts an account under review at 5% bounces or 0.1% complaints. `ignore`, as its guide says:
+  // the rates are published only as mail goes out, and a gap must not clear a standing one.
+  it.each([
+    ['MailBounceRateAlarm', 'Reputation.BounceRate', 0.05],
+    ['MailComplaintRateAlarm', 'Reputation.ComplaintRate', 0.001],
+  ])('%s fires where SES puts the account under review', (id, metric, threshold) => {
+    const alarm = user.Resources[id]?.Properties;
+    expect(alarm?.Namespace).toBe('AWS/SES');
+    expect(alarm?.MetricName).toBe(metric);
+    expect(alarm?.Dimensions).toBeUndefined();
+    expect(alarm?.Statistic).toBe('Maximum');
+    expect(alarm?.Period).toBe(3600);
+    expect(alarm?.EvaluationPeriods).toBe(1);
+    expect(alarm?.Threshold).toBe(threshold);
+    expect(alarm?.ComparisonOperator).toBe('GreaterThanOrEqualToThreshold');
+    expect(alarm?.TreatMissingData).toBe('ignore');
+    expect(alarm?.AlarmActions).toBeUndefined();
+  });
+});
+
 // `POST /mutations` and `GET /state`: the caller's rows in this stack's cluster, and nothing of the
 // archive; `GET /me` and `GET /me/account` read the caller's own user and its sign-in factors in
 // this stack's pool.
@@ -2321,6 +2436,7 @@ describe('what reaches a role besides its own policies', () => {
       'RateAheadFunction',
       'SweepFunction',
       'PurgeFunction',
+      'MailFunction',
     ]);
     for (const [id, bag] of bags) {
       expect([id, Object.keys(bag).filter((k) => !allowed.has(k))]).toEqual([id, []]);
@@ -3098,11 +3214,13 @@ describe('the account’s alarms are counted against what CloudWatch bills nothi
     ]);
   });
 
-  it('deploys fourteen more from the user stack', () => {
+  it('deploys sixteen more from the user stack', () => {
     expect(idsOfType(user, ALARM).sort()).toEqual([
       'ArchiveReaderRefusedAlarm',
       'BackupFreshnessErrorAlarm',
       'BackupFreshnessSilenceAlarm',
+      'MailBounceRateAlarm',
+      'MailComplaintRateAlarm',
       'PoolUsageErrorAlarm',
       'PoolUsageSilenceAlarm',
       'PoolUsersAlarm',
@@ -3125,9 +3243,9 @@ describe('the account’s alarms are counted against what CloudWatch bills nothi
       }
   });
 
-  it('is ten past the ten, which the Alerting decision takes knowingly', () => {
+  it('is twelve past the ten, which the Alerting decision takes knowingly', () => {
     const deployed = [archive, user].flatMap((t) => idsOfType(t, ALARM));
-    expect(deployed.length - FREE_TIER_ALARMS).toBe(10);
+    expect(deployed.length - FREE_TIER_ALARMS).toBe(12);
   });
 });
 

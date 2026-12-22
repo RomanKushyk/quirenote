@@ -2356,6 +2356,89 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
 
+  # THE ONE SENDER of what the app mails (`src/mail.ts`). A producer invokes it asynchronously, and
+  # Lambda's own two retries are all a failure gets: no queue, since an event can carry the address
+  # of an account just deleted (*Cloud target*).
+  MailFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: dist/
+      Handler: mail.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 256
+      Tracing: Active
+      PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/quirenote-backend-boundary-${Environment}'
+      Timeout: 30
+      Environment:
+        Variables:
+          DSQL_ENDPOINT: !GetAtt UserCluster.Endpoint
+          AWS_REGION_NAME: !Ref AWS::Region
+          NODE_OPTIONS: --enable-source-maps
+          APP_ORIGIN: !If [IsProd, https://quirenote.com, https://dev.quirenote.com]
+      Policies:
+        - Statement:
+            - Sid: ConnectToDsqlAsAdmin
+              Effect: Allow
+              Action: dsql:DbConnectAdmin
+              Resource: !GetAtt UserCluster.ResourceArn
+            # EVERY IDENTITY, NOT THE DOMAIN'S ALONE: in the sandbox SES authorises a send against the
+            # recipient's own verified identity too. The From is what narrows this instead.
+            - Sid: SendMail
+              Effect: Allow
+              Action: ses:SendEmail
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*'
+                - !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/quirenote-mail'
+              Condition:
+                StringEquals:
+                  ses:FromAddress: support@quirenote.com
+
+  MailLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${MailFunction}
+      RetentionInDays: 30
+
+  # THE ACCOUNT'S REPUTATION, dev's mail included: SES keeps one rate for both environments, over a
+  # volume of its own choosing, and pauses the whole account on it. `ignore`, as its guide says: the
+  # rates are published only as mail goes out, and a gap must not clear a standing one.
+  MailBounceRateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: IsProd
+    Properties:
+      AlarmDescription: >-
+        SES counts 5% or more of this account's recent mail as bounced, the rate at which it
+        puts an account under review, and it can pause sending for dev and prod alike. Read
+        the SES console's reputation page, then MailFunction's log groups in both
+        environments for what was sent.
+      Namespace: AWS/SES
+      MetricName: Reputation.BounceRate
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 0.05
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: ignore
+
+  MailComplaintRateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: IsProd
+    Properties:
+      AlarmDescription: >-
+        SES counts 0.1% or more of this account's recent mail as reported for spam, the rate
+        at which it puts an account under review, and it can pause sending for dev and prod
+        alike. At this app's volume one complaint is enough. Read the SES console's
+        reputation page, then MailFunction's log groups in both environments.
+      Namespace: AWS/SES
+      MetricName: Reputation.ComplaintRate
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 0.001
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: ignore
+
 Outputs:
   ClusterIdentifier:
     Value: !GetAtt UserCluster.Identifier

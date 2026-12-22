@@ -67,6 +67,8 @@ const INTRINSICS: readonly (readonly [readonly (string | number)[], string])[] =
   [[...envVars('AuthRelayFunction'), 'BOT_CHECK_BYPASS_PARAMETER'], '!If'],
   [[...envVars('ViewFunction'), 'OPEN_REGISTRATION'], '!If'],
   [[...envVars('MutationsFunction'), 'OPEN_REGISTRATION'], '!If'],
+  // Every link and image a message carries is on it.
+  [[...envVars('MailFunction'), 'APP_ORIGIN'], '!If'],
   [['Outputs', 'AuthDomain', 'Value'], '!If'],
   [['Outputs', 'ApiDomain', 'Value'], '!If'],
 ];
@@ -100,7 +102,7 @@ describe('every conditional in the user stack is an intrinsic and not a list spe
   // long form renders as the object `{'Fn::If': [...]}`, so dropping its key already changes what
   // every arm assertion reads. THE RAW PATHS, not their joined spellings: joined, `['A', 'b.c']`
   // and `['A', 'b', 'c']` read alike.
-  it('carries exactly the thirty-two written here', () => {
+  it('carries exactly the thirty-three written here', () => {
     expect(taggedCollections(user)).toEqual(INTRINSICS);
   });
 

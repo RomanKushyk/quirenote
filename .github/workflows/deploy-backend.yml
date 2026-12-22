@@ -91,7 +91,7 @@ jobs:
           # The derivation identifier from the function vite.config.ts reads, so the Lambdas and the
           # SPA built from one commit read one value; printed quoted, as `--define` takes it.
           id=$(node ../scripts/derivation-id.ts)
-          for entry in capture migrate pre-signup applications approve archive-admin archive-operations archive-recorder auth-relay backup-freshness backup-wake pool-usage rate-ahead sweep archive-reader-grant view mutations deletion purge; do
+          for entry in capture migrate pre-signup applications approve archive-admin archive-operations archive-recorder auth-relay backup-freshness backup-wake pool-usage rate-ahead sweep archive-reader-grant view mutations deletion purge mail; do
             pnpm exec esbuild "src/$entry.ts" \
               --bundle --platform=node --target=node22 --format=cjs \
               --outfile="dist/$entry.js" --sourcemap \
@@ -112,7 +112,7 @@ jobs:
           mkdir -p /tmp/bundle-check
           # HELD TO THE TEMPLATES' HANDLERS BY A TEST, not to the esbuild loop above, because this
           # line is hand-kept: a handler left out of it deploys having never once been loaded.
-          cp infra/dist/capture.js infra/dist/migrate.js infra/dist/pre-signup.js infra/dist/applications.js infra/dist/approve.js infra/dist/archive-admin.js infra/dist/archive-operations.js infra/dist/archive-recorder.js infra/dist/auth-relay.js infra/dist/backup-freshness.js infra/dist/backup-wake.js infra/dist/pool-usage.js infra/dist/rate-ahead.js infra/dist/sweep.js infra/dist/archive-reader-grant.js infra/dist/view.js infra/dist/mutations.js infra/dist/deletion.js infra/dist/purge.js /tmp/bundle-check/
+          cp infra/dist/capture.js infra/dist/migrate.js infra/dist/pre-signup.js infra/dist/applications.js infra/dist/approve.js infra/dist/archive-admin.js infra/dist/archive-operations.js infra/dist/archive-recorder.js infra/dist/auth-relay.js infra/dist/backup-freshness.js infra/dist/backup-wake.js infra/dist/pool-usage.js infra/dist/rate-ahead.js infra/dist/sweep.js infra/dist/archive-reader-grant.js infra/dist/view.js infra/dist/mutations.js infra/dist/deletion.js infra/dist/purge.js infra/dist/mail.js /tmp/bundle-check/
           cp -r infra/dist/migrations /tmp/bundle-check/
           cd /tmp/bundle-check
           # `import.meta.url` is EMPTY in a cjs bundle, so the SQL is found by LAMBDA_TASK_ROOT.
@@ -699,6 +699,28 @@ jobs:
               if (timed.order.indexOf('deleteUser') > timed.order.indexOf('row')) throw new Error('the row went before the identity: ' + timed.order.join());
               console.log('purge bundle loads, starts nothing with no time left, asks for Kyiv’s date, and deletes the identity before the row');
             })().catch((e) => { console.error(e); process.exit(1); });
+          "
+          # The templates are React, bundled here alone: a message has to render in the bundle, both
+          # parts of it, in the account's language and on the origin the function was given.
+          node -e "
+            const m = require('./mail.js');
+            if (typeof m.handler !== 'function') throw new Error('handler missing from mail bundle');
+            const sent = [];
+            const deps = {
+              connect: async () => ({
+                query: async () => ({ rows: [{ email: 'reader@quirenote.com', settings: JSON.stringify({ language: 'en' }) }] }),
+                end: async () => {},
+              }),
+              ses: { sendEmail: async (input) => { sent.push(input); return { MessageId: 'm1' }; } },
+              origin: 'https://dev.quirenote.com',
+            };
+            m.mail(deps, { kind: 'code', userId: 'u1', params: {} }).then(() => {
+              if (sent.length !== 1 || sent[0].Destination.ToAddresses.join() !== 'reader@quirenote.com') throw new Error('not one message to the account: ' + JSON.stringify(sent.map((s) => s.Destination)));
+              const { Subject, Body } = sent[0].Content.Simple;
+              if (Subject.Data !== 'Your verification code') throw new Error('the subject is not the English one: ' + Subject.Data);
+              if (!Body.Html.Data.includes('https://dev.quirenote.com') || !Body.Text.Data.includes('Hello,')) throw new Error('a part of the message is missing');
+              console.log('mail bundle loads, and renders both parts of a message in the account’s language, to its address');
+            }).catch((e) => { console.error(e); process.exit(1); });
           "
 
       # THE SHIPPED DESCRIPTION IS COMPUTED HERE, where `yaml` is installed, and read back in

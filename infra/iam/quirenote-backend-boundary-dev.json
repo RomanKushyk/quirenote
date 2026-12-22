@@ -97,6 +97,20 @@
       }
     },
     {
+      "Sid": "SendMail",
+      "Effect": "Allow",
+      "Action": "ses:SendEmail",
+      "Resource": [
+        "arn:aws:ses:eu-north-1:*:identity/*",
+        "arn:aws:ses:eu-north-1:*:configuration-set/quirenote-mail"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "ses:FromAddress": "support@quirenote.com"
+        }
+      }
+    },
+    {
       "Sid": "InvokeScheduledFunctions",
       "Effect": "Allow",
       "Action": "lambda:InvokeFunction",

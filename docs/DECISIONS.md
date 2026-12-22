@@ -1326,7 +1326,11 @@ the watched value alone — the view function's archive refusals, alarmed on a s
 the grant's revoke and re-grant refuses a connection landing between the two. A JOB THAT PUBLISHES
 NOTHING ADDS NOTHING when a watched value already sees it fail: AWS Backup refuses an Idle DSQL
 cluster, so prod's user cluster is woken by one read-only session before each night's plan, and a
-missed wake that costs a backup shows as that cluster's backup age.
+missed wake that costs a backup shows as that cluster's backup age. SES'S BOUNCE AND COMPLAINT RATES
+ARE TWO WATCHED VALUES, published by SES for the whole account, so production's stack alarms on them
+for dev's mail too, at the rates where SES puts an account under review. Missing data keeps the state
+there, as SES's guide sets it: the rates are published only as mail goes out, and a gap would clear a
+standing one. A mail that fails for good raises nothing; the function's log names it (*Cloud target*).
 `infra/src/stack-split.test.ts` holds the names and the overshoot as a subtraction, after a
 thirteenth alarm passed every gate.
 **Why.** An alarm that cannot deliver is worse than none: it turns an unmonitored system into one
@@ -1596,6 +1600,16 @@ depends on nothing in dev, as AWS's guidance on environments and NIST SP 800-53 
 apart. A run repeated writes nothing its first wrote, the capture's writes being idempotent by their
 key, and is recorded as a run of its own. The recorder connects as admin, as every function of this
 stack that reaches its cluster does.
+WHAT THE APP MAILS GOES THROUGH ONE FUNCTION, `infra/src/mail.ts`, in both environments, the only
+holder of `ses:SendEmail`. A producer calls `notify`, one asynchronous invoke whose failure is logged
+and never changes the producer's answer. The event names the message and the account's id, and the
+function reads the address and the language off the account's row; an event carries both itself only
+where the row is already gone. The origin every link is on is the function's own, never the event's.
+A failed send throws, so Lambda tries it twice more, and then it is a log line naming the message and
+the account by its id: SES's own message quotes the address, so only the error's name is kept.
+Lambda can deliver an event twice, so a notice can too. ITS GRANT NAMES EVERY IDENTITY OF THE ACCOUNT
+AND ONE FROM: in the sandbox SES authorises a send against the recipient's verified identity as well
+as the domain's, so a grant on the domain alone is refused, and `ses:FromAddress` is what narrows it.
 THE CLIENT BUILDS THE OPS in `src/lib/writes.ts`, which the repository calls. A repository write is
 a list of ops sent as one request under the strong tag `/view` or the last write gave, one write
 at a time, so a tab is never refused against its own tag, and a read of the view sent before one of
@@ -1914,7 +1928,10 @@ functions: a new SDK and replay determinism for a few runs a year. · Lambda des
 capture: configured on the archive's function, one for every environment. · An EventBridge rule on
 an execution's status as the recorder: its events are delivered on a best-effort basis. · A
 `timed_out` state beside `failed`: no caller would branch on it, and AIP-216 adds only states useful
-to a caller. · An `Idempotency-Key` on a start: it would fold two deliberate runs into one record.
+to a caller. · A dead-letter queue or an on-failure destination behind the mail function, as AWS's Serverless Lens
+asks: it stores the whole event, so the address of an account just deleted would outlive it there.
+· A shorter event age on it: Lambda's own bounds already end the retries, and the deploy roles would
+need a grant to set another. · An `Idempotency-Key` on a start: it would fold two deliberate runs into one record.
 
 ## API shape
 **Decision.** No version in the path: every route is `/<resource>…`, its segments in kebab-case.
