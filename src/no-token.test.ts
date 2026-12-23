@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// The page holds no Cognito token and sends none (*Auth model*): the relay keeps them, and what the
+// The page holds no Cognito token and sends none (*Auth model*): the relay hands it none, and what the
 // browser carries to the API is the session's cookie, the header no other site can add and the
 // account this tab shows. Proved twice: by the requests the app really makes, signing in with a
-// relay whose body still carries tokens, and by a census of `src/` for the two words a token takes
+// relay whose body carries tokens all the same, and by a census of `src/` for the two words a token takes
 // to be held or sent. This file alone may name them.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -55,8 +55,8 @@ function stripTs(source: string, file: string): string {
   return out + source.slice(at);
 }
 
-// What the relay's sign-in answer carries today, spelt as it is on the wire: an ID token whose
-// payload names the seed's account, and the other two the relay holds. Each ends in a mark no other
+// What a sign-in's answer must never carry, spelt as Cognito does: an ID token whose payload names the
+// seed's account, and the other two. Each ends in a mark no other
 // request could carry, so a copy of it anywhere in a request is found.
 const base64url = (json: object) => Buffer.from(JSON.stringify(json)).toString('base64url');
 const SIGNATURE = 'sig-9d2f41c7b0a3';

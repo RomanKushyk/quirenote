@@ -186,16 +186,67 @@ describe('what the table holds of a sign-in', () => {
 describe('reading a session', () => {
   const at = (ms: number) => NOW + ms;
 
-  it('answers the account of a live session', async () => {
+  it('answers the account of a live session, its pool username and the access token it holds', async () => {
     const id = await openSession(cluster, { ...WHO, google: true }, NOW);
 
     expect(await readSession(cluster, id, at(1_000))).toEqual({
       userId: ALICE,
       email: ALICE_EMAIL,
+      username: 'alice-username',
       google: true,
       authenticatedAt: AUTH_TIME,
+      accessToken: ACCESS_TOKEN,
     });
   });
+
+  it('answers each session its own username and token, whatever else the table holds', async () => {
+    const bob = { ...WHO, userId: BOB, email: BOB_EMAIL, username: 'bob-username' };
+    const [a, b] = [
+      await openSession(cluster, WHO, NOW),
+      await openSession(cluster, { ...bob, accessToken: 'another.access.token' }, NOW),
+    ];
+
+    expect(await readSession(cluster, a, NOW)).toMatchObject({
+      username: 'alice-username',
+      accessToken: ACCESS_TOKEN,
+    });
+    expect(await readSession(cluster, b, NOW)).toMatchObject({
+      username: 'bob-username',
+      accessToken: 'another.access.token',
+    });
+  });
+
+  // A VALUE THE ID'S KEY DOES NOT OPEN IS NO TOKEN, and costs the session nothing else: the caller
+  // answers a new sign-in is needed, and the session goes on.
+  const UNOPENABLE: [string, (stored: string) => string][] = [
+    ['text that was never sealed', () => 'not-a-sealed-value'],
+    ['the token itself, unsealed', () => ACCESS_TOKEN],
+    ['a value sealed under another session’s key', () => seal(randomBytes(32), ACCESS_TOKEN)],
+    [
+      'a sealed value with one character changed',
+      (stored) => stored.slice(0, 20) + (stored[20] === 'A' ? 'B' : 'A') + stored.slice(21),
+    ],
+    ['a sealed value cut short', (stored) => stored.slice(0, 20)],
+  ];
+  for (const [what, spoil] of UNOPENABLE) {
+    it(`answers the rest of a live session, and no token, for ${what}`, async () => {
+      const id = await openSession(cluster, { ...WHO, google: true }, NOW);
+      const [{ access_token: stored }] = await rows();
+      await db.query('UPDATE "session" SET access_token = $1', [spoil(stored)]);
+
+      const read = await readSession(cluster, id, at(1_000));
+
+      expect(read).toMatchObject({ username: 'alice-username' });
+      expect(read).toEqual({
+        userId: ALICE,
+        email: ALICE_EMAIL,
+        username: 'alice-username',
+        google: true,
+        authenticatedAt: AUTH_TIME,
+        accessToken: undefined,
+      });
+    });
+  }
 
   it('is live a millisecond inside two hours idle, and over at two hours', async () => {
     const id = await openSession(cluster, WHO, NOW);
@@ -405,9 +456,8 @@ describe('a write the cluster refuses', () => {
   });
 });
 
-// AES-256-GCM under a key the caller gives: the relay seals the access token cookie under one drawn
-// from its client secret, and a session its own under one drawn from its id (NIST SP 800-38D §8.2.2:
-// a fresh random 96-bit nonce for every seal).
+// AES-256-GCM under a key the caller gives, a session's drawn from its id (NIST SP 800-38D §8.2.2: a
+// fresh random 96-bit nonce for every seal).
 describe('sealing a value under a key', () => {
   const KEY = randomBytes(32);
   const TEXT = 'a.token.that-cognito-takes';

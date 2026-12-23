@@ -1,8 +1,7 @@
-// The relay is the only way a browser gets a token, and the only holder of the client secret. What
-// these tests pin is where each token goes — the refresh token into an HttpOnly cookie and nowhere
-// else, the access token sealed into one only the relay can open — and what a request must carry
-// to be answered at all.
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+// The relay is the only way a browser opens a session, and the only holder of the client secret. What
+// these tests pin is that no token reaches the browser, only the session's id in an HttpOnly cookie,
+// and what a request must carry to be answered at all.
+import { createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,7 +14,6 @@ import {
   PASSKEY_COMPLETE_ROUTE,
   PASSKEY_LIST_ROUTE,
   PASSKEY_START_ROUTE,
-  REFRESH_ROUTE,
   RESPOND_ROUTE,
   RESPONSES,
   SESSION_ROUTE,
@@ -33,7 +31,8 @@ import { BYPASS_HEADER, type Verify, type Verdict, withBypass } from './bot-chec
 import type { ApiEvent, ApiResult } from './http';
 import type { SqlClient } from './migrate';
 import { proveRouteContract, recorder } from './route-contract';
-import { endSessionsOf } from './session';
+import { seal } from './sealed';
+import { accessKeyOf, endSessionsOf } from './session';
 
 const { observed, record } = recorder(START_ROUTE);
 
@@ -87,10 +86,6 @@ const GOOGLE_ACCESS = jwt({
   username: GOOGLE_USERNAME,
 });
 const REFRESH = 'refresh.token.jwe';
-const ROTATED = 'rotated.refresh.token.jwe';
-/** A family's original, from a sign-in before this request: never `REFRESH`, so a test can tell
- *  which of the two was revoked. */
-const ORIGIN = 'origin.refresh.token.jwe';
 /** The managed-login domain, where Cognito's OAuth endpoints live. */
 const DOMAIN = 'auth.example.test';
 const CALLBACK = 'https://app.example.test/auth/callback';
@@ -110,38 +105,12 @@ const hashOf = (secret: string, username: string) =>
 // THE NAME IS WRITTEN OUT, not imported: `__Host-Http-` is the criterion, and a constant renamed in
 // the module would carry an import along with it.
 const ATTRIBUTES = 'Path=/; Secure; HttpOnly; SameSite=Strict';
-const kept = (token: string) => `__Host-Http-refresh=${token}; Max-Age=7200; ${ATTRIBUTES}`;
-/** The family's original: its whole lifetime, set once at sign-in (*Auth model*). */
-const origin = (token: string) => `__Host-Http-origin=${token}; Max-Age=86400; ${ATTRIBUTES}`;
-/** THE ACCESS TOKEN, SEALED: base64url, which a JWT's dots are not, for as long as the token lives.
- *  RFC 10017 §6.1.3.2 — a BFF's cookie holding an access token "SHOULD" be encrypted. */
-const sealedFor = (seconds: number) =>
-  expect.stringMatching(
-    new RegExp(`^__Host-Http-access=[A-Za-z0-9_-]+; Max-Age=${seconds}; ${ATTRIBUTES}$`),
-  );
-const sealed = sealedFor(3600);
 /** THE SESSION COOKIE: 43 base64url characters, as 32 random bytes give, for the 24 hours a session
  *  lives. It holds the one secret the table does not (*Auth model*). */
 const started = expect.stringMatching(
   new RegExp(`^__Host-Http-session=[A-Za-z0-9_-]{43}; Max-Age=86400; ${ATTRIBUTES}$`),
 );
-/** What a completed sign-in sets, the session cookie after the token cookies. */
-const SIGNED_IN_COOKIES = [kept(REFRESH), origin(REFRESH), sealed, started];
-const CLEARED = `__Host-Http-refresh=; Max-Age=0; ${ATTRIBUTES}`;
-const ACCESS_CLEARED = `__Host-Http-access=; Max-Age=0; ${ATTRIBUTES}`;
 const SESSION_CLEARED = `__Host-Http-session=; Max-Age=0; ${ATTRIBUTES}`;
-/** What a refresh with no refresh cookie clears: that cookie and the access token sealed beside it.
- *  It ends no session, so the session's cookie is left as it is. */
-const ENDED = [CLEARED, ACCESS_CLEARED];
-/** A session that ended here: a refresh Cognito refuses, or sign-out everywhere's word that it was
- *  over. The row it held ends with it, and its cookie is cleared last. */
-const ENDED_HERE = [...ENDED, SESSION_CLEARED];
-const FORGOTTEN = [
-  CLEARED,
-  `__Host-Http-origin=; Max-Age=0; ${ATTRIBUTES}`,
-  ACCESS_CLEARED,
-  SESSION_CLEARED,
-];
 /** The Google flow's state and verifier: fifteen minutes, as Auth.js keeps its pair. */
 const flow = (state: string, verifier: string, account?: string) =>
   `__Host-Http-google=${state}.${verifier}${account === undefined ? '' : `.${account}`}; Max-Age=900; ${ATTRIBUTES}`;
@@ -159,34 +128,17 @@ const post = (
   ...(body === undefined ? {} : { body: JSON.stringify(body), isBase64Encoded: false }),
 });
 
-type Jar = {
-  refresh?: string;
-  origin?: string;
-  google?: string;
-  access?: string;
-  session?: string;
-};
+type Jar = { google?: string; session?: string };
 
-/** What a browser sends, the original FIRST where there is one: a cookie is found by its name,
- *  never by its place. */
+/** What a browser sends, another cookie first: one is found by its name, never by its place. */
 const cookiesOf = (jar: Jar) => [
-  ...(jar.origin === undefined ? [] : [`__Host-Http-origin=${jar.origin}`]),
   'theme=dark',
-  ...(jar.refresh === undefined ? [] : [`__Host-Http-refresh=${jar.refresh}`]),
   ...(jar.google === undefined ? [] : [`__Host-Http-google=${jar.google}`]),
-  ...(jar.access === undefined ? [] : [`__Host-Http-access=${jar.access}`]),
   ...(jar.session === undefined ? [] : [`__Host-Http-session=${jar.session}`]),
 ];
 
-/** The id a browser's live session has, which the default store (`withLiveSession`) answers for. */
+/** The id a browser's live session has, whose token the default store (`withLiveSession`) holds. */
 const BROWSER_SESSION = 'B'.repeat(43);
-
-/** A REFRESH IS MADE BY A BROWSER WITH A SESSION, and asks for it before Cognito: unless a jar says
- *  otherwise, this one carries the live session's cookie. A test about no session names `undefined`. */
-const carrying = (routeKey: string, jar: Jar = { refresh: REFRESH }): ApiEvent => ({
-  ...post(routeKey),
-  cookies: cookiesOf(routeKey === REFRESH_ROUTE ? { session: BROWSER_SESSION, ...jar } : jar),
-});
 
 const refusal = (name: string, message = name) => Object.assign(new Error(message), { name });
 
@@ -264,23 +216,6 @@ const cognito = (
       log('respondToAuthChallenge', input);
       return script.respondToAuthChallenge ? script.respondToAuthChallenge(input) : SIGNED_IN;
     },
-    getTokensFromRefreshToken: async (input) => {
-      log('getTokensFromRefreshToken', input);
-      return script.getTokensFromRefreshToken
-        ? script.getTokensFromRefreshToken(input)
-        : {
-            AuthenticationResult: {
-              IdToken: ID,
-              AccessToken: ACCESS,
-              RefreshToken: ROTATED,
-              ExpiresIn: 3600,
-            },
-          };
-    },
-    revokeToken: async (input) => {
-      log('revokeToken', input);
-      return script.revokeToken ? script.revokeToken(input) : {};
-    },
     redeemCode: async (input) => {
       log('redeemCode', input);
       return script.redeemCode
@@ -322,7 +257,7 @@ const cognito = (
   return { idp, calls, of };
 };
 
-/** Every answer this file is given, for the criterion at its end: none carries the access token. */
+/** Every answer this file is given, for the criterion at its end: none carries a token. */
 const answered: ApiResult[] = [];
 const seen = (event: ApiEvent, result: ApiResult) => {
   answered.push(result);
@@ -341,40 +276,32 @@ type Open = () => Promise<
   }
 >;
 
-/** A store that holds nothing and answers nothing: a sign-in through it writes into the void, and no
- *  session it is asked for exists. */
-const nowhere: Open = async () => ({
-  query: async () => ({ rows: [] }),
-  end: async () => undefined,
-  on: () => undefined,
-});
-
-/** What a live session reads as: the row `readSession` asks for. */
-const LIVE_ROW = {
-  user_id: ACCOUNT,
-  email: EMAIL,
-  google: false,
-  authenticated_at: new Date(AUTH_TIME * 1000),
+/** A store holding the browser's live session, its token sealed under that session's id as
+ *  `openSession` seals it, and nothing else. */
+const withLiveSession = (token = ACCESS): Open => {
+  const row = {
+    user_id: ACCOUNT,
+    email: EMAIL,
+    username: ACCOUNT,
+    google: false,
+    authenticated_at: new Date(AUTH_TIME * 1000),
+    access_token: seal(accessKeyOf(BROWSER_SESSION), token),
+  };
+  return async () => ({
+    query: async <R>(text: string) => ({
+      rows: (/^\s*SELECT\b/i.test(text) && /\bauthenticated_at\b/.test(text) ? [row] : []) as R[],
+    }),
+    end: async () => undefined,
+    on: () => undefined,
+  });
 };
-
-/** A store holding one live session, answered whichever id is asked for, and nothing else: the
- *  default, because a refresh asks for the session it was made in before it asks Cognito anything. */
-const withLiveSession: Open = async () => ({
-  query: async <R>(text: string) => ({
-    rows: (/^\s*SELECT\b/i.test(text) && /\bauthenticated_at\b/.test(text)
-      ? [LIVE_ROW]
-      : []) as R[],
-  }),
-  end: async () => undefined,
-  on: () => undefined,
-});
 
 /** One execution environment: a relay whose secret cache survives between the calls it answers. */
 const environment = (
   idp: IdentityClient,
   now?: () => number,
   verify: Verify = PASSES,
-  open: Open = withLiveSession,
+  open: Open = withLiveSession(),
 ) => {
   const relay = createRelay(idp, verify, open, now);
   return async (event: ApiEvent): Promise<ApiResult> => seen(event, await relay(event));
@@ -389,24 +316,17 @@ const SIGN_IN = post(RESPOND_ROUTE, {
   session: SESSION,
   responses: { USERNAME: EMAIL, CREDENTIAL: '{}' },
 });
-/** The sealed access token an answer set, as the browser will send it back. */
-const accessIn = (res: ApiResult) =>
-  /^__Host-Http-access=([^;]+);/.exec(
-    res.cookies?.find((cookie) => cookie.startsWith('__Host-Http-access=')) ?? '',
-  )?.[1];
-/** What a browser signed in through this relay holds: only a sign-in there can seal the token. */
-const holding = async (relay: (event: ApiEvent) => Promise<ApiResult>) => {
-  const access = accessIn(await settingUpWith(() => relay(SIGN_IN)));
-  if (access === undefined) throw new Error('the sign-in sealed no access token');
-  return access;
-};
-/** A passkey call, naming the account its tab shows, with the cookies a browser holds: the live
- *  session's among them, as a refresh carries it, unless the jar says otherwise. */
+/** The account a tab shows, which a passkey call and sign-out everywhere name. */
 const ASKED = { sub: ACCOUNT };
-const asking = (route: string, jar: Jar, body: unknown = ASKED): ApiEvent => ({
+/** A request that carries the session's cookie and no other of the relay's. */
+const bySession = (route: string, session: string | undefined, body?: unknown): ApiEvent => ({
   ...post(route, body),
-  cookies: cookiesOf(route.includes('/auth/passkey/') ? { session: BROWSER_SESSION, ...jar } : jar),
+  cookies: cookiesOf({ session }),
 });
+
+/** Such a call, from the browser whose live session the default store holds. */
+const asking = (route: string, body: unknown = ASKED): ApiEvent =>
+  bySession(route, BROWSER_SESSION, body);
 
 beforeEach(() => {
   vi.stubEnv('USER_POOL_ID', POOL);
@@ -420,7 +340,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('a sign-in leaves the refresh token in the cookie and nowhere else', () => {
+describe('a sign-in is answered by its challenges, then by the session it opened', () => {
   it('starts a passkey sign-in with the hash of the secret, and hands back the challenge', async () => {
     const { idp, of } = cognito();
     const res = await environment(idp)(
@@ -447,9 +367,7 @@ describe('a sign-in leaves the refresh token in the cookie and nowhere else', ()
     ]);
   });
 
-  // THE SAME TOKEN TWICE: the live one, which every refresh replaces, and the family's original,
-  // which revoked ends every branch the family grows.
-  it('finishes it with the tokens in the body and the refresh token in both cookies', async () => {
+  it('finishes it with the session’s cookie and no token', async () => {
     const { idp, of } = cognito();
     const res = await environment(idp)(
       post(RESPOND_ROUTE, {
@@ -459,11 +377,9 @@ describe('a sign-in leaves the refresh token in the cookie and nowhere else', ()
       }),
     );
     expect(res.statusCode).toBe(200);
-    expect(bodyOf(res)).toEqual({ idToken: ID, expiresIn: 3600 });
-    expect(res.cookies).toEqual(SIGNED_IN_COOKIES);
+    expect(bodyOf(res)).toEqual({ status: 'signed_in' });
+    expect(res.cookies).toEqual([started]);
     expect(res.headers['cache-control']).toBe('no-store');
-    expect(res.body).not.toContain(REFRESH);
-    expect(JSON.stringify(res.headers)).not.toContain(REFRESH);
     expect(of('respondToAuthChallenge')).toEqual([
       {
         ClientId: CLIENT,
@@ -480,7 +396,7 @@ describe('a sign-in leaves the refresh token in the cookie and nowhere else', ()
 
   // THE HASH IS OVER THE USERNAME THE SAME REQUEST CARRIES: inside an SRP challenge that is the
   // pool username Cognito handed out as `USER_ID_FOR_SRP`, not the address the sign-in began with.
-  it('runs an SRP sign-in through a first-password change to the tokens', async () => {
+  it('runs an SRP sign-in through a first-password change to the session', async () => {
     const { idp, of } = cognito({
       initiateAuth: async () => VERIFIER_CHALLENGE,
       respondToAuthChallenge: async (input) =>
@@ -489,7 +405,7 @@ describe('a sign-in leaves the refresh token in the cookie and nowhere else', ()
           : SIGNED_IN,
     });
     const relay = environment(idp);
-    const started = await relay(
+    const offered = await relay(
       post(START_ROUTE, {
         USERNAME: EMAIL,
         PREFERRED_CHALLENGE: 'PASSWORD_SRP',
@@ -497,7 +413,7 @@ describe('a sign-in leaves the refresh token in the cookie and nowhere else', ()
         botCheck: BOT_CHECK,
       }),
     );
-    expect(bodyOf(started)).toEqual({
+    expect(bodyOf(offered)).toEqual({
       challenge: 'PASSWORD_VERIFIER',
       session: SESSION,
       parameters: VERIFIER_CHALLENGE.ChallengeParameters,
@@ -526,7 +442,7 @@ describe('a sign-in leaves the refresh token in the cookie and nowhere else', ()
         responses: { USERNAME: SUB, NEW_PASSWORD: 'a new password' },
       }),
     );
-    expect(changed.cookies).toEqual(SIGNED_IN_COOKIES);
+    expect(changed.cookies).toEqual([started]);
     expect(of('initiateAuth')[0].AuthParameters).toEqual({
       USERNAME: EMAIL,
       PREFERRED_CHALLENGE: 'PASSWORD_SRP',
@@ -758,250 +674,22 @@ describe('a start is verified by the bot check before Cognito is asked', () => {
   });
 });
 
-// COGNITO HAS NO INACTIVITY EXPIRY: a family whose refresh cookie idled out can still be live, and
-// then its original is still in the browser, for the next sign-in there to end.
-describe('a sign-in revokes every token the browser still carries', () => {
-  const answer = {
-    challenge: 'WEB_AUTHN',
-    session: SESSION,
-    responses: { USERNAME: EMAIL, CREDENTIAL: '{}' },
-  };
-  const signingIn = (jar: Jar): ApiEvent => ({
-    ...post(RESPOND_ROUTE, answer),
-    cookies: cookiesOf(jar),
-  });
-  const earlier = signingIn({ refresh: ROTATED, origin: ORIGIN });
-
-  // THE TWO COOKIES CAN BELONG TO TWO FAMILIES — a refresh answering after a sign-in overwrites
-  // one — and Cognito revokes a family, never the browser.
-  it('revokes the earlier original and refresh token once Cognito has signed in, then sets both cookies', async () => {
-    const { idp, calls } = cognito();
-    const res = await environment(idp)(earlier);
-    expect([res.statusCode, res.cookies]).toEqual([200, SIGNED_IN_COOKIES]);
-    // The check of the new token is the sign-in's own and is held to its own tests below.
-    expect(calls.filter((c) => c.op !== 'describeUserPoolClient' && c.op !== 'getUser')).toEqual([
-      expect.objectContaining({ op: 'respondToAuthChallenge' }),
-      { op: 'revokeToken', input: { Token: ORIGIN, ClientId: CLIENT, ClientSecret: SECRET } },
-      { op: 'revokeToken', input: { Token: ROTATED, ClientId: CLIENT, ClientSecret: SECRET } },
-    ]);
-  });
-
-  // A SESSION FROM BEFORE THE ORIGINAL'S COOKIE carries its refresh token alone.
-  it('revokes the refresh token a browser carries alone', async () => {
-    const { idp, of } = cognito();
-    const res = await environment(idp)(signingIn({ refresh: ROTATED }));
-    expect([res.statusCode, res.cookies]).toEqual([200, SIGNED_IN_COOKIES]);
-    expect(of('revokeToken').map((input) => input.Token)).toEqual([ROTATED]);
-  });
-
-  it('revokes a token both cookies hold once', async () => {
-    const { idp, of } = cognito();
-    await environment(idp)(signingIn({ refresh: ORIGIN, origin: ORIGIN }));
-    expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN]);
-  });
-
-  // THE OLD FAMILY IS CAPPED BY ITS OWN LIFETIME, so a revocation that errors costs no sign-in.
-  for (const [which, failing] of [
-    ['the original', ORIGIN],
-    ['the refresh token', ROTATED],
-  ]) {
-    it(`completes the sign-in when revoking ${which} fails, and still revokes the other`, async () => {
-      const { idp, of } = cognito({
-        revokeToken: async (input) => {
-          if (input.Token === failing) throw refusal('TooManyRequestsException');
-          return {};
-        },
-      });
-      const res = await environment(idp)(earlier);
-      expect([res.statusCode, res.cookies]).toEqual([200, SIGNED_IN_COOKIES]);
-      expect(bodyOf(res)).toEqual({ idToken: ID, expiresIn: 3600 });
-      expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN, ROTATED]);
-      expect(console.error).toHaveBeenCalledTimes(1);
-    });
-  }
-
-  // ONLY A SIGN-IN THAT HAPPENED ENDS THE OLD ONE: a step on the way, a refusal or a failure
-  // leaves the browser signed in as it was.
-  const unfinished: [string, Partial<IdentityClient>][] = [
-    [
-      'a challenge still to answer',
-      {
-        respondToAuthChallenge: async () => ({
-          ChallengeName: 'NEW_PASSWORD_REQUIRED',
-          Session: SESSION,
-          ChallengeParameters: {},
-        }),
-      },
-    ],
-    [
-      'a refusal',
-      {
-        respondToAuthChallenge: async () => {
-          throw refusal('NotAuthorizedException');
-        },
-      },
-    ],
-    [
-      'tokens missing what a session needs',
-      { respondToAuthChallenge: async () => ({ AuthenticationResult: { IdToken: ID } }) },
-    ],
-  ];
-  for (const [what, script] of unfinished) {
-    it(`revokes nothing on ${what}`, async () => {
-      const { idp, of } = cognito(script);
-      const res = await environment(idp)(earlier);
-      expect(res.cookies).toBeUndefined();
-      expect(of('revokeToken')).toEqual([]);
-    });
-  }
-});
-
-describe('the cookies', () => {
-  const signIn = post(RESPOND_ROUTE, {
-    challenge: 'WEB_AUTHN',
-    session: SESSION,
-    responses: { USERNAME: EMAIL, CREDENTIAL: '{}' },
-  });
-
+describe('the session’s cookie', () => {
   // RFC 10017 §6.1.3.2: Secure and HttpOnly are MUST; SameSite=Strict, `Path=/`, no `Domain` and
-  // the `__Host-Http-` prefix are SHOULD. `Max-Age` is the idle half of the session (*Auth model*).
+  // the `__Host-Http-` prefix are SHOULD. `Max-Age` is the session's day (*Auth model*).
   it('is __Host-Http-, Secure, HttpOnly, SameSite=Strict, Path=/, with no Domain', async () => {
-    const res = await environment(cognito().idp)(carrying(REFRESH_ROUTE));
+    const res = await environment(cognito().idp)(SIGN_IN);
     expect(res.cookies).toEqual([
-      '__Host-Http-refresh=rotated.refresh.token.jwe; Max-Age=7200; Path=/; Secure; HttpOnly; SameSite=Strict',
       expect.stringMatching(
-        /^__Host-Http-access=[A-Za-z0-9_-]+; Max-Age=3600; Path=\/; Secure; HttpOnly; SameSite=Strict$/,
+        /^__Host-Http-session=[A-Za-z0-9_-]{43}; Max-Age=86400; Path=\/; Secure; HttpOnly; SameSite=Strict$/,
       ),
     ]);
     for (const cookie of res.cookies ?? []) expect(cookie).not.toMatch(/domain/i);
   });
 
-  // NO LIFETIME, NO COOKIE: the app reads a pair without one as no answer, and the sealed token
-  // would have no `Max-Age` to be given.
-  it('answers tokens that carry no lifetime as a failure', async () => {
-    const { idp } = cognito({
-      getTokensFromRefreshToken: async () => ({
-        AuthenticationResult: { IdToken: ID, AccessToken: ACCESS, RefreshToken: ROTATED },
-      }),
-    });
-    const res = await environment(idp)(carrying(REFRESH_ROUTE));
-    expect([res.statusCode, res.cookies]).toEqual([500, undefined]);
-  });
-
-  // THE SEALED TOKEN LIVES AS LONG AS THE TOKEN: past it, nothing in the cookie could be spent.
-  it('keeps the sealed access token for as long as Cognito says the token lives', async () => {
-    const { idp } = cognito({
-      getTokensFromRefreshToken: async () => ({
-        AuthenticationResult: { IdToken: ID, AccessToken: ACCESS, ExpiresIn: 1800 },
-      }),
-    });
-    const res = await environment(idp)(carrying(REFRESH_ROUTE));
-    expect(res.cookies).toEqual([kept(REFRESH), sealedFor(1800)]);
-  });
-
-  // THE SAME RULES FOR THE ORIGINAL, and `Max-Age` is the family's lifetime: no rotated token
-  // outlives its original (AWS).
-  it('holds the same token as the family’s original after a sign-in, for the family’s life', async () => {
-    const res = await environment(cognito().idp)(signIn);
-    expect(res.cookies).toEqual([
-      '__Host-Http-refresh=refresh.token.jwe; Max-Age=7200; Path=/; Secure; HttpOnly; SameSite=Strict',
-      '__Host-Http-origin=refresh.token.jwe; Max-Age=86400; Path=/; Secure; HttpOnly; SameSite=Strict',
-      sealed,
-      started,
-    ]);
-    for (const cookie of res.cookies ?? []) expect(cookie).not.toMatch(/domain/i);
-  });
-
-  // SET ONCE, NEVER MOVED: re-set by a refresh, the original would outlive its family.
-  it('never re-sets the original on a refresh', async () => {
-    const { idp, of } = cognito();
-    const res = await environment(idp)(
-      carrying(REFRESH_ROUTE, { refresh: REFRESH, origin: ORIGIN }),
-    );
-    expect(res.cookies).toEqual([kept(ROTATED), sealed]);
-    expect(of('getTokensFromRefreshToken').map((input) => input.RefreshToken)).toEqual([REFRESH]);
-  });
-
   it('is never sent as a header, where payload 2.0 would not repeat it', async () => {
-    for (const event of [carrying(REFRESH_ROUTE), signIn]) {
-      const res = await environment(cognito().idp)(event);
-      expect(Object.keys(res.headers)).not.toContain('set-cookie');
-    }
-  });
-});
-
-// RFC 10017 §6.1.3.2: a BFF's cookie holding an access token "SHOULD" be encrypted, so a copied
-// cookie store holds no token Cognito takes. Script never sees it: HttpOnly, and in no body.
-describe('the access token is sealed into a cookie only the relay can open', () => {
-  it('seals it at every sign-in, so the cookie holds no token', async () => {
-    const relay = environment(cognito().idp);
-    const [a, b] = [await holding(relay), await holding(relay)];
-    expect(a).toMatch(/^[A-Za-z0-9_-]+$/);
-    expect(a).not.toContain(ACCESS);
-    expect(Buffer.from(a, 'base64url').toString('latin1')).not.toContain(ACCESS);
-    // A NEW NONCE EVERY TIME, which GCM requires of one key (NIST SP 800-38D §8).
-    expect(a).not.toBe(b);
-  });
-
-  // LAMBDA SCALES OUT: the next request may land in another environment, which read the same secret.
-  it('opens in another environment that read the same secret', async () => {
-    const access = await holding(environment(cognito().idp));
-    const { idp, of } = cognito();
-    const res = await environment(idp)(asking(PASSKEY_LIST_ROUTE, { access }));
-    expect(res.statusCode).toBe(200);
-    expect(of('listWebAuthnCredentials')).toEqual([{ AccessToken: ACCESS, MaxResults: 20 }]);
-  });
-
-  // A SECRET ROTATED IN PLACE leaves environments holding different ones, and Cognito refuses
-  // neither while both are active: one that cannot open a cookie reads the secret again.
-  it('opens a token sealed under a secret this environment has not read yet', async () => {
-    const access = await holding(environment(cognito({}, [ROTATED_SECRET]).idp));
-    const { idp, of } = cognito({}, [SECRET, ROTATED_SECRET]);
-    const relay = environment(idp);
-    await relay(
-      post(START_ROUTE, { USERNAME: EMAIL, PREFERRED_CHALLENGE: 'WEB_AUTHN', botCheck: BOT_CHECK }),
-    );
-    const res = await relay(asking(PASSKEY_LIST_ROUTE, { access }));
-    expect(res.statusCode).toBe(200);
-    expect(of('describeUserPoolClient')).toHaveLength(2);
-  });
-
-  // THE FLAG FIRST: its five-minute re-read may bring a rotated secret, and a refresh sealed under
-  // the one it replaced would open nowhere that holds the new one, this environment included.
-  it('seals a refresh under the secret it holds once the providers are read again', async () => {
-    let clock = 0;
-    const relay = environment(cognito({}, [SECRET, ROTATED_SECRET]).idp, () => clock);
-    await relay(carrying(REFRESH_ROUTE));
-    clock += 300_000;
-    const access = accessIn(await relay(carrying(REFRESH_ROUTE)));
-    const { idp, of } = cognito({}, [ROTATED_SECRET]);
-    expect((await environment(idp)(asking(PASSKEY_LIST_ROUTE, { access }))).statusCode).toBe(200);
-    expect(of('describeUserPoolClient')).toHaveLength(1);
-  });
-
-  // A RE-READ THAT FAILS IS NOT KEPT, or one throttle would leave the environment with no secret.
-  it('refuses a cookie it cannot open when the re-read fails, and keeps the secret it read', async () => {
-    const { idp } = cognito({}, [SECRET, refusal('TooManyRequestsException')]);
-    const relay = environment(idp);
-    const access = await holding(relay);
-    expect((await relay(asking(PASSKEY_LIST_ROUTE, { access: 'A'.repeat(60) }))).statusCode).toBe(
-      401,
-    );
-    expect((await relay(asking(PASSKEY_LIST_ROUTE, { access }))).statusCode).toBe(200);
-  });
-
-  // `UserPoolClientRead` allows five a second per pool, so junk cookies cost one read in five minutes.
-  it('reads the secret again for a cookie it cannot open at most once every five minutes', async () => {
-    let clock = 0;
-    const { idp, of } = cognito();
-    const relay = environment(idp, () => clock);
-    const junk = asking(PASSKEY_LIST_ROUTE, { access: 'A'.repeat(60) });
-    expect((await relay(junk)).statusCode).toBe(401);
-    expect((await relay(junk)).statusCode).toBe(401);
-    expect(of('describeUserPoolClient')).toHaveLength(2);
-    clock += 300_000;
-    await relay(junk);
-    expect(of('describeUserPoolClient')).toHaveLength(3);
+    const res = await environment(cognito().idp)(SIGN_IN);
+    expect(Object.keys(res.headers)).not.toContain('set-cookie');
   });
 });
 
@@ -1163,7 +851,7 @@ describe('the secret is read from Cognito, once per environment', () => {
     const relay = environment(idp);
     await relay(start);
     await relay(start);
-    await relay(carrying(REFRESH_ROUTE));
+    await relay(SIGN_IN);
     expect(of('describeUserPoolClient')).toEqual([{ UserPoolId: POOL, ClientId: CLIENT }]);
   });
 
@@ -1190,9 +878,9 @@ describe('the secret is read from Cognito, once per environment', () => {
     const { idp } = cognito({}, [refusal('NotAuthorizedException')]);
     const relay = environment(idp);
     const signIn = await relay(start);
-    const refresh = await relay(carrying(REFRESH_ROUTE));
-    expect([signIn.statusCode, refresh.statusCode]).toEqual([500, 500]);
-    expect(refresh.cookies).toBeUndefined();
+    const answered = await relay(SIGN_IN);
+    expect([signIn.statusCode, answered.statusCode]).toEqual([500, 500]);
+    expect(answered.cookies).toBeUndefined();
   });
 
   it('answers a client with no secret as a failure', async () => {
@@ -1276,14 +964,12 @@ describe('the secret is read from Cognito, once per environment', () => {
     expect([res.statusCode, res.body]).toEqual([401, '{"error":"not_authorized"}']);
   });
 
-  const throttled = async () => {
-    throw refusal('TooManyRequestsException');
-  };
   const passkey = post(RESPOND_ROUTE, {
     challenge: 'WEB_AUTHN',
     session: SESSION,
     responses: { USERNAME: EMAIL, CREDENTIAL: '{}' },
   });
+  const NAMELESS = jwt(idClaims({ sub: undefined }));
   const logging: [string, Partial<IdentityClient>, ApiEvent][] = [
     [
       'a sign-in Cognito fails',
@@ -1295,24 +981,13 @@ describe('the secret is read from Cognito, once per environment', () => {
       passkey,
     ],
     [
-      'a sign-in whose earlier tokens will not revoke',
-      { revokeToken: throttled },
-      { ...passkey, cookies: cookiesOf({ refresh: ROTATED, origin: ORIGIN }) },
-    ],
-    [
-      'a replay whose original will not revoke',
+      'a sign-in whose ID token names no account',
       {
-        getTokensFromRefreshToken: async () => {
-          throw refusal('RefreshTokenReuseException');
-        },
-        revokeToken: throttled,
+        respondToAuthChallenge: async () => ({
+          AuthenticationResult: { ...SIGNED_IN.AuthenticationResult, IdToken: NAMELESS },
+        }),
       },
-      carrying(REFRESH_ROUTE, { refresh: REFRESH, origin: ORIGIN }),
-    ],
-    [
-      'a sign-out that will not revoke',
-      { revokeToken: throttled },
-      carrying(SIGN_OUT_ROUTE, { refresh: REFRESH, origin: ORIGIN }),
+      passkey,
     ],
   ];
   for (const [what, script, event] of logging) {
@@ -1324,7 +999,8 @@ describe('the secret is read from Cognito, once per environment', () => {
         [...vi.mocked(console.error).mock.calls, ...warn.mock.calls],
         (_, v: unknown) => (v instanceof Error ? `${v.name}: ${v.message}` : v),
       );
-      for (const needle of [SECRET, hashOf(SECRET, EMAIL), SESSION, REFRESH, ROTATED, ORIGIN]) {
+      const tokens = [ID, NAMELESS, ACCESS, REFRESH];
+      for (const needle of [SECRET, hashOf(SECRET, EMAIL), SESSION, ...tokens]) {
         expect([needle, logged.includes(needle)]).toEqual([needle, false]);
       }
     });
@@ -1436,337 +1112,6 @@ describe('Cognito’s refusals, as the app can tell them apart', () => {
       }),
     );
     expect(res.statusCode).toBe(500);
-  });
-});
-
-describe('a refresh trades the cookie for fresh tokens and a rotated cookie', () => {
-  it('exchanges the cookie with the secret and sets the rotated token', async () => {
-    const { idp, of } = cognito();
-    const res = await environment(idp)(carrying(REFRESH_ROUTE));
-    expect(res.statusCode).toBe(200);
-    expect(bodyOf(res)).toEqual({
-      idToken: ID,
-      expiresIn: 3600,
-      google: false,
-    });
-    expect(res.cookies).toEqual([kept(ROTATED), sealed]);
-    expect(res.body).not.toContain(ROTATED);
-    expect(of('getTokensFromRefreshToken')).toEqual([
-      { RefreshToken: REFRESH, ClientId: CLIENT, ClientSecret: SECRET },
-    ]);
-  });
-
-  // THE IDLE BOUND MOVES ON EVERY REFRESH: an answer with no new token still re-sets `Max-Age`.
-  it('re-sets the cookie it was sent when Cognito rotates nothing', async () => {
-    const { idp } = cognito({
-      getTokensFromRefreshToken: async () => ({
-        AuthenticationResult: { IdToken: ID, AccessToken: ACCESS, ExpiresIn: 3600 },
-      }),
-    });
-    const res = await environment(idp)(carrying(REFRESH_ROUTE));
-    expect(res.cookies).toEqual([kept(REFRESH), sealed]);
-  });
-
-  // THE CLIENT IS READ, AND NOTHING ELSE: whether Google is on is what a signed-out page asks this
-  // for, and no token is involved.
-  it('refuses a request with no cookie, and clears it, asking Cognito for the client alone', async () => {
-    const { idp, calls } = cognito();
-    const res = await environment(idp)(post(REFRESH_ROUTE));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([
-      401,
-      '{"error":"not_authorized","google":false}',
-      ENDED,
-    ]);
-    expect(calls.map((c) => c.op)).toEqual(['describeUserPoolClient']);
-  });
-
-  // THE ORIGINAL IS NOT A SESSION: it is kept to be revoked, never to refresh with.
-  it('refuses a request carrying only the original, and asks Cognito for the client alone', async () => {
-    const { idp, calls } = cognito();
-    const res = await environment(idp)(carrying(REFRESH_ROUTE, { origin: ORIGIN }));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([
-      401,
-      '{"error":"not_authorized","google":false}',
-      ENDED,
-    ]);
-    expect(calls.map((c) => c.op)).toEqual(['describeUserPoolClient']);
-  });
-
-  // RFC 10017 §6.2.2.2: a refresh token that is no longer valid ends the session. The original
-  // stays, for the next sign-in to revoke: an expired or revoked token says nothing of a thief.
-  for (const name of [
-    'NotAuthorizedException',
-    'UserNotFoundException',
-    'InvalidParameterException',
-  ]) {
-    it(`clears the refresh cookie alone when Cognito answers ${name}, revoking nothing`, async () => {
-      const { idp, of } = cognito({
-        getTokensFromRefreshToken: async () => {
-          throw refusal(name);
-        },
-      });
-      const res = await environment(idp)(
-        carrying(REFRESH_ROUTE, { refresh: REFRESH, origin: ORIGIN }),
-      );
-      expect([res.statusCode, res.body, res.cookies]).toEqual([
-        401,
-        '{"error":"not_authorized","google":false}',
-        ENDED_HERE,
-      ]);
-      expect(of('revokeToken')).toEqual([]);
-    });
-  }
-
-  // A FAULT IS NOT A DEAD SESSION: clearing the cookie on a throttle would sign somebody out.
-  it('keeps the cookie through a failure that says nothing about the token', async () => {
-    const { idp, of } = cognito({
-      getTokensFromRefreshToken: async () => {
-        throw refusal('TooManyRequestsException');
-      },
-    });
-    const res = await environment(idp)(
-      carrying(REFRESH_ROUTE, { refresh: REFRESH, origin: ORIGIN }),
-    );
-    expect([res.statusCode, res.cookies]).toEqual([500, undefined]);
-    expect(of('revokeToken')).toEqual([]);
-  });
-});
-
-describe('a replayed token ends its whole family', () => {
-  // RFC 9700 §4.14.2: an invalidated token presented again has the active one revoked. Cognito
-  // revokes nothing, and only the live token or the original, when revoked, ends every branch.
-  const replayed = (script: Partial<IdentityClient> = {}) =>
-    cognito({
-      getTokensFromRefreshToken: async () => {
-        throw refusal('RefreshTokenReuseException', 'Refresh token reuse detected');
-      },
-      ...script,
-    });
-  const both = carrying(REFRESH_ROUTE, { refresh: ROTATED, origin: ORIGIN });
-
-  it('revokes the original the browser carries, then clears both cookies', async () => {
-    const { idp, of } = replayed();
-    const res = await environment(idp)(both);
-    expect([res.statusCode, res.body, res.cookies]).toEqual([
-      401,
-      '{"error":"not_authorized","google":false}',
-      FORGOTTEN,
-    ]);
-    expect(of('revokeToken')).toEqual([{ Token: ORIGIN, ClientId: CLIENT, ClientSecret: SECRET }]);
-  });
-
-  for (const name of ['UnsupportedTokenTypeException', 'InvalidParameterException']) {
-    it(`counts an original Cognito answers ${name} as ended, and clears both`, async () => {
-      const { idp, of } = replayed({
-        revokeToken: async () => {
-          throw refusal(name);
-        },
-      });
-      const res = await environment(idp)(both);
-      expect([res.statusCode, res.cookies]).toEqual([401, FORGOTTEN]);
-      expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN]);
-    });
-  }
-
-  // KEPT SO THE NEXT ATTEMPT REVOKES AGAIN, as a failed sign-out keeps its cookie.
-  it('keeps both cookies when the revocation itself failed', async () => {
-    const { idp, of } = replayed({
-      revokeToken: async () => {
-        throw refusal('TooManyRequestsException');
-      },
-    });
-    const res = await environment(idp)(both);
-    expect([res.statusCode, res.body, res.cookies]).toEqual([
-      500,
-      '{"error":"internal"}',
-      undefined,
-    ]);
-    expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN]);
-  });
-
-  // A BROWSER WITH NO ORIGINAL GETS NOTHING REVOKED: every sign-in sets one, and a replayed token
-  // other than the original, revoked, reaches no branch.
-  it('clears both cookies of a browser that carries no original, revoking nothing', async () => {
-    const { idp, of } = replayed();
-    const res = await environment(idp)(carrying(REFRESH_ROUTE));
-    expect([res.statusCode, res.cookies]).toEqual([401, FORGOTTEN]);
-    expect(of('revokeToken')).toEqual([]);
-  });
-
-  // THE ONE SIGN OF A STOLEN TOKEN THE POOL GIVES, so it is written down, without the token.
-  it('logs a detected replay once, naming no token', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await environment(replayed().idp)(both);
-    expect(warn).toHaveBeenCalledTimes(1);
-    for (const token of [ROTATED, ORIGIN]) {
-      expect(JSON.stringify(warn.mock.calls)).not.toContain(token);
-    }
-  });
-});
-
-describe('a sign-out revokes every token before it forgets them', () => {
-  /** A pool that remembers what was revoked, and refuses a refresh with it the way Cognito does. */
-  const revoking = () => {
-    const revoked = new Set<string>();
-    return cognito({
-      revokeToken: async (input) => {
-        revoked.add(input.Token);
-        return {};
-      },
-      getTokensFromRefreshToken: async (input) => {
-        if (revoked.has(input.RefreshToken)) {
-          throw refusal('NotAuthorizedException', 'Refresh Token has been revoked');
-        }
-        return SIGNED_IN;
-      },
-    });
-  };
-
-  // BOTH, because the two cookies can belong to two families: the original alone leaves a refresh
-  // cookie of another family refreshing, and the refresh token alone may be a fork's dead sibling.
-  it('revokes the original and the refresh token with the secret, then clears both cookies', async () => {
-    const { idp, of } = revoking();
-    const res = await environment(idp)(
-      carrying(SIGN_OUT_ROUTE, { refresh: REFRESH, origin: ORIGIN }),
-    );
-    expect([res.statusCode, res.body, res.cookies]).toEqual([
-      200,
-      '{"status":"signed_out"}',
-      FORGOTTEN,
-    ]);
-    expect(of('revokeToken')).toEqual([
-      { Token: ORIGIN, ClientId: CLIENT, ClientSecret: SECRET },
-      { Token: REFRESH, ClientId: CLIENT, ClientSecret: SECRET },
-    ]);
-  });
-
-  it('revokes a token both cookies hold once', async () => {
-    const { idp, of } = revoking();
-    const res = await environment(idp)(
-      carrying(SIGN_OUT_ROUTE, { refresh: ORIGIN, origin: ORIGIN }),
-    );
-    expect([res.statusCode, res.cookies]).toEqual([200, FORGOTTEN]);
-    expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN]);
-  });
-
-  it('revokes the original a browser carries alone', async () => {
-    const { idp, of } = revoking();
-    const res = await environment(idp)(carrying(SIGN_OUT_ROUTE, { origin: ORIGIN }));
-    expect([res.statusCode, res.cookies]).toEqual([200, FORGOTTEN]);
-    expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN]);
-  });
-
-  it('revokes the refresh token of a browser that carries no original', async () => {
-    const { idp, of } = revoking();
-    const res = await environment(idp)(carrying(SIGN_OUT_ROUTE));
-    expect([res.statusCode, res.cookies]).toEqual([200, FORGOTTEN]);
-    expect(of('revokeToken')).toEqual([{ Token: REFRESH, ClientId: CLIENT, ClientSecret: SECRET }]);
-  });
-
-  it('refuses the old cookie replayed after it, and clears it again', async () => {
-    const { idp } = revoking();
-    const relay = environment(idp);
-    await relay(carrying(SIGN_OUT_ROUTE));
-    const replayed = await relay(carrying(REFRESH_ROUTE));
-    expect([replayed.statusCode, replayed.cookies]).toEqual([401, ENDED_HERE]);
-  });
-
-  it('clears both cookies of a caller who had neither, asking Cognito for the client alone', async () => {
-    const { idp, calls } = cognito();
-    const res = await environment(idp)(post(SIGN_OUT_ROUTE));
-    expect([res.statusCode, res.cookies]).toEqual([200, FORGOTTEN]);
-    expect(calls.map((c) => c.op)).toEqual(['describeUserPoolClient']);
-  });
-
-  for (const name of ['UnsupportedTokenTypeException', 'InvalidParameterException']) {
-    it(`treats ${name} as a token already dead, and clears both cookies`, async () => {
-      const { idp } = cognito({
-        revokeToken: async () => {
-          throw refusal(name);
-        },
-      });
-      const res = await environment(idp)(carrying(SIGN_OUT_ROUTE));
-      expect([res.statusCode, res.cookies]).toEqual([200, FORGOTTEN]);
-    });
-
-    // AN ORIGINAL COGNITO CANNOT PARSE says nothing of the refresh token beside it.
-    it(`still revokes the refresh token when the original answers ${name}`, async () => {
-      const { idp, of } = cognito({
-        revokeToken: async (input) => {
-          if (input.Token === ORIGIN) throw refusal(name);
-          return {};
-        },
-      });
-      const res = await environment(idp)(
-        carrying(SIGN_OUT_ROUTE, { refresh: REFRESH, origin: ORIGIN }),
-      );
-      expect([res.statusCode, res.cookies]).toEqual([200, FORGOTTEN]);
-      expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN, REFRESH]);
-    });
-  }
-
-  // KEPT SO A RETRY CAN STILL REVOKE IT: forgetting a live token would leave it usable elsewhere.
-  for (const [which, failing] of [
-    ['the original', ORIGIN],
-    ['the refresh token', REFRESH],
-  ]) {
-    it(`keeps both cookies when revoking ${which} failed, after trying the other`, async () => {
-      const { idp, of } = cognito({
-        revokeToken: async (input) => {
-          if (input.Token === failing) throw refusal('TooManyRequestsException');
-          return {};
-        },
-      });
-      const res = await environment(idp)(
-        carrying(SIGN_OUT_ROUTE, { refresh: REFRESH, origin: ORIGIN }),
-      );
-      expect([res.statusCode, res.body, res.cookies]).toEqual([
-        500,
-        '{"error":"internal"}',
-        undefined,
-      ]);
-      expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN, REFRESH]);
-    });
-  }
-
-  // `RevokeToken` NAMES A CLIENT-AUTH FAILURE DIFFERENTLY from the sign-in calls.
-  it('retries a revocation refused for a secret that changed', async () => {
-    const { idp, of } = cognito(
-      {
-        revokeToken: async (input) => {
-          if (input.ClientSecret !== ROTATED_SECRET) throw refusal('UnauthorizedException');
-          return {};
-        },
-      },
-      [SECRET, ROTATED_SECRET],
-    );
-    const res = await environment(idp)(carrying(SIGN_OUT_ROUTE));
-    expect([res.statusCode, res.cookies]).toEqual([200, FORGOTTEN]);
-    expect(of('revokeToken')).toHaveLength(2);
-  });
-
-  // IN TURN, so the first call's re-read serves the second: in parallel, the second refusal would
-  // land inside the five minutes a re-read waits, and be answered as a failure.
-  it('revokes both with a secret that changed, reading it once more', async () => {
-    const { idp, of } = cognito(
-      {
-        revokeToken: async (input) => {
-          if (input.ClientSecret !== ROTATED_SECRET) throw refusal('UnauthorizedException');
-          return {};
-        },
-      },
-      [SECRET, ROTATED_SECRET],
-    );
-    const res = await environment(idp)(
-      carrying(SIGN_OUT_ROUTE, { refresh: REFRESH, origin: ORIGIN }),
-    );
-    expect([res.statusCode, res.cookies]).toEqual([200, FORGOTTEN]);
-    expect(of('revokeToken').map((input) => [input.Token, input.ClientSecret])).toEqual([
-      [ORIGIN, SECRET],
-      [ORIGIN, ROTATED_SECRET],
-      [REFRESH, ROTATED_SECRET],
-    ]);
-    expect(of('describeUserPoolClient')).toHaveLength(2);
   });
 });
 
@@ -1920,10 +1265,9 @@ describe('Google: complete redeems the code in the browser that began, and only 
     const { idp, of } = google();
     const res = await environment(idp)(completing());
     expect(res.statusCode).toBe(200);
-    expect(bodyOf(res)).toEqual({ idToken: ID, expiresIn: 3600 });
-    expect(res.cookies).toEqual([...SIGNED_IN_COOKIES, FLOW_CLEARED]);
+    expect(bodyOf(res)).toEqual({ status: 'signed_in' });
+    expect(res.cookies).toEqual([started, FLOW_CLEARED]);
     expect(res.headers['cache-control']).toBe('no-store');
-    expect(res.body).not.toContain(REFRESH);
     expect(of('redeemCode')).toEqual([
       {
         domain: DOMAIN,
@@ -1934,12 +1278,6 @@ describe('Google: complete redeems the code in the browser that began, and only 
         verifier: VERIFIER,
       },
     ]);
-  });
-
-  it('revokes every token the browser still carries once it has signed in', async () => {
-    const { idp, of } = google();
-    await environment(idp)(completing({ refresh: ROTATED, origin: ORIGIN }));
-    expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN, ROTATED]);
   });
 
   // THE CRITERION: a code arriving in a browser that never began — no verifier — or with another
@@ -1974,8 +1312,7 @@ describe('Google: complete redeems the code in the browser that began, and only 
   // as Keycloak refuses `DIFFERENT_USER_AUTHENTICATED` after a `prompt=login` and Firebase
   // `auth/user-mismatch`.
   describe('a re-authentication answers for the account it began for, or for none', () => {
-    const reauthenticating = (jar: Jar = {}) =>
-      completing({ google: `${STATE}.${VERIFIER}.${ACCOUNT}`, ...jar });
+    const reauthenticating = () => completing({ google: `${STATE}.${VERIFIER}.${ACCOUNT}` });
     const ANOTHER = jwt({
       sub: 'another-account',
       token_use: 'access',
@@ -1983,15 +1320,12 @@ describe('Google: complete redeems the code in the browser that began, and only 
     });
 
     it('signs the same account in as any sign-in does', async () => {
-      const { idp, of } = google();
-      const res = await environment(idp)(reauthenticating({ refresh: ROTATED, origin: ORIGIN }));
-      expect(res.statusCode).toBe(200);
-      expect(res.cookies).toEqual([...SIGNED_IN_COOKIES, FLOW_CLEARED]);
-      expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN, ROTATED]);
+      const res = await environment(google().idp)(reauthenticating());
+      expect([res.statusCode, res.cookies]).toEqual([200, [started, FLOW_CLEARED]]);
     });
 
-    it('refuses another account, revoking what it was given and keeping this browser’s session', async () => {
-      const { idp, of } = google({
+    it('refuses another account, keeping this browser’s session', async () => {
+      const { idp } = google({
         redeemCode: async () => ({
           id_token: ID,
           access_token: ANOTHER,
@@ -1999,22 +1333,20 @@ describe('Google: complete redeems the code in the browser that began, and only 
           expires_in: 3600,
         }),
       });
-      const res = await environment(idp)(reauthenticating({ refresh: ROTATED, origin: ORIGIN }));
+      const res = await environment(idp)(reauthenticating());
       expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
         403,
         { error: 'another_account', logout: `https://${DOMAIN}/logout?client_id=${CLIENT}` },
         [FLOW_CLEARED],
       ]);
-      expect(of('revokeToken').map((input) => input.Token)).toEqual([REFRESH]);
     });
 
     it('answers tokens without an access token as its own failure, not as another account', async () => {
-      const { idp, of } = google({
+      const { idp } = google({
         redeemCode: async () => ({ id_token: ID, refresh_token: REFRESH, expires_in: 3600 }),
       });
       const res = await environment(idp)(reauthenticating());
       expect([res.statusCode, res.body]).toEqual([500, '{"error":"internal"}']);
-      expect(of('revokeToken')).toEqual([]);
     });
   });
 
@@ -2047,7 +1379,7 @@ describe('Google: complete redeems the code in the browser that began, and only 
           throw refusal(name);
         },
       });
-      const res = await environment(idp)(completing({ refresh: ROTATED }));
+      const res = await environment(idp)(completing());
       expect([res.statusCode, res.body, res.cookies]).toEqual([
         401,
         '{"error":"not_authorized"}',
@@ -2083,7 +1415,7 @@ describe('Google: complete redeems the code in the browser that began, and only 
   });
 
   // A FAULT IS NOT A REFUSAL: the code may still be good, so nothing is cleared.
-  it('answers a fault as its own failure, keeping the cookies', async () => {
+  it('answers a fault as its own failure, keeping the cookie', async () => {
     const { idp } = google({
       redeemCode: async () => {
         throw refusal('TypeError', 'fetch failed');
@@ -2098,7 +1430,7 @@ describe('Google: complete redeems the code in the browser that began, and only 
   });
 
   it('answers tokens missing what a session needs as a failure', async () => {
-    const { idp } = google({ redeemCode: async () => ({ id_token: ID, access_token: ACCESS }) });
+    const { idp } = google({ redeemCode: async () => ({ access_token: ACCESS }) });
     expect((await environment(idp)(completing())).statusCode).toBe(500);
   });
 
@@ -2226,23 +1558,7 @@ describe('the userInfo endpoint', () => {
 
 // Supabase's `GET /settings` publishes `"google": true` for a sign-in page to read; here the
 // answer every load already asks for carries it, so knowing costs no call of its own.
-describe('a refresh says whether Google is on', () => {
-  it('names it on the tokens', async () => {
-    const { idp } = cognito({}, [SECRET], WITH_GOOGLE);
-    const res = await environment(idp)(carrying(REFRESH_ROUTE));
-    expect(bodyOf(res)).toEqual({
-      idToken: ID,
-      expiresIn: 3600,
-      google: true,
-    });
-  });
-
-  it('names it on a refusal, which is what a signed-out page reads', async () => {
-    const { idp } = cognito({}, [SECRET], WITH_GOOGLE);
-    const res = await environment(idp)(post(REFRESH_ROUTE));
-    expect([res.statusCode, res.body]).toEqual([401, '{"error":"not_authorized","google":true}']);
-  });
-
+describe('whether Google is on is read again every five minutes', () => {
   // A DEPLOY THAT TURNS GOOGLE OFF changes the client, not the function: a warm environment reads
   // the providers again once they are five minutes old.
   it('reads the providers again once they are five minutes old', async () => {
@@ -2250,7 +1566,7 @@ describe('a refresh says whether Google is on', () => {
     const providers = [...WITH_GOOGLE];
     const { idp, of } = cognito({}, [SECRET], providers);
     const relay = environment(idp, () => clock);
-    const google = async () => bodyOf(await relay(post(REFRESH_ROUTE))).google;
+    const google = async () => bodyOf(await relay(post(SESSION_ROUTE))).google;
     expect(await google()).toBe(true);
     providers.splice(providers.indexOf('Google'), 1);
     clock += 299_999;
@@ -2266,23 +1582,19 @@ describe('a refresh says whether Google is on', () => {
     let clock = 0;
     const { idp, of } = cognito({}, [SECRET, refusal('TooManyRequestsException')], WITH_GOOGLE);
     const relay = environment(idp, () => clock);
-    const answered = async () => {
-      const res = await relay(carrying(REFRESH_ROUTE));
-      return [res.statusCode, bodyOf(res).google];
-    };
-    expect(await answered()).toEqual([200, true]);
+    const google = async () => bodyOf(await relay(post(SESSION_ROUTE))).google;
+    expect(await google()).toBe(true);
     clock += 300_000;
-    expect(await answered()).toEqual([200, true]);
+    expect(await google()).toBe(true);
     clock += 1;
-    expect(await answered()).toEqual([200, true]);
-    expect(of('getTokensFromRefreshToken').map((input) => input.ClientSecret)).toEqual([
-      SECRET,
-      SECRET,
-      SECRET,
-    ]);
+    expect(await google()).toBe(true);
+    expect((await relay(SIGN_IN)).statusCode).toBe(200);
+    expect(of('respondToAuthChallenge')[0].ChallengeResponses).toMatchObject({
+      SECRET_HASH: hashOf(SECRET, EMAIL),
+    });
     expect(of('describeUserPoolClient')).toHaveLength(2);
     clock += 299_999;
-    await answered();
+    await google();
     expect(of('describeUserPoolClient')).toHaveLength(3);
   });
 
@@ -2296,16 +1608,6 @@ describe('a refresh says whether Google is on', () => {
     clock += 300_000;
     expect((await relay(post(GOOGLE_BEGIN_ROUTE))).statusCode).toBe(404);
   });
-
-  it('says it is off when the client cannot be read, and still answers the missing cookie', async () => {
-    const { idp } = cognito({}, [refusal('TooManyRequestsException')], WITH_GOOGLE);
-    const res = await environment(idp)(post(REFRESH_ROUTE));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([
-      401,
-      '{"error":"not_authorized","google":false}',
-      ENDED,
-    ]);
-  });
 });
 
 // GlobalSignOut "doesn't clear the managed login session cookie"; the logout endpoint does, and the
@@ -2315,178 +1617,41 @@ describe('a sign-out names Cognito’s logout while Google is on', () => {
 
   it('hands back the logout endpoint for this client', async () => {
     const { idp } = cognito({}, [SECRET], WITH_GOOGLE);
-    const res = await environment(idp)(
-      carrying(SIGN_OUT_ROUTE, { refresh: REFRESH, origin: ORIGIN }),
-    );
+    const res = await environment(idp)(bySession(SIGN_OUT_ROUTE, BROWSER_SESSION));
     expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
       200,
       { status: 'signed_out', logout: LOGOUT },
-      FORGOTTEN,
+      [SESSION_CLEARED],
     ]);
   });
 
   // COGNITO'S SESSION IS ITS OWN: nothing this relay holds says whether the browser has one.
-  it('hands it back to a browser that carries no token too', async () => {
+  it('hands it back to a browser with no session too', async () => {
     const { idp } = cognito({}, [SECRET], WITH_GOOGLE);
     const res = await environment(idp)(post(SIGN_OUT_ROUTE));
     expect(bodyOf(res)).toEqual({ status: 'signed_out', logout: LOGOUT });
   });
 
   it('names none when the client lists no Google', async () => {
-    const res = await environment(cognito().idp)(carrying(SIGN_OUT_ROUTE));
+    const res = await environment(cognito().idp)(bySession(SIGN_OUT_ROUTE, BROWSER_SESSION));
     expect(res.body).toBe('{"status":"signed_out"}');
   });
 
-  it('names none when the client cannot be read, and still signs a tokenless browser out', async () => {
+  it('names none when the client cannot be read, and still signs the browser out', async () => {
     const { idp } = cognito({}, [refusal('TooManyRequestsException')], WITH_GOOGLE);
     const res = await environment(idp)(post(SIGN_OUT_ROUTE));
     expect([res.statusCode, res.body, res.cookies]).toEqual([
       200,
       '{"status":"signed_out"}',
-      FORGOTTEN,
+      [SESSION_CLEARED],
     ]);
   });
 });
 
-// OWASP ASVS 5.0.0 7.5.2: every session ends "having authenticated again". The window is the
-// sealed access token's `auth_time`, which a refresh never resets (the dev reading on #502), and
-// RFC 9470 §3 names the token whose authentication is too old for the call.
-describe('sign-out everywhere, after a sign-in under five minutes old, for the tab’s account', () => {
-  const LOGOUT = `https://${DOMAIN}/logout?client_id=${CLIENT}`;
-  const STALE = '{"error":"insufficient_user_authentication"}';
-  const signedInWith = (AccessToken: string) =>
-    cognito({
-      respondToAuthChallenge: async () => ({
-        AuthenticationResult: { ...SIGNED_IN.AuthenticationResult, AccessToken },
-      }),
-    });
-  const everywhere = (access: string, body: unknown = ASKED) =>
-    asking(SIGN_OUT_GLOBAL_ROUTE, { access, refresh: REFRESH, origin: ORIGIN }, body);
-
-  it('ends every session the account holds, then this browser’s as a sign-out does', async () => {
-    const { idp, calls } = cognito();
-    const relay = environment(idp, after(299));
-    const access = await holding(relay);
-    calls.length = 0;
-    const res = await relay(everywhere(access));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([
-      200,
-      '{"status":"signed_out"}',
-      FORGOTTEN,
-    ]);
-    expect(calls.map((c) => c.op)).toEqual([
-      'getUser',
-      'adminUserGlobalSignOut',
-      'revokeToken',
-      'revokeToken',
-    ]);
-    expect(calls.map((c) => c.input)).toEqual([
-      { AccessToken: ACCESS },
-      { UserPoolId: POOL, Username: ACCOUNT },
-      expect.objectContaining({ Token: ORIGIN }),
-      expect.objectContaining({ Token: REFRESH }),
-    ]);
-  });
-
-  // A GOOGLE SIGN-IN'S TOKEN LACKS THE ADMIN SCOPE, which is why the relay calls the admin API: it
-  // passes here, by the pool username Cognito gave the federated user, and leaves through logout.
-  it('ends a Google account’s by its pool username, and names Cognito’s logout', async () => {
-    const { idp, of } = cognito(
-      {
-        respondToAuthChallenge: async () => ({
-          AuthenticationResult: { ...SIGNED_IN.AuthenticationResult, AccessToken: GOOGLE_ACCESS },
-        }),
-      },
-      [SECRET],
-      WITH_GOOGLE,
-    );
-    const relay = environment(idp, after(0));
-    const res = await relay(everywhere(await holding(relay)));
-    expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
-      200,
-      { status: 'signed_out', logout: LOGOUT },
-      FORGOTTEN,
-    ]);
-    expect(of('adminUserGlobalSignOut')).toEqual([{ UserPoolId: POOL, Username: GOOGLE_USERNAME }]);
-    // ITS TOKEN CARRIES `openid` AND NOT THE ADMIN SCOPE, so userInfo is what Cognito judges it by.
-    expect([of('userInfo'), of('getUser')]).toEqual([
-      [{ domain: DOMAIN, token: GOOGLE_ACCESS }],
-      [],
-    ]);
-  });
-
-  // OWASP ASVS 7.4.1: a session a sign-out or another device ended "disallows any further use", and
-  // its token's own claims cannot say so. It is over here too, as a refused refresh ends it.
-  const dead: [string, string, Partial<IdentityClient>][] = [
-    [
-      'GetUser refuses',
-      ACCESS,
-      {
-        getUser: async () => {
-          throw refusal('NotAuthorizedException');
-        },
-      },
-    ],
-    [
-      'GetUser finds no user',
-      ACCESS,
-      {
-        getUser: async () => {
-          throw refusal('UserNotFoundException');
-        },
-      },
-    ],
-    [
-      'userInfo refuses',
-      GOOGLE_ACCESS,
-      {
-        userInfo: async () => {
-          throw refusal('invalid_token');
-        },
-      },
-    ],
-  ];
-  for (const [what, token, script] of dead) {
-    it(`refuses a session Cognito no longer takes (${what}), ending this browser's alone`, async () => {
-      const { idp, of } = cognito({
-        ...script,
-        respondToAuthChallenge: async () => ({
-          AuthenticationResult: { ...SIGNED_IN.AuthenticationResult, AccessToken: token },
-        }),
-      });
-      const relay = environment(idp, after(0));
-      const res = await relay(everywhere(await holding(relay)));
-      expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
-        401,
-        { error: 'not_authorized', google: false },
-        ENDED_HERE,
-      ]);
-      expect([of('adminUserGlobalSignOut'), of('revokeToken')]).toEqual([[], []]);
-    });
-  }
-
-  // EVERY SIGN-OUT WHILE GOOGLE IS ON LEAVES THROUGH COGNITO'S LOGOUT, this one's too.
-  it('names Cognito’s logout for a session already over while Google is on', async () => {
-    const { idp } = cognito(
-      {
-        respondToAuthChallenge: async () => ({
-          AuthenticationResult: { ...SIGNED_IN.AuthenticationResult, AccessToken: GOOGLE_ACCESS },
-        }),
-        userInfo: async () => {
-          throw refusal('invalid_token');
-        },
-      },
-      [SECRET],
-      WITH_GOOGLE,
-    );
-    const relay = environment(idp, after(0));
-    const res = await relay(everywhere(await holding(relay)));
-    expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
-      401,
-      { error: 'not_authorized', google: true, logout: LOGOUT },
-      ENDED_HERE,
-    ]);
-  });
+// WHAT IS NEITHER A DEAD SESSION NOR A STALE ONE ends nothing and clears nothing, so the press can be
+// made again. Which sessions do end is read off the table, further down.
+describe('sign-out everywhere ends nothing when Cognito cannot judge or end the session', () => {
+  const everywhere = (body: unknown = ASKED) => asking(SIGN_OUT_GLOBAL_ROUTE, body);
 
   // AN ACCOUNT STATE, NOT A DEAD SESSION: refused, clearing nothing.
   for (const name of ['PasswordResetRequiredException', 'UserNotConfirmedException']) {
@@ -2497,34 +1662,31 @@ describe('sign-out everywhere, after a sign-in under five minutes old, for the t
         },
       });
       const relay = environment(idp, after(0));
-      const res = await relay(everywhere(await holding(relay)));
+      const res = await relay(everywhere());
       expect([res.statusCode, res.body, res.cookies]).toEqual([
         401,
         '{"error":"not_authorized"}',
         undefined,
       ]);
-      expect([of('adminUserGlobalSignOut'), of('revokeToken')]).toEqual([[], []]);
+      expect(of('adminUserGlobalSignOut')).toEqual([]);
     });
   }
 
   for (const err of [refusal('UserInfoFault'), refusal('TypeError', 'fetch failed')]) {
     it(`answers a userInfo ${err.name} as its own failure, ending nothing`, async () => {
       const { idp, of } = cognito({
-        respondToAuthChallenge: async () => ({
-          AuthenticationResult: { ...SIGNED_IN.AuthenticationResult, AccessToken: GOOGLE_ACCESS },
-        }),
         userInfo: async () => {
           throw err;
         },
       });
-      const relay = environment(idp, after(0));
-      const res = await relay(everywhere(await holding(relay)));
+      const relay = environment(idp, after(0), PASSES, withLiveSession(GOOGLE_ACCESS));
+      const res = await relay(everywhere());
       expect([res.statusCode, res.body, res.cookies]).toEqual([
         500,
         '{"error":"internal"}',
         undefined,
       ]);
-      expect([of('adminUserGlobalSignOut'), of('revokeToken')]).toEqual([[], []]);
+      expect(of('adminUserGlobalSignOut')).toEqual([]);
     });
   }
 
@@ -2535,112 +1697,14 @@ describe('sign-out everywhere, after a sign-in under five minutes old, for the t
       },
     });
     const relay = environment(idp, after(0));
-    const res = await relay(everywhere(await holding(relay)));
+    const res = await relay(everywhere());
     expect([res.statusCode, res.body, res.cookies]).toEqual([
       500,
       '{"error":"internal"}',
       undefined,
     ]);
-    expect([of('adminUserGlobalSignOut'), of('revokeToken')]).toEqual([[], []]);
+    expect(of('adminUserGlobalSignOut')).toEqual([]);
   });
-
-  // EVERY TOKEN IS DEAD ONCE COGNITO HAS ENDED THEM, so a revoke that fails keeps nothing for a retry.
-  it('signs this browser out though a revoke fails once every session has ended', async () => {
-    const { idp } = cognito({
-      revokeToken: async () => {
-        throw refusal('TooManyRequestsException');
-      },
-    });
-    const relay = environment(idp, after(0));
-    const res = await relay(everywhere(await holding(relay)));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([
-      200,
-      '{"status":"signed_out"}',
-      FORGOTTEN,
-    ]);
-    expect(console.error).toHaveBeenCalled();
-  });
-
-  // FIVE MINUTES OLD OR MORE IS REFUSED, as Firebase's own check processes only `< 5 * 60`.
-  const stale: [string, string, number][] = [
-    ['five minutes old', ACCESS, 300],
-    ['an hour old', ACCESS, 3600],
-    ['naming no sign-in time', jwt({ sub: ACCOUNT, username: ACCOUNT }), 0],
-    ['naming it as text', jwt({ sub: ACCOUNT, username: ACCOUNT, auth_time: `${AUTH_TIME}` }), 0],
-  ];
-  for (const [what, token, seconds] of stale) {
-    it(`refuses a token ${what}, ending nothing`, async () => {
-      const { idp, of } = signedInWith(token);
-      const relay = environment(idp, after(seconds));
-      const res = await relay(everywhere(await holding(relay)));
-      expect([res.statusCode, res.body, res.cookies]).toEqual([401, STALE, undefined]);
-      expect([of('adminUserGlobalSignOut'), of('revokeToken')]).toEqual([[], []]);
-    });
-  }
-
-  // THE REFRESH COOKIE DECIDES, outliving the access cookie: no token that opens, and no refresh
-  // cookie, is a session over in this browser, as the refresh route draws the line.
-  const overHere: [string, Jar][] = [
-    ['no cookie at all', {}],
-    ['an access cookie that will not open and no refresh cookie', { access: 'A'.repeat(60) }],
-  ];
-  for (const [what, jar] of overHere) {
-    for (const google of [false, true]) {
-      it(`ends this browser's session for ${what}, Google ${google ? 'on' : 'off'}`, async () => {
-        const { idp, calls } = cognito({}, [SECRET], google ? WITH_GOOGLE : undefined);
-        const res = await environment(idp, after(0))(asking(SIGN_OUT_GLOBAL_ROUTE, jar));
-        expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
-          401,
-          google
-            ? { error: 'not_authorized', google, logout: LOGOUT }
-            : { error: 'not_authorized', google },
-          ENDED_HERE,
-        ]);
-        expect(calls.filter((c) => c.op !== 'describeUserPoolClient')).toEqual([]);
-      });
-    }
-  }
-
-  const unauthorized: [string, (access: string) => ApiEvent, string][] = [
-    [
-      'no access cookie beside a refresh cookie',
-      () => asking(SIGN_OUT_GLOBAL_ROUTE, { refresh: REFRESH }),
-      ACCESS,
-    ],
-    [
-      'an access cookie that will not open beside a refresh cookie',
-      () => asking(SIGN_OUT_GLOBAL_ROUTE, { access: 'A'.repeat(60), refresh: REFRESH }),
-      ACCESS,
-    ],
-    [
-      'a token for another account than the tab names',
-      (a) => everywhere(a, { sub: 'another-account' }),
-      ACCESS,
-    ],
-    [
-      'a token for another account with no refresh cookie',
-      (a) => asking(SIGN_OUT_GLOBAL_ROUTE, { access: a }, { sub: 'another-account' }),
-      ACCESS,
-    ],
-    [
-      'a token that names no username',
-      (a) => everywhere(a),
-      jwt({ sub: ACCOUNT, auth_time: AUTH_TIME }),
-    ],
-  ];
-  for (const [what, event, token] of unauthorized) {
-    it(`refuses ${what}, ending nothing`, async () => {
-      const { idp, of } = signedInWith(token);
-      const relay = environment(idp, after(0));
-      const res = await relay(event(await holding(relay)));
-      expect([res.statusCode, res.body, res.cookies]).toEqual([
-        401,
-        '{"error":"not_authorized"}',
-        undefined,
-      ]);
-      expect([of('adminUserGlobalSignOut'), of('revokeToken')]).toEqual([[], []]);
-    });
-  }
 
   // NOTHING IS CLEARED WHEN COGNITO DID NOT END THEM, so the retry still carries what it ends.
   for (const name of [
@@ -2648,20 +1712,19 @@ describe('sign-out everywhere, after a sign-in under five minutes old, for the t
     'UserNotFoundException',
     'TooManyRequestsException',
   ]) {
-    it(`answers ${name} as its own failure, revoking and clearing nothing`, async () => {
-      const { idp, of } = cognito({
+    it(`answers ${name} as its own failure, clearing nothing`, async () => {
+      const { idp } = cognito({
         adminUserGlobalSignOut: async () => {
           throw refusal(name);
         },
       });
       const relay = environment(idp, after(0));
-      const res = await relay(everywhere(await holding(relay)));
+      const res = await relay(everywhere());
       expect([res.statusCode, res.body, res.cookies]).toEqual([
         500,
         '{"error":"internal"}',
         undefined,
       ]);
-      expect(of('revokeToken')).toEqual([]);
       expect(console.error).toHaveBeenCalled();
     });
   }
@@ -2677,10 +1740,7 @@ describe('sign-out everywhere, after a sign-in under five minutes old, for the t
   ]) {
     it(`refuses ${JSON.stringify(body)}, asking Cognito nothing`, async () => {
       const { idp, calls } = cognito();
-      const relay = environment(idp, after(0));
-      const access = await holding(relay);
-      calls.length = 0;
-      const res = await relay(everywhere(access, body));
+      const res = await environment(idp, after(0))(everywhere(body));
       expect([res.statusCode, res.body, res.cookies]).toEqual([
         400,
         '{"error":"invalid_request"}',
@@ -2693,7 +1753,7 @@ describe('sign-out everywhere, after a sign-in under five minutes old, for the t
 
 // RFC 10017 §6.2.2.3: a token wider than the frontend needs "SHOULD NOT" go back to it, and this
 // one's scope authorizes `DeleteUser` too, so the relay spends it on the passkey calls alone.
-describe('the passkey calls, made with the token the relay holds', () => {
+describe('the passkey calls, made with the token the session’s row holds', () => {
   const routes = [
     [PASSKEY_LIST_ROUTE, {}],
     [PASSKEY_START_ROUTE, {}],
@@ -2712,10 +1772,10 @@ describe('the passkey calls, made with the token the relay holds', () => {
     CreatedAt: new Date(createdAt),
   });
 
-  it('lists with the token it sealed, and says when it holds none', async () => {
+  it('lists with that token, and says when there is none', async () => {
     const { idp, of } = cognito({ listWebAuthnCredentials: async () => ({ Credentials: [] }) });
     const relay = environment(idp);
-    const res = await relay(asking(PASSKEY_LIST_ROUTE, { access: await holding(relay) }));
+    const res = await relay(asking(PASSKEY_LIST_ROUTE));
     expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([200, { passkeys: [] }, undefined]);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(of('listWebAuthnCredentials')).toEqual([{ AccessToken: ACCESS, MaxResults: 20 }]);
@@ -2732,7 +1792,7 @@ describe('the passkey calls, made with the token the relay holds', () => {
       }),
     });
     const relay = environment(idp);
-    const res = await relay(asking(PASSKEY_LIST_ROUTE, { access: await holding(relay) }));
+    const res = await relay(asking(PASSKEY_LIST_ROUTE));
     expect(bodyOf(res)).toEqual({
       passkeys: [
         { name: 'Windows Hello', createdAt: '2026-10-24' },
@@ -2752,7 +1812,7 @@ describe('the passkey calls, made with the token the relay holds', () => {
           : { Credentials: first, NextToken: 'page-2' },
     });
     const relay = environment(idp);
-    const res = await relay(asking(PASSKEY_LIST_ROUTE, { access: await holding(relay) }));
+    const res = await relay(asking(PASSKEY_LIST_ROUTE));
     const { passkeys } = bodyOf(res) as { passkeys: { name: string }[] };
     expect(passkeys.map((p) => p.name)).toEqual([
       ...first.map((c) => c.FriendlyCredentialName),
@@ -2779,7 +1839,7 @@ describe('the passkey calls, made with the token the relay holds', () => {
         listWebAuthnCredentials: async () => ({ Credentials: [...credentials] }),
       });
       const relay = environment(idp);
-      const res = await relay(asking(PASSKEY_LIST_ROUTE, { access: await holding(relay) }));
+      const res = await relay(asking(PASSKEY_LIST_ROUTE));
       expect([res.statusCode, res.body]).toEqual([500, '{"error":"internal"}']);
       expect(console.error).toHaveBeenCalledWith(
         'auth-relay: Cognito listed a credential it cannot describe',
@@ -2798,7 +1858,7 @@ describe('the passkey calls, made with the token the relay holds', () => {
             },
     });
     const relay = environment(idp);
-    const res = await relay(asking(PASSKEY_LIST_ROUTE, { access: await holding(relay) }));
+    const res = await relay(asking(PASSKEY_LIST_ROUTE));
     expect([res.statusCode, res.body]).toEqual([500, '{"error":"internal"}']);
     expect(console.error).toHaveBeenCalledWith('auth-relay: Cognito listed no credentials');
   });
@@ -2817,7 +1877,7 @@ describe('the passkey calls, made with the token the relay holds', () => {
       },
     });
     const relay = environment(idp);
-    const res = await relay(asking(PASSKEY_LIST_ROUTE, { access: await holding(relay) }));
+    const res = await relay(asking(PASSKEY_LIST_ROUTE));
     expect([res.statusCode, res.body, calls]).toEqual([500, '{"error":"internal"}', 2]);
     expect(console.error).toHaveBeenCalledWith('auth-relay: Cognito repeated a page token');
   });
@@ -2825,7 +1885,7 @@ describe('the passkey calls, made with the token the relay holds', () => {
   it('starts a registration with the token, and hands back Cognito’s options', async () => {
     const { idp, of } = cognito();
     const relay = environment(idp);
-    const res = await relay(asking(PASSKEY_START_ROUTE, { access: await holding(relay) }));
+    const res = await relay(asking(PASSKEY_START_ROUTE));
     expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
       200,
       { options: CREATION_OPTIONS },
@@ -2839,11 +1899,7 @@ describe('the passkey calls, made with the token the relay holds', () => {
     const { idp, of } = cognito();
     const relay = environment(idp);
     const res = await relay(
-      asking(
-        PASSKEY_COMPLETE_ROUTE,
-        { access: await holding(relay) },
-        { sub: ACCOUNT, credential: CREDENTIAL },
-      ),
+      asking(PASSKEY_COMPLETE_ROUTE, { sub: ACCOUNT, credential: CREDENTIAL }),
     );
     expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
       200,
@@ -2859,7 +1915,7 @@ describe('the passkey calls, made with the token the relay holds', () => {
   it('answers a list that carries no credentials as its own failure, never as none', async () => {
     const { idp } = cognito({ listWebAuthnCredentials: async () => ({}) });
     const relay = environment(idp);
-    const res = await relay(asking(PASSKEY_LIST_ROUTE, { access: await holding(relay) }));
+    const res = await relay(asking(PASSKEY_LIST_ROUTE));
     expect([res.statusCode, res.body]).toEqual([500, '{"error":"internal"}']);
     // NAMED, where reading the length of nothing would log a TypeError nobody could act on.
     expect(console.error).toHaveBeenCalledWith('auth-relay: Cognito listed no credentials');
@@ -2868,111 +1924,26 @@ describe('the passkey calls, made with the token the relay holds', () => {
   it('answers a start that carries no options as its own failure', async () => {
     const { idp } = cognito({ startWebAuthnRegistration: async () => ({}) });
     const relay = environment(idp);
-    const res = await relay(asking(PASSKEY_START_ROUTE, { access: await holding(relay) }));
+    const res = await relay(asking(PASSKEY_START_ROUTE));
     expect([res.statusCode, res.body]).toEqual([500, '{"error":"internal"}']);
   });
 
-  // NOTHING A BROWSER COULD FORGE OR CARRY IN FROM ELSEWHERE OPENS: no cookie, the token itself in
-  // the clear, a sealed value altered or cut short, or one sealed under a secret since replaced.
-  const unopenable: [string, (sealed: string) => Jar][] = [
-    ['no access cookie', () => ({})],
-    ['the token itself, unsealed', () => ({ access: ACCESS })],
-    ['an empty cookie', () => ({ access: '' })],
-    // IN THE MIDDLE, where every bit of a base64url character is data; the last may be padding.
-    [
-      'a sealed value with one character changed',
-      (s) => ({ access: s.slice(0, 20) + (s[20] === 'A' ? 'B' : 'A') + s.slice(21) }),
-    ],
-    ['a sealed value cut short', (s) => ({ access: s.slice(0, 20) })],
-  ];
   for (const [route, extra] of routes) {
     const body = { sub: ACCOUNT, ...extra };
-    for (const [what, jar] of unopenable) {
-      it(`refuses ${what} on ${route}, asking for no passkey`, async () => {
-        const { idp, calls } = cognito();
-        const relay = environment(idp);
-        const res = await relay(asking(route, jar(await holding(relay)), body));
-        expect([res.statusCode, res.body, res.cookies]).toEqual([
-          401,
-          '{"error":"not_authorized"}',
-          undefined,
-        ]);
-        expect(passkeyCalls(calls)).toEqual([]);
-      });
-    }
-
-    // THE COOKIE IS THE BROWSER'S, and another tab's sign-in replaces it: a tab acts for the account
-    // it shows, or not at all.
-    it(`refuses on ${route} a token sealed for another account than the tab names`, async () => {
-      const { idp, calls } = cognito();
-      const relay = environment(idp);
-      const access = await holding(relay);
-      const res = await relay(asking(route, { access }, { ...body, sub: 'another-account' }));
-      expect([res.statusCode, res.body, res.cookies]).toEqual([
-        401,
-        '{"error":"not_authorized"}',
-        undefined,
-      ]);
-      expect(passkeyCalls(calls)).toEqual([]);
-    });
-
-    it(`refuses on ${route} a sealed token that names no account`, async () => {
-      const { idp, calls } = cognito({
-        respondToAuthChallenge: async () => ({
-          AuthenticationResult: { ...SIGNED_IN.AuthenticationResult, AccessToken: jwt({}) },
-        }),
-      });
-      const relay = environment(idp);
-      const res = await relay(asking(route, { access: await holding(relay) }, body));
-      expect([res.statusCode, res.body]).toEqual([401, '{"error":"not_authorized"}']);
-      expect(passkeyCalls(calls)).toEqual([]);
-    });
-
-    // RFC 6750 §3.1: a token that is good but lacks the scope is a 403, told apart from one that is
-    // not good, so the profile names Google only for the token that is a Google sign-in's.
-    it(`answers on ${route} a token without the admin scope 403, asking for no passkey`, async () => {
-      const { idp, calls } = cognito({
-        respondToAuthChallenge: async () => ({
-          AuthenticationResult: { ...SIGNED_IN.AuthenticationResult, AccessToken: GOOGLE_ACCESS },
-        }),
-      });
-      const relay = environment(idp);
-      const res = await relay(asking(route, { access: await holding(relay) }, body));
-      expect([res.statusCode, res.body, res.cookies]).toEqual([
-        403,
-        '{"error":"insufficient_scope"}',
-        undefined,
-      ]);
-      expect(passkeyCalls(calls)).toEqual([]);
-    });
-
     // Cognito's own tokens always carry `scope`; one without it is Cognito's to judge, as before.
     it(`leaves to Cognito on ${route} a token that names no scope`, async () => {
-      const { idp, calls } = cognito({
-        respondToAuthChallenge: async () => ({
-          AuthenticationResult: {
-            ...SIGNED_IN.AuthenticationResult,
-            AccessToken: jwt({ sub: ACCOUNT, token_use: 'access' }),
-          },
-        }),
-      });
-      const relay = environment(idp);
-      await relay(asking(route, { access: await holding(relay) }, body));
+      const { idp, calls } = cognito();
+      const scopeless = withLiveSession(jwt({ sub: ACCOUNT, token_use: 'access' }));
+      const relay = environment(idp, undefined, PASSES, scopeless);
+      await relay(asking(route, body));
       expect(passkeyCalls(calls)).toHaveLength(1);
     });
 
-    it(`refuses on ${route} a token sealed under a secret since replaced`, async () => {
-      const access = await holding(environment(cognito().idp));
-      const { idp, calls } = cognito({}, [ROTATED_SECRET]);
-      const res = await environment(idp)(asking(route, { access }, body));
-      expect([res.statusCode, res.body]).toEqual([401, '{"error":"not_authorized"}']);
-      expect(passkeyCalls(calls)).toEqual([]);
-    });
-
-    // THE TOKEN COGNITO NO LONGER TAKES — expired, revoked, a user gone — is a session to renew;
-    // a request it refuses is the caller's; anything else is a fault, and logged.
+    // THE TOKEN COGNITO NO LONGER TAKES, expired or revoked, asks for a new sign-in; an account gone or
+    // waiting on a reset is refused; a request it refuses is the caller's; anything else is a fault,
+    // and logged.
     const refusals: [string, number, string][] = [
-      ['NotAuthorizedException', 401, '{"error":"not_authorized"}'],
+      ['NotAuthorizedException', 401, '{"error":"insufficient_user_authentication"}'],
       ['UserNotFoundException', 401, '{"error":"not_authorized"}'],
       ['PasswordResetRequiredException', 401, '{"error":"not_authorized"}'],
       ['InvalidParameterException', 400, '{"error":"invalid_request"}'],
@@ -2996,7 +1967,7 @@ describe('the passkey calls, made with the token the relay holds', () => {
           completeWebAuthnRegistration: refused,
         });
         const relay = environment(idp);
-        const res = await relay(asking(route, { access: await holding(relay) }, body));
+        const res = await relay(asking(route, body));
         expect([res.statusCode, res.body, res.cookies]).toEqual([status, answer, undefined]);
         expect(vi.mocked(console.error).mock.calls.length > 0).toBe(status === 500);
       });
@@ -3024,10 +1995,7 @@ describe('the passkey calls, made with the token the relay holds', () => {
   for (const [route, body] of malformed) {
     it(`refuses ${route} with ${JSON.stringify(body)}, asking Cognito nothing`, async () => {
       const { idp, calls } = cognito();
-      const relay = environment(idp);
-      const access = await holding(relay);
-      calls.length = 0;
-      const res = await relay(asking(route, { access }, body));
+      const res = await environment(idp)(asking(route, body));
       expect([res.statusCode, res.body, res.cookies]).toEqual([
         400,
         '{"error":"invalid_request"}',
@@ -3037,20 +2005,19 @@ describe('the passkey calls, made with the token the relay holds', () => {
     });
   }
 
-  it('never puts the token or its sealed form in a log line', async () => {
+  it('never puts the token or the session’s id in a log line', async () => {
     const { idp } = cognito({
       startWebAuthnRegistration: async () => {
         throw refusal('InternalErrorException');
       },
     });
     const relay = environment(idp);
-    const access = await holding(relay);
-    await relay(asking(PASSKEY_START_ROUTE, { access }));
+    await relay(asking(PASSKEY_START_ROUTE));
     expect(console.error).toHaveBeenCalled();
     const logged = JSON.stringify(vi.mocked(console.error).mock.calls, (_, v: unknown) =>
       v instanceof Error ? `${v.name}: ${v.message}` : v,
     );
-    for (const needle of [ACCESS, access, SECRET]) {
+    for (const needle of [ACCESS, BROWSER_SESSION, SECRET]) {
       expect([needle, logged.includes(needle)]).toEqual([needle, false]);
     }
   });
@@ -3222,8 +2189,7 @@ const GOOGLE: Kind = {
 const KINDS = [PASSWORD, PASSKEY, GOOGLE];
 
 /** What a completed sign-in sets, the Google flow's cookie cleared last where it was Google's. */
-const cookiesAfter = (kind: Kind) =>
-  kind.google ? [...SIGNED_IN_COOKIES, FLOW_CLEARED] : SIGNED_IN_COOKIES;
+const cookiesAfter = (kind: Kind) => (kind.google ? [started, FLOW_CLEARED] : [started]);
 
 /** A claim given as `undefined` is left out of the token, which is how one goes missing. */
 const REFUSED_CLAIMS: [string, Record<string, unknown>][] = [
@@ -3261,7 +2227,7 @@ describe('a completed sign-in opens a session in the table', () => {
       it('opens one session for the account that signed in, under the hash of the id it sets', async () => {
         const store = storing(db);
         const { res } = await signIn(store);
-        expect([res.statusCode, bodyOf(res)]).toEqual([200, { idToken: ID, expiresIn: 3600 }]);
+        expect([res.statusCode, bodyOf(res)]).toEqual([200, { status: 'signed_in' }]);
         expect(res.cookies).toEqual(cookiesAfter(kind));
         expect(await tableOf(db)).toEqual([
           expect.objectContaining({
@@ -3302,7 +2268,7 @@ describe('a completed sign-in opens a session in the table', () => {
       it('ends the session the browser presented, and no other', async () => {
         const [a, b] = [await plant(db, ACCOUNT), await plant(db, ACCOUNT)];
         const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
-        const { res } = await signIn(storing(db), { session: a, refresh: ROTATED, origin: ORIGIN });
+        const { res } = await signIn(storing(db), { session: a });
         expect(res.statusCode).toBe(200);
         expect(await hashesOf(db)).toEqual(hashed(sessionIn(res), b, c));
       });
@@ -3379,7 +2345,7 @@ describe('a completed sign-in opens a session in the table', () => {
           const before = await tableOf(db);
           const { res } = await signIn(
             storing(db),
-            { session: earlier, refresh: ROTATED },
+            { session: earlier },
             kind.withId(jwt(idClaims(claims))),
           );
           expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
@@ -3399,8 +2365,8 @@ describe('a completed sign-in opens a session in the table', () => {
         expect(await tableOf(db)).toEqual(before);
       });
 
-      // A SESSION THAT CANNOT BE STORED LEAVES NO HALF-SIGNED-IN BROWSER: no cookie goes out, the
-      // tokens Cognito just issued are revoked, and the ones the browser carried are as they were.
+      // A SESSION THAT CANNOT BE STORED LEAVES NO HALF-SIGNED-IN BROWSER: no cookie goes out, and the
+      // session the browser carried is as it was.
       const failures: [string, (store: Store) => void][] = [
         [
           'the store cannot be reached',
@@ -3427,37 +2393,12 @@ describe('a completed sign-in opens a session in the table', () => {
           const before = await hashesOf(db);
           const store = storing(db);
           fail(store);
-          const { res, of } = await signIn(store, {
-            session: earlier,
-            refresh: ROTATED,
-            origin: ORIGIN,
-          });
+          const { res } = await signIn(store, { session: earlier });
           expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
-          expect(of('revokeToken')).toEqual([
-            { Token: REFRESH, ClientId: CLIENT, ClientSecret: SECRET },
-          ]);
           expect(await hashesOf(db)).toEqual(before);
           expect(store.ended).toBe(store.opened);
         });
       }
-
-      it('answers the same failure when revoking the new token fails as well', async () => {
-        const earlier = await plant(db, ACCOUNT);
-        const store = storing(db);
-        store.down = true;
-        const { res } = await signIn(
-          store,
-          { session: earlier, refresh: ROTATED },
-          {
-            ...kind.withId(ID),
-            revokeToken: async () => {
-              throw refusal('TooManyRequestsException');
-            },
-          },
-        );
-        expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
-        expect(await hashesOf(db)).toEqual(hashed(earlier));
-      });
     });
   }
 
@@ -3489,7 +2430,7 @@ describe('a completed sign-in opens a session in the table', () => {
   });
 
   // `pg` EMITS A DROPPED CONNECTION AS WELL AS REJECTING ITS QUERY, and an `error` nobody listens
-  // for ends the process before any answer or revocation.
+  // for ends the process before any answer.
   it('listens for a dropped connection on every one it opens', async () => {
     const store = storing(db);
     await signedInBefore(store);
@@ -3590,89 +2531,6 @@ describe('a completed sign-in opens a session in the table', () => {
       [FLOW_CLEARED],
     ]);
     expect(await tableOf(db)).toEqual(before);
-  });
-});
-
-// THE SEALED TOKEN OUTLIVES AN IDLE SESSION, so it opens nothing alone: a browser left past the limit
-// would otherwise still take a new passkey, a way in that outlasts the session.
-describe('a passkey call needs the live session of the account it names', () => {
-  let db: PGlite;
-  beforeEach(async () => {
-    db = await userDb();
-  });
-  const signedIn = async () => {
-    const store = storing(db);
-    const clock = { now: T0 };
-    const { idp, calls } = cognito();
-    const relay = environment(idp, () => clock.now, PASSES, store.open);
-    const res = await settingUpWith(() => relay(SIGN_IN));
-    const made = calls.length;
-    return {
-      store,
-      clock,
-      relay,
-      access: accessIn(res),
-      session: sessionIn(res),
-      asked: () => calls.slice(made).filter(({ op }) => /WebAuthn/.test(op)),
-    };
-  };
-  const refused = [401, '{"error":"not_authorized"}', undefined];
-
-  describe.each([
-    [PASSKEY_LIST_ROUTE, {}],
-    [PASSKEY_START_ROUTE, {}],
-    [PASSKEY_COMPLETE_ROUTE, { credential: CREDENTIAL }],
-  ] as const)('%s', (route, extra) => {
-    const body = { sub: ACCOUNT, ...extra };
-
-    it('is made under a live one, whose limits it does not move', async () => {
-      const { relay, access, session, clock, asked } = await signedIn();
-      const before = await tableOf(db);
-      clock.now = T0 + 2 * HOUR - 1;
-      const res = await relay(asking(route, { access, session }, body));
-      expect([res.statusCode, res.cookies]).toEqual([200, undefined]);
-      expect(asked()).toHaveLength(1);
-      expect(await tableOf(db)).toEqual(before);
-    });
-
-    it('is refused once the session has gone two hours unused, its token still good', async () => {
-      const { relay, access, session, clock, asked } = await signedIn();
-      clock.now = T0 + 2 * HOUR;
-      const res = await relay(asking(route, { access, session }, body));
-      expect([res.statusCode, res.body, res.cookies]).toEqual(refused);
-      expect(asked()).toEqual([]);
-    });
-
-    it('is refused with no session cookie, and with one whose row was ended', async () => {
-      const { relay, access, session, asked } = await signedIn();
-      const none = await relay(asking(route, { access, session: undefined }, body));
-      expect([none.statusCode, none.body, none.cookies]).toEqual(refused);
-      await db.query('DELETE FROM "session"');
-      const ended = await relay(asking(route, { access, session }, body));
-      expect([ended.statusCode, ended.body, ended.cookies]).toEqual(refused);
-      expect(asked()).toEqual([]);
-    });
-
-    it('is refused under another account’s session', async () => {
-      const { relay, access, asked } = await signedIn();
-      const other = await plant(db, '5a1b2c3d-0000-4000-8000-0000000000b2');
-      const res = await relay(asking(route, { access, session: other }, body));
-      expect([res.statusCode, res.body, res.cookies]).toEqual(refused);
-      expect(asked()).toEqual([]);
-    });
-
-    it('is a failure, logged, while the table cannot be read', async () => {
-      const { relay, access, session, store, asked } = await signedIn();
-      store.down = true;
-      const res = await relay(asking(route, { access, session }, body));
-      expect([res.statusCode, res.body, res.cookies]).toEqual([
-        500,
-        '{"error":"internal"}',
-        undefined,
-      ]);
-      expect(console.error).toHaveBeenCalled();
-      expect(asked()).toEqual([]);
-    });
   });
 });
 
@@ -3779,7 +2637,7 @@ describe('the session route answers the account of a live session', () => {
     ]);
   });
 
-  // EVERY REFUSAL SAYS WHETHER GOOGLE IS ON, as a refused refresh does, so the page that finds its
+  // EVERY REFUSAL SAYS WHETHER GOOGLE IS ON, so the page that finds its
   // session over words its sign-in the same, and no refusal sets or clears a cookie.
   const refusedFor = (google: boolean) => [
     401,
@@ -3892,216 +2750,64 @@ describe('the session route answers the account of a live session', () => {
   });
 });
 
-describe('a sign-out ends this session, and no other', () => {
+describe('sign-out everywhere ends every session of the account, this browser’s last', () => {
   let db: PGlite;
   beforeEach(async () => {
     db = await userDb();
   });
-
-  /** A browser's session A, a sibling B of the same account, and C of another account. */
-  const held = async (script: Partial<IdentityClient> = {}) => {
-    const store = storing(db);
-    const pool = cognito(script);
-    const relay = environment(pool.idp, after(0), PASSES, store.open);
-    const [a, b] = [await plant(db, ACCOUNT), await plant(db, ACCOUNT)];
-    const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
-    return { store, relay, of: pool.of, a, b, c };
-  };
-  const out = (jar: Jar) => carrying(SIGN_OUT_ROUTE, { refresh: REFRESH, origin: ORIGIN, ...jar });
-
-  it('ends the session it presents, as it forgets the tokens, and leaves every other', async () => {
-    const { relay, a, b, c } = await held();
-    const res = await relay(out({ session: a }));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([
-      200,
-      '{"status":"signed_out"}',
-      FORGOTTEN,
-    ]);
-    expect(await hashesOf(db)).toEqual(hashed(b, c));
-    expect(
-      (await relay({ ...post(SESSION_ROUTE), cookies: cookiesOf({ session: a }) })).statusCode,
-    ).toBe(401);
-    expect(
-      (await relay({ ...post(SESSION_ROUTE), cookies: cookiesOf({ session: b }) })).statusCode,
-    ).toBe(200);
-  });
-
-  it('clears the cookie of a browser with no session, without opening the store', async () => {
-    const { relay, store, a, b, c } = await held();
-    const res = await relay(out({}));
-    expect([res.statusCode, res.cookies]).toEqual([200, FORGOTTEN]);
-    expect(store.opened).toBe(0);
-    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
-  });
-
-  // BOTH ARE ALWAYS ATTEMPTED, and either failing answers a failure with every cookie kept.
-  it('answers a failure, with no cookie, when the session cannot be ended, revoking all the same', async () => {
-    const { relay, store, of, a, b, c } = await held();
-    store.refuse = { match: /\bDELETE\b/i, code: '08006' };
-    const res = await relay(out({ session: a }));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
-    expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN, REFRESH]);
-    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
-    expect(store.ended).toBe(store.opened);
-  });
-
-  it('answers a failure, with no cookie, when the store cannot be reached, revoking all the same', async () => {
-    const { relay, store, of, a, b, c } = await held();
-    store.down = true;
-    const res = await relay(out({ session: a }));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
-    expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN, REFRESH]);
-    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
-  });
-
-  // A CLUSTER THAT STALLS RATHER THAN REFUSES outlasts the function: the tokens must not wait on it.
-  it('revokes the tokens while the store has yet to answer', async () => {
-    const { of, idp } = cognito();
-    const never: Open = () => new Promise(() => {});
-    void environment(idp, after(0), PASSES, never)(out({ session: 'an-id' }));
-    await vi.waitFor(() =>
-      expect(of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN, REFRESH]),
-    );
-  });
-
-  it('answers a failure, with no cookie, when a token cannot be revoked, ending the session all the same', async () => {
-    const { relay, a, b, c } = await held({
-      revokeToken: async () => {
-        throw refusal('TooManyRequestsException');
-      },
-    });
-    const res = await relay(out({ session: a }));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
-    expect(await hashesOf(db)).toEqual(hashed(b, c));
-  });
-});
-
-describe('a refresh Cognito refuses ends the session it was made in', () => {
-  let db: PGlite;
-  beforeEach(async () => {
-    db = await userDb();
-  });
-
-  const held = async (script: Partial<IdentityClient>) => {
-    const store = storing(db);
-    const pool = cognito(script);
-    const relay = environment(pool.idp, after(0), PASSES, store.open);
-    const [a, b] = [await plant(db, ACCOUNT), await plant(db, ACCOUNT)];
-    const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
-    return { store, relay, of: pool.of, a, b, c };
-  };
-  const refreshing = (jar: Jar) => carrying(REFRESH_ROUTE, jar);
-
-  for (const name of [
-    'NotAuthorizedException',
-    'UserNotFoundException',
-    'InvalidParameterException',
-  ]) {
-    it(`ends the presented session when Cognito answers ${name}, and no other`, async () => {
-      const { relay, a, b, c } = await held({
-        getTokensFromRefreshToken: async () => {
-          throw refusal(name);
-        },
-      });
-      const res = await relay(refreshing({ refresh: REFRESH, origin: ORIGIN, session: a }));
-      expect([res.statusCode, res.cookies]).toEqual([401, ENDED_HERE]);
-      expect(await hashesOf(db)).toEqual(hashed(b, c));
-    });
-  }
-
-  it('ends the presented session when the token it was sent is a replay, and no other', async () => {
-    const { relay, a, b, c } = await held({
-      getTokensFromRefreshToken: async () => {
-        throw refusal('RefreshTokenReuseException', 'Refresh token reuse detected');
-      },
-    });
-    const res = await relay(refreshing({ refresh: ROTATED, origin: ORIGIN, session: a }));
-    expect([res.statusCode, res.cookies]).toEqual([401, FORGOTTEN]);
-    expect(await hashesOf(db)).toEqual(hashed(b, c));
-  });
-
-  // NO REFRESH COOKIE IS NOT A REFUSAL: nothing ended, and no connection made.
-  for (const [what, jar] of [
-    ['no refresh cookie', {}],
-    ['an original and no refresh cookie', { origin: ORIGIN }],
-  ] as [string, Jar][]) {
-    it(`ends nothing for ${what}, clearing the two cookies it clears today`, async () => {
-      const { relay, store, a, b, c } = await held({});
-      const res = await relay(refreshing({ ...jar, session: a }));
-      expect([res.statusCode, res.cookies]).toEqual([401, ENDED]);
-      expect(store.opened).toBe(0);
-      expect(await hashesOf(db)).toEqual(hashed(a, b, c));
-    });
-  }
-
-  it('leaves every session as it was for a refresh that succeeds', async () => {
-    const { relay, store, a, b, c } = await held({});
-    const before = await tableOf(db);
-    const res = await relay(refreshing({ refresh: REFRESH, session: a }));
-    expect([res.statusCode, res.cookies]).toEqual([200, [kept(ROTATED), sealed]]);
-    // IT ASKS FOR THE SESSION FIRST, once, and writes nothing to it.
-    expect([store.opened, store.ended]).toEqual([1, 1]);
-    expect(await tableOf(db)).toEqual(before);
-    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
-  });
-
-  it('leaves every session as it was through a failure that says nothing of the token', async () => {
-    const { relay, a, b, c } = await held({
-      getTokensFromRefreshToken: async () => {
-        throw refusal('TooManyRequestsException');
-      },
-    });
-    const res = await relay(refreshing({ refresh: REFRESH, origin: ORIGIN, session: a }));
-    expect([res.statusCode, res.cookies]).toEqual([500, undefined]);
-    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
-  });
-});
-
-describe('sign-out everywhere ends every session of the account, before Cognito is asked', () => {
-  let db: PGlite;
-  beforeEach(async () => {
-    db = await userDb();
-  });
-
-  const STALE = '{"error":"insufficient_user_authentication"}';
 
   /** A browser signed in through the table, a sibling session of its account, and another's. */
   const signedIn = async (script: Partial<IdentityClient> = {}, now: () => number = after(0)) => {
     const store = storing(db);
     const pool = cognito(script);
     const relay = environment(pool.idp, now, PASSES, store.open);
-    const res = await settingUpWith(() => relay(SIGN_IN));
-    const [access, a] = [accessIn(res) ?? '', sessionIn(res)];
+    const a = sessionIn(await settingUpWith(() => relay(SIGN_IN)));
     const b = await plant(db, ACCOUNT);
     const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
     pool.calls.length = 0;
-    return { store, relay, pool, access, a, b, c };
+    return { store, relay, pool, a, b, c };
   };
-  const everywhere = (jar: Jar, body: unknown = ASKED) =>
-    asking(SIGN_OUT_GLOBAL_ROUTE, { refresh: REFRESH, origin: ORIGIN, ...jar }, body);
 
   it('ends every session of the account, and no other, with Cognito asked afterwards', async () => {
     let leftWhenAsked: string[] | undefined;
-    const { relay, access, a, c } = await signedIn({
+    const { relay, a, c } = await signedIn({
       adminUserGlobalSignOut: async () => {
         leftWhenAsked = await hashesOf(db);
         return {};
       },
     });
-    const res = await relay(everywhere({ access, session: a }));
+    const res = await relay(outEverywhere(a));
     expect([res.statusCode, res.body, res.cookies]).toEqual([
       200,
       '{"status":"signed_out"}',
-      FORGOTTEN,
+      [SESSION_CLEARED],
     ]);
-    expect(leftWhenAsked).toEqual(hashed(c));
+    expect(leftWhenAsked).toEqual(hashed(a, c));
     expect(await hashesOf(db)).toEqual(hashed(c));
   });
 
-  it('ends them for a browser that presents no session cookie', async () => {
-    const { relay, access, c } = await signedIn();
-    const res = await relay(everywhere({ access }));
-    expect([res.statusCode, res.cookies]).toEqual([200, FORGOTTEN]);
+  // THIS BROWSER'S ROW GOES LAST: it holds what the retry asks Cognito with, and without it the press
+  // made again would say signed out over a session begun since.
+  it('ends a session begun after a failure at Cognito, when asked again', async () => {
+    let failing = true;
+    const { relay, pool, a, c } = await signedIn({
+      adminUserGlobalSignOut: async () => {
+        if (failing) throw refusal('TooManyRequestsException');
+        return {};
+      },
+    });
+    const failed = await relay(outEverywhere(a));
+    expect([failed.statusCode, failed.body, failed.cookies]).toEqual([500, INTERNAL, undefined]);
+    expect(await hashesOf(db)).toEqual(hashed(a, c));
+    await plant(db, ACCOUNT);
+    failing = false;
+    const again = await relay(outEverywhere(a));
+    expect([again.statusCode, again.body, again.cookies]).toEqual([
+      200,
+      '{"status":"signed_out"}',
+      [SESSION_CLEARED],
+    ]);
+    expect(pool.of('adminUserGlobalSignOut')).toHaveLength(2);
     expect(await hashesOf(db)).toEqual(hashed(c));
   });
 
@@ -4122,33 +2828,18 @@ describe('sign-out everywhere ends every session of the account, before Cognito 
   ];
   for (const [what, fail] of failures) {
     it(`answers a failure, asking Cognito nothing and clearing nothing, when ${what}`, async () => {
-      const { relay, store, pool, access, a, b, c } = await signedIn();
+      const { relay, store, pool, a, b, c } = await signedIn();
       fail(store);
-      const res = await relay(everywhere({ access, session: a }));
+      const res = await relay(outEverywhere(a));
       expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
-      expect([pool.of('adminUserGlobalSignOut'), pool.of('revokeToken')]).toEqual([[], []]);
+      expect(pool.of('adminUserGlobalSignOut')).toEqual([]);
       expect(await hashesOf(db)).toEqual(hashed(a, b, c));
     });
   }
 
-  // A REFUSAL ENDS NOTHING: the session was not proven the account's, or not fresh enough.
-  it('ends nothing for a sign-in five minutes old', async () => {
-    const { relay, access, a, b, c } = await signedIn({}, after(300));
-    const res = await relay(everywhere({ access, session: a }));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([401, STALE, undefined]);
-    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
-  });
-
-  it('ends nothing for another account than the tab names', async () => {
-    const { relay, access, a, b, c } = await signedIn();
-    const res = await relay(everywhere({ access, session: a }, { sub: 'another-account' }));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([401, NOT_AUTHORIZED, undefined]);
-    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
-  });
-
   it('ends nothing for a body it refuses', async () => {
-    const { relay, access, a, b, c } = await signedIn();
-    const res = await relay(everywhere({ access, session: a }, {}));
+    const { relay, a, b, c } = await signedIn();
+    const res = await relay(outEverywhere(a, {}));
     expect([res.statusCode, res.body, res.cookies]).toEqual([
       400,
       '{"error":"invalid_request"}',
@@ -4157,52 +2848,28 @@ describe('sign-out everywhere ends every session of the account, before Cognito 
     expect(await hashesOf(db)).toEqual(hashed(a, b, c));
   });
 
-  // A SESSION COGNITO NO LONGER TAKES IS OVER HERE, and ends this browser's session alone.
-  it('ends the presented session alone when Cognito no longer takes it', async () => {
-    const { relay, pool, access, a, b, c } = await signedIn({
-      getUser: async () => {
-        throw refusal('NotAuthorizedException');
-      },
-    });
-    const res = await relay(everywhere({ access, session: a }));
-    expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
-      401,
-      { error: 'not_authorized', google: false },
-      ENDED_HERE,
-    ]);
-    expect([pool.of('adminUserGlobalSignOut'), pool.of('revokeToken')]).toEqual([[], []]);
-    expect(await hashesOf(db)).toEqual(hashed(b, c));
-  });
-
-  it('ends the presented session alone for a browser that holds no tokens', async () => {
-    const { relay, a, b, c } = await signedIn();
-    const res = await relay(asking(SIGN_OUT_GLOBAL_ROUTE, { session: a }));
-    expect([res.statusCode, res.cookies]).toEqual([401, ENDED_HERE]);
-    expect(await hashesOf(db)).toEqual(hashed(b, c));
-  });
-
   // THE ROWS ARE ENDED AGAIN AFTER COGNITO: a sign-in that stored its row after the first pass's last
   // delete, while Cognito was still ending the tokens, would otherwise outlive them (#922's race).
   it('ends a session stored while Cognito signs the account out', async () => {
     let racing = '';
-    const { relay, access, a, c } = await signedIn({
+    const { relay, a, c } = await signedIn({
       adminUserGlobalSignOut: async () => {
         racing = await plant(db, ACCOUNT);
         return {};
       },
     });
-    const res = await relay(everywhere({ access, session: a }));
+    const res = await relay(outEverywhere(a));
     expect([res.statusCode, res.body, res.cookies]).toEqual([
       200,
       '{"status":"signed_out"}',
-      FORGOTTEN,
+      [SESSION_CLEARED],
     ]);
     expect(racing).not.toBe('');
     expect(await hashesOf(db)).toEqual(hashed(c));
   });
 
-  // BY THEN COGNITO HAS ENDED EVERY TOKEN, so a second pass that fails costs the answer nothing: it is
-  // logged, and the browser is signed out as it would have been.
+  // A SECOND PASS THAT FAILS LEAVES THIS BROWSER'S ROW, so the answer is a failure and the cookie stays:
+  // asked again, Cognito refuses the token, and the session is over here.
   for (const [what, fail] of [
     [
       'the rows cannot be ended',
@@ -4210,24 +2877,30 @@ describe('sign-out everywhere ends every session of the account, before Cognito 
     ],
     ['the store cannot be reached', (store: Store) => void (store.down = true)],
   ] as const) {
-    it(`answers signed out, logging it, when the second ending fails because ${what}`, async () => {
+    it(`answers a failure when the second ending fails because ${what}, and ends it when asked again`, async () => {
       let breakStore = () => {};
-      const { relay, store, pool, access, a, c } = await signedIn({
+      let signedOutAtCognito = false;
+      const { relay, store, pool, a, c } = await signedIn({
+        getUser: async () => {
+          if (signedOutAtCognito) throw refusal('NotAuthorizedException');
+          return {};
+        },
         adminUserGlobalSignOut: async () => {
+          signedOutAtCognito = true;
           breakStore();
           return {};
         },
       });
       breakStore = () => fail(store);
-      const res = await relay(everywhere({ access, session: a }));
-      expect([res.statusCode, res.body, res.cookies]).toEqual([
-        200,
-        '{"status":"signed_out"}',
-        FORGOTTEN,
-      ]);
+      const res = await relay(outEverywhere(a));
+      expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
       expect(console.error).toHaveBeenCalled();
+      expect(await hashesOf(db)).toEqual(hashed(a, c));
+      store.refuse = undefined;
+      store.down = false;
+      const again = await relay(outEverywhere(a));
+      expect([again.statusCode, again.cookies]).toEqual([401, [SESSION_CLEARED]]);
       expect(pool.of('adminUserGlobalSignOut')).toHaveLength(1);
-      expect(pool.of('revokeToken').map((input) => input.Token)).toEqual([ORIGIN, REFRESH]);
       expect(await hashesOf(db)).toEqual(hashed(c));
     });
   }
@@ -4345,13 +3018,13 @@ describe('a sign-in is kept only while Cognito still takes the token it was give
         ['is throttled', refusal('TooManyRequestsException')],
         ['cannot be reached', refusal('TypeError', 'fetch failed')],
       ] as const) {
-        it(`ends the row it stored alone, revokes the new refresh token and answers a failure with no cookie when Cognito ${why}`, async () => {
+        it(`ends the row it stored alone and answers a failure with no cookie when Cognito ${why}`, async () => {
           // THE BROWSER KEEPS WHAT IT HAD: no cookie goes out, so the session it presented still stands.
           const presented = await plant(db, ACCOUNT);
           const sibling = await plant(db, ACCOUNT);
           const elsewhere = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
           const store = storing(db);
-          const { res, of } = await signingIn(
+          const { res } = await signingIn(
             store,
             judging(async () => {
               throw error;
@@ -4359,30 +3032,12 @@ describe('a sign-in is kept only while Cognito still takes the token it was give
             { session: presented },
           );
           expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
-          expect(of('revokeToken')).toEqual([
-            { Token: REFRESH, ClientId: CLIENT, ClientSecret: SECRET },
-          ]);
           expect(await hashesOf(db)).toEqual(hashed(presented, sibling, elsewhere));
           expect(store.ended).toBe(store.opened);
         });
       }
     });
   }
-
-  it('answers the same failure when revoking the new token fails as well', async () => {
-    const [scenario] = SCENARIOS;
-    const { idp } = scenario.kind.pool({
-      getUser: async () => {
-        throw refusal('NotAuthorizedException');
-      },
-      revokeToken: async () => {
-        throw refusal('TooManyRequestsException');
-      },
-    });
-    const res = await environment(idp, after(0), PASSES, storing(db).open)(scenario.kind.event());
-    expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
-    expect(await tableOf(db)).toEqual([]);
-  });
 
   // A BROWSER HOLDS ONE SESSION (ASVS 5.0 7.2.4), so a sign-in that cannot end the earlier one fails and
   // leaves it, ending the row it stored.
@@ -4400,11 +3055,10 @@ describe('a sign-in is kept only while Cognito still takes the token it was give
         },
       };
     };
-    const { idp, of } = PASSKEY.pool();
+    const { idp } = PASSKEY.pool();
     const relay = environment(idp, after(0), PASSES, open);
     const res = await relay(PASSKEY.event({ session: presented }));
     expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
-    expect(of('revokeToken')).toEqual([{ Token: REFRESH, ClientId: CLIENT, ClientSecret: SECRET }]);
     expect(await hashesOf(db)).toEqual(hashed(presented));
     expect(store.ended).toBe(store.opened);
   });
@@ -4421,169 +3075,6 @@ describe('a sign-in is kept only while Cognito still takes the token it was give
   });
 });
 
-// A REFRESH IS MADE IN A SESSION: the relay asks for it before it asks Cognito, and a browser whose
-// session is over is told so as one whose refresh token Cognito refuses is, whatever its cookies hold.
-describe('a refresh is made in a live session, and moves neither of its limits', () => {
-  let db: PGlite;
-  beforeEach(async () => {
-    db = await userDb();
-  });
-
-  /** A relay over the table, its clock one the test moves. */
-  const over = (providers: string[] = WITHOUT_GOOGLE) => {
-    const store = storing(db);
-    const clock = { now: T0 };
-    const pool = cognito({}, [SECRET], providers);
-    const relay = environment(pool.idp, () => clock.now, PASSES, store.open);
-    return { store, clock, relay, pool };
-  };
-  const refreshing = (jar: Jar) =>
-    carrying(REFRESH_ROUTE, { refresh: REFRESH, origin: ORIGIN, ...jar });
-
-  it('refreshes as it does today, and writes nothing to the session', async () => {
-    const id = await plant(db, ACCOUNT);
-    const before = await tableOf(db);
-    const { relay, store, pool } = over();
-    const res = await relay(refreshing({ session: id }));
-    expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
-      200,
-      { idToken: ID, expiresIn: 3600, google: false },
-      [kept(ROTATED), sealed],
-    ]);
-    expect(pool.of('getTokensFromRefreshToken')).toEqual([
-      { RefreshToken: REFRESH, ClientId: CLIENT, ClientSecret: SECRET },
-    ]);
-    expect(await tableOf(db)).toEqual(before);
-    expect(store.ended).toBe(store.opened);
-  });
-
-  // NEITHER LIMIT MOVES: refreshing for an hour leaves the session idle at its two hours, and the
-  // refresh that follows is refused as it would have been.
-  it('moves neither limit, so the session ends when it would have', async () => {
-    const id = await plant(db, ACCOUNT);
-    const before = await tableOf(db);
-    const { relay, clock } = over();
-    clock.now = T0 + HOUR;
-    expect((await relay(refreshing({ session: id }))).statusCode).toBe(200);
-    expect(await tableOf(db)).toEqual(before);
-    clock.now = T0 + 2 * HOUR;
-    const res = await relay(refreshing({ session: id }));
-    expect([res.statusCode, res.cookies]).toEqual([401, ENDED_HERE]);
-  });
-
-  it('is live a millisecond inside two hours idle, and a millisecond inside its day', async () => {
-    const idle = await plant(db, ACCOUNT, EMAIL, T0 - 2 * HOUR + 1);
-    const day = await plant(db, ACCOUNT, EMAIL, T0 - 24 * HOUR + 1);
-    await db.query('UPDATE "session" SET last_used_at = $1::timestamptz WHERE id_hash = $2', [
-      new Date(T0 - 1).toISOString(),
-      sha256(day),
-    ]);
-    const { relay } = over();
-    for (const id of [idle, day]) {
-      expect((await relay(refreshing({ session: id }))).statusCode).toBe(200);
-    }
-  });
-
-  const notLive: [string, () => Promise<Jar>][] = [
-    ['no session cookie', async () => ({ session: undefined })],
-    [
-      'an id the table does not hold',
-      async () => ({ session: randomBytes(32).toString('base64url') }),
-    ],
-    [
-      'a session that ended',
-      async () => {
-        const session = await plant(db, ACCOUNT);
-        await db.query('DELETE FROM "session"');
-        return { session };
-      },
-    ],
-    [
-      'a session idle for two hours',
-      async () => ({ session: await plant(db, ACCOUNT, EMAIL, T0 - 2 * HOUR) }),
-    ],
-    [
-      'a session at its twenty-four hours, however lately used',
-      async () => {
-        const session = await plant(db, ACCOUNT, EMAIL, T0 - 24 * HOUR);
-        await db.query('UPDATE "session" SET last_used_at = $1::timestamptz', [
-          new Date(T0 - 1).toISOString(),
-        ]);
-        return { session };
-      },
-    ],
-  ];
-  for (const [what, arrange] of notLive) {
-    it(`answers ${what} as a session that ended, and asks Cognito for no tokens`, async () => {
-      const jar = await arrange();
-      const { relay, pool } = over();
-      const res = await relay(refreshing(jar));
-      expect([res.statusCode, res.body, res.cookies]).toEqual([
-        401,
-        '{"error":"not_authorized","google":false}',
-        ENDED_HERE,
-      ]);
-      expect(pool.of('getTokensFromRefreshToken')).toEqual([]);
-    });
-  }
-
-  it('says whether Google is on in that answer, as it does in any refusal', async () => {
-    const { relay } = over(WITH_GOOGLE);
-    const res = await relay(refreshing({ session: undefined }));
-    expect([res.statusCode, res.body]).toEqual([401, '{"error":"not_authorized","google":true}']);
-  });
-
-  it('answers a store that holds no session as one that ended', async () => {
-    const pool = cognito({}, [SECRET], WITHOUT_GOOGLE);
-    const relay = environment(pool.idp, () => T0, PASSES, nowhere);
-    const res = await relay(refreshing({ session: BROWSER_SESSION }));
-    expect([res.statusCode, res.cookies]).toEqual([401, ENDED_HERE]);
-    expect(pool.of('getTokensFromRefreshToken')).toEqual([]);
-  });
-
-  it('never opens the store for a refresh that carries no session cookie', async () => {
-    const { relay, store } = over();
-    await relay(refreshing({ session: undefined }));
-    expect(store.opened).toBe(0);
-  });
-
-  // TODAY'S ANSWER, as it was: with no refresh cookie there is nothing to refresh, session or none.
-  for (const [what, jar] of [
-    ['no session cookie either', { session: undefined }],
-    ['a live session', { session: 'S'.repeat(43) }],
-  ] as [string, Jar][]) {
-    it(`answers a request with no refresh cookie as it always has, with ${what}`, async () => {
-      const { relay, store, pool } = over();
-      const res = await relay(carrying(REFRESH_ROUTE, jar));
-      expect([res.statusCode, res.body, res.cookies]).toEqual([
-        401,
-        '{"error":"not_authorized","google":false}',
-        ENDED,
-      ]);
-      expect(store.opened).toBe(0);
-      expect(pool.of('getTokensFromRefreshToken')).toEqual([]);
-    });
-  }
-
-  for (const [what, fail] of [
-    ['cannot be reached', (store: Store) => void (store.down = true)],
-    [
-      'cannot be read',
-      (store: Store) => void (store.refuse = { match: /\bSELECT\b/i, code: '08006' }),
-    ],
-  ] as const) {
-    it(`answers a failure with no cookie, asking Cognito nothing, when the store ${what}`, async () => {
-      const session = await plant(db, ACCOUNT);
-      const { relay, store, pool } = over();
-      fail(store);
-      const res = await relay(refreshing({ session }));
-      expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
-      expect(pool.of('getTokensFromRefreshToken')).toEqual([]);
-      expect(store.ended).toBe(store.opened);
-    });
-  }
-});
-
 describe('a request the relay does not answer at all', () => {
   const ROUTES: [string, ApiEvent][] = [
     [
@@ -4598,8 +3089,7 @@ describe('a request the relay does not answer at all', () => {
         responses: { USERNAME: EMAIL, CREDENTIAL: '{}' },
       }),
     ],
-    [REFRESH_ROUTE, carrying(REFRESH_ROUTE)],
-    [SIGN_OUT_ROUTE, carrying(SIGN_OUT_ROUTE)],
+    [SIGN_OUT_ROUTE, bySession(SIGN_OUT_ROUTE, BROWSER_SESSION)],
     [GOOGLE_BEGIN_ROUTE, post(GOOGLE_BEGIN_ROUTE)],
     [
       GOOGLE_COMPLETE_ROUTE,
@@ -4608,18 +3098,13 @@ describe('a request the relay does not answer at all', () => {
         cookies: cookiesOf({ google: `${STATE}.${VERIFIER}` }),
       },
     ],
-    [SESSION_ROUTE, { ...post(SESSION_ROUTE), cookies: cookiesOf({ session: 'S'.repeat(43) }) }],
-    // `SEALED` IS A PLACEHOLDER: only a sign-in in the same environment seals a token it can open.
-    [PASSKEY_LIST_ROUTE, asking(PASSKEY_LIST_ROUTE, { access: 'SEALED' })],
-    [PASSKEY_START_ROUTE, asking(PASSKEY_START_ROUTE, { access: 'SEALED' })],
-    [SIGN_OUT_GLOBAL_ROUTE, asking(SIGN_OUT_GLOBAL_ROUTE, { access: 'SEALED' })],
+    [SESSION_ROUTE, bySession(SESSION_ROUTE, BROWSER_SESSION)],
+    [PASSKEY_LIST_ROUTE, asking(PASSKEY_LIST_ROUTE)],
+    [PASSKEY_START_ROUTE, asking(PASSKEY_START_ROUTE)],
+    [SIGN_OUT_GLOBAL_ROUTE, asking(SIGN_OUT_GLOBAL_ROUTE)],
     [
       PASSKEY_COMPLETE_ROUTE,
-      asking(
-        PASSKEY_COMPLETE_ROUTE,
-        { access: 'SEALED' },
-        { sub: ACCOUNT, credential: CREDENTIAL },
-      ),
+      asking(PASSKEY_COMPLETE_ROUTE, { sub: ACCOUNT, credential: CREDENTIAL }),
     ],
   ];
   const forged: [string, Record<string, string | undefined>][] = [
@@ -4650,17 +3135,11 @@ describe('a request the relay does not answer at all', () => {
     // At the sign-in's own second, which sign-out everywhere admits.
     it(`admits a same-origin fetch on ${route}`, async () => {
       const relay = environment(cognito({}, [SECRET], WITH_GOOGLE).idp, after(0));
-      const access = event.cookies?.includes('__Host-Http-access=SEALED')
-        ? await holding(relay)
-        : undefined;
       const res = await relay({
         ...event,
         headers: { ...event.headers, 'sec-fetch-site': 'same-origin' },
-        cookies: event.cookies?.map((cookie) =>
-          cookie === '__Host-Http-access=SEALED' ? `__Host-Http-access=${access}` : cookie,
-        ),
       });
-      // THE STORE HOLDS A LIVE SESSION, which the session route and a refresh ask for: past the gate
+      // THE STORE HOLDS A LIVE SESSION, whichever route asks for one: past the gate
       // every route answers its own 200, where a 403 would be the gate's.
       expect(res.statusCode).toBe(200);
     });
@@ -4670,8 +3149,8 @@ describe('a request the relay does not answer at all', () => {
   it('refuses a GET, asking Cognito nothing', async () => {
     const { idp, calls } = cognito();
     const res = await environment(idp)({
-      ...carrying(REFRESH_ROUTE),
-      routeKey: 'GET /auth/refresh',
+      ...bySession(SESSION_ROUTE, BROWSER_SESSION),
+      routeKey: 'GET /auth/session',
     });
     expect([res.statusCode, res.cookies]).toEqual([400, undefined]);
     expect(calls).toEqual([]);
@@ -4690,24 +3169,977 @@ describe('the handler answers rather than throwing', () => {
   });
 });
 
-// THE PAGE HOLDS THE ID TOKEN ALONE (*Auth model*): over every answer this file was given and every
-// example the document publishes, the access token is in no body, and in no cookie unsealed.
-describe('no answer carries the access token, on any route', () => {
-  const NAMED = /"access_?token"/i;
+// THE BROWSER IS HANDED NO TOKEN (*Auth model*): a completed sign-in leaves it the session's id and
+// nothing else, and the passkey calls and sign-out everywhere read the access token from the session's
+// row. These sign in through the relay on PGlite, so each row holds what a sign-in really sealed.
+const ROW_USERNAME = 'the-pool-username-of-the-row';
+/** What a row holds. Its own `username` claim is not the row's, so a call that took the username from
+ *  the token and not from the row would show. */
+const ROW_ACCESS = jwt({
+  sub: ACCOUNT,
+  token_use: 'access',
+  scope: 'aws.cognito.signin.user.admin',
+  auth_time: AUTH_TIME,
+  username: ACCOUNT,
+  jti: 'the-token-the-row-holds',
+});
+const ROW_ID = jwt(idClaims({ 'cognito:username': ROW_USERNAME }));
+/** A Google sign-in's own ID and refresh tokens, apart from a password sign-in's. */
+const GOOGLE_ID = jwt(
+  idClaims({ 'cognito:username': GOOGLE_USERNAME, jti: 'the-google-id-token' }),
+);
+const GOOGLE_REFRESH = 'google.refresh.token.jwe';
+const LOGOUT_AT = `https://${DOMAIN}/logout?client_id=${CLIENT}`;
+const NEW_SIGN_IN_NEEDED = '{"error":"insufficient_user_authentication"}';
+const SIGNED_IN_WORD = '{"status":"signed_in"}';
+const SIGNED_OUT_WORD = '{"status":"signed_out"}';
+const TOKEN_KEY = /"?(?:id|access|refresh)_?token"?\s*[:=]/i;
 
-  it('puts the token in no body, no header and no cookie', () => {
+const outEverywhere = (session: string | undefined, body: unknown = ASKED) =>
+  bySession(SIGN_OUT_GLOBAL_ROUTE, session, body);
+
+/** Every Cognito call by name, so a call the client no longer has is still named. */
+const namesOf = (calls: { op: unknown }[]) => calls.map(({ op }) => String(op));
+/** The calls a relay with no refresh token has no reason to make. */
+const tokenCallsIn = (calls: { op: unknown }[]) =>
+  namesOf(calls).filter((name) => name === 'revokeToken' || name === 'getTokensFromRefreshToken');
+
+const refusing = (name: string) => async (): Promise<never> => {
+  throw refusal(name);
+};
+const PASSKEYS_REFUSED = (name: string): Partial<IdentityClient> => ({
+  listWebAuthnCredentials: refusing(name),
+  startWebAuthnRegistration: refusing(name),
+  completeWebAuthnRegistration: refusing(name),
+});
+
+/** A relay over the table, its clock one the test moves. A pool that issues `ROW_ACCESS` to a
+ *  password sign-in and a Google token to a Google one, both under `ROW_ID`, unless `script` says. */
+const onRows = (
+  db: PGlite,
+  script: Partial<IdentityClient> = {},
+  providers: string[] = WITHOUT_GOOGLE,
+) => {
+  const store = storing(db);
+  const clock = { now: T0 };
+  const pool = cognito(
+    {
+      respondToAuthChallenge: async () => ({
+        AuthenticationResult: {
+          IdToken: ROW_ID,
+          AccessToken: ROW_ACCESS,
+          RefreshToken: REFRESH,
+          ExpiresIn: 3600,
+        },
+      }),
+      redeemCode: async () => ({
+        id_token: ROW_ID,
+        access_token: GOOGLE_ACCESS,
+        refresh_token: GOOGLE_REFRESH,
+        expires_in: 3600,
+      }),
+      ...script,
+    },
+    [SECRET],
+    providers,
+  );
+  const relay = environment(pool.idp, () => clock.now, PASSES, store.open);
+  /** A browser's sign-in: the session id it was given, and no call of Cognito's remembered. */
+  const signIn = async (kind: Kind = PASSKEY) => {
+    const id = sessionIn(await relay(kind.event()));
+    pool.calls.length = 0;
+    return id;
+  };
+  return { store, clock, pool, relay, signIn };
+};
+
+/** What a row can hold that its id's key does not open. */
+const UNOPENABLE: [string, (stored: string) => string][] = [
+  ['text that was never sealed', () => 'not-a-sealed-value'],
+  ['the token itself, unsealed', () => ROW_ACCESS],
+  ['a value sealed under another key', () => seal(randomBytes(32), ROW_ACCESS)],
+  [
+    'a sealed value with one character changed',
+    (stored) => stored.slice(0, 20) + (stored[20] === 'A' ? 'B' : 'A') + stored.slice(21),
+  ],
+  ['a sealed value cut short', (stored) => stored.slice(0, 20)],
+];
+const spoiling = async (db: PGlite, session: string, spoil: (stored: string) => string) => {
+  const { rows } = await db.query<{ access_token: string }>(
+    'SELECT access_token FROM "session" WHERE id_hash = $1',
+    [sha256(session)],
+  );
+  await db.query('UPDATE "session" SET access_token = $1 WHERE id_hash = $2', [
+    spoil(rows[0].access_token),
+    sha256(session),
+  ]);
+};
+/** The sign-in a row names moved to `at`, which is the one thing sign-out everywhere asks its age of. */
+const signedInAt = (db: PGlite, session: string, at: number) =>
+  db.query('UPDATE "session" SET authenticated_at = $1::timestamptz WHERE id_hash = $2', [
+    new Date(at).toISOString(),
+    sha256(session),
+  ]);
+
+describe('a completed sign-in answers that it is signed in, and leaves the browser the session’s cookie alone', () => {
+  let db: PGlite;
+  beforeEach(async () => {
+    db = await userDb();
+  });
+
+  for (const kind of KINDS) {
+    describe(kind.name, () => {
+      const signIn = async (script?: Partial<IdentityClient>, store: Store = storing(db)) => {
+        const { idp, calls } = kind.pool(script);
+        const res = await environment(idp, after(0), PASSES, store.open)(kind.event());
+        return { res, calls };
+      };
+
+      // OWASP: "Use `Cache-Control: no-store` on responses containing session identifiers".
+      it('answers 200 with that word, never to be stored, and sets the session’s cookie alone', async () => {
+        const { res } = await signIn();
+        expect([res.statusCode, res.body, res.headers['cache-control'], res.cookies]).toEqual([
+          200,
+          SIGNED_IN_WORD,
+          'no-store',
+          kind.google ? [started, FLOW_CLEARED] : [started],
+        ]);
+      });
+
+      it('hands the browser no token, no sealed form of one and no key that names one', async () => {
+        const { res } = await signIn();
+        const [row] = await tableOf(db);
+        const text = [
+          res.body,
+          JSON.stringify(res.headers),
+          JSON.stringify(res.cookies ?? []),
+        ].join('\n');
+        const tokens = [ID, ACCESS, REFRESH, ID.split('.')[1], ACCESS.split('.')[1]];
+        for (const secret of [...tokens, String(row.access_token)]) {
+          expect([secret, text.includes(secret)]).toEqual([secret, false]);
+        }
+        expect(text).not.toMatch(TOKEN_KEY);
+      });
+
+      // THE REFRESH TOKEN IS DROPPED, never revoked: revoking it would end the access token the row keeps.
+      it('revokes nothing and asks for no refresh', async () => {
+        const { calls } = await signIn();
+        expect(tokenCallsIn(calls)).toEqual([]);
+      });
+
+      // THE TOKENS NEVER LEFT THE FUNCTION, so a sign-in that fails has nothing to revoke.
+      const failures: [string, Partial<IdentityClient>, (store: Store) => void][] = [
+        [
+          'its session cannot be stored',
+          {},
+          (store) => {
+            store.down = true;
+          },
+        ],
+        [
+          'Cognito no longer takes the token it issued',
+          { getUser: refusing('NotAuthorizedException'), userInfo: refusing('invalid_token') },
+          () => {},
+        ],
+        ['its ID token names no account', kind.withId(jwt(idClaims({ sub: undefined }))), () => {}],
+      ];
+      for (const [why, script, fail] of failures) {
+        it(`drops the tokens of a sign-in that fails because ${why}, revoking none of them`, async () => {
+          const store = storing(db);
+          fail(store);
+          const { res, calls } = await signIn(script, store);
+          expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
+          expect(tokenCallsIn(calls)).toEqual([]);
+        });
+      }
+    });
+  }
+
+  it('drops the tokens of a Google sign-in that came back as another account, revoking none of them', async () => {
+    const { idp, calls } = GOOGLE.pool();
+    const res = await environment(
+      idp,
+      after(0),
+      PASSES,
+      storing(db).open,
+    )(GOOGLE.event({ google: `${STATE}.${VERIFIER}.${OTHER_ACCOUNT}` }));
+    expect([res.statusCode, bodyOf(res).error, res.cookies]).toEqual([
+      403,
+      'another_account',
+      [FLOW_CLEARED],
+    ]);
+    expect(tokenCallsIn(calls)).toEqual([]);
+    expect(await tableOf(db)).toEqual([]);
+  });
+});
+
+describe('a sign-out answers that it is signed out, clears only the session’s cookie and ends no other session', () => {
+  let db: PGlite;
+  beforeEach(async () => {
+    db = await userDb();
+  });
+
+  /** A browser's session A, a sibling B of the same account, and C of another account. */
+  const held = async (providers: string[] = WITHOUT_GOOGLE) => {
+    const world = onRows(db, {}, providers);
+    const a = await world.signIn();
+    const b = await plant(db, ACCOUNT);
+    const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+    return { ...world, a, b, c };
+  };
+
+  it('ends the session it presents and leaves every other, revoking nothing', async () => {
+    const { relay, pool, a, b, c } = await held();
+    const res = await relay(bySession(SIGN_OUT_ROUTE, a));
+    expect([res.statusCode, res.body, res.cookies]).toEqual([
+      200,
+      SIGNED_OUT_WORD,
+      [SESSION_CLEARED],
+    ]);
+    expect(await hashesOf(db)).toEqual(hashed(b, c));
+    expect(tokenCallsIn(pool.calls)).toEqual([]);
+    expect((await relay(bySession(SESSION_ROUTE, a))).statusCode).toBe(401);
+    expect((await relay(bySession(SESSION_ROUTE, b))).statusCode).toBe(200);
+  });
+
+  it('names Cognito’s logout while Google is on', async () => {
+    const { relay, a } = await held(WITH_GOOGLE);
+    const res = await relay(bySession(SIGN_OUT_ROUTE, a));
+    expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
+      200,
+      { status: 'signed_out', logout: LOGOUT_AT },
+      [SESSION_CLEARED],
+    ]);
+  });
+
+  it('answers the same for a browser with no session cookie, without opening the store', async () => {
+    const { relay, store, a, b, c } = await held();
+    const opened = store.opened;
+    const res = await relay(bySession(SIGN_OUT_ROUTE, undefined));
+    expect([res.statusCode, res.body, res.cookies]).toEqual([
+      200,
+      SIGNED_OUT_WORD,
+      [SESSION_CLEARED],
+    ]);
+    expect(store.opened).toBe(opened);
+    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
+  });
+
+  // A SESSION THAT CANNOT BE ENDED KEEPS ITS COOKIE, so the retry can still end it.
+  for (const [what, fail] of [
+    [
+      'the row cannot be ended',
+      (store: Store) => void (store.refuse = { match: /\bDELETE\b/i, code: '08006' }),
+    ],
+    ['the store cannot be reached', (store: Store) => void (store.down = true)],
+  ] as const) {
+    it(`answers a failure, with no cookie, when ${what}`, async () => {
+      const { relay, store, a, b, c } = await held();
+      fail(store);
+      const res = await relay(bySession(SIGN_OUT_ROUTE, a));
+      expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
+      expect(await hashesOf(db)).toEqual(hashed(a, b, c));
+    });
+  }
+});
+
+// THE SEALED TOKEN IS THE ROW'S: a session 23 hours old and kept in use still adds a passkey, while
+// the token Cognito gave it lives, and once that is dead the call says a new sign-in is needed and
+// the session goes on.
+describe('the passkey calls take the token from the session’s row, however old the session', () => {
+  let db: PGlite;
+  beforeEach(async () => {
+    db = await userDb();
+  });
+
+  /** Signed in at the start of the day and still in use 23 hours on: its last use moved, as a data
+   *  call moves it. */
+  const aged = async (script: Partial<IdentityClient> = {}, kind: Kind = PASSKEY) => {
+    const world = onRows(db, script, WITH_GOOGLE);
+    const id = await world.signIn(kind);
+    world.clock.now = T0 + 23 * HOUR;
+    await db.query('UPDATE "session" SET last_used_at = $1::timestamptz', [
+      new Date(world.clock.now - 60_000).toISOString(),
+    ]);
+    return { ...world, id };
+  };
+
+  const PASSKEY_CALLS = [
+    [
+      PASSKEY_LIST_ROUTE,
+      {},
+      'listWebAuthnCredentials',
+      { AccessToken: ROW_ACCESS, MaxResults: 20 },
+    ],
+    [PASSKEY_START_ROUTE, {}, 'startWebAuthnRegistration', { AccessToken: ROW_ACCESS }],
+    [
+      PASSKEY_COMPLETE_ROUTE,
+      { credential: CREDENTIAL },
+      'completeWebAuthnRegistration',
+      { AccessToken: ROW_ACCESS, Credential: CREDENTIAL },
+    ],
+  ] as const;
+
+  for (const [route, extra, op, given] of PASSKEY_CALLS) {
+    describe(route, () => {
+      const body = { sub: ACCOUNT, ...extra };
+
+      it('works on a session 23 hours old and kept in use, with the token the row holds', async () => {
+        const { relay, pool, id } = await aged();
+        const before = await tableOf(db);
+        const res = await relay(bySession(route, id, body));
+        expect([res.statusCode, res.cookies]).toEqual([200, undefined]);
+        expect(pool.of(op)).toEqual([given]);
+        expect(await tableOf(db)).toEqual(before);
+      });
+
+      it('answers that a new sign-in is needed once Cognito no longer takes the token, and the session goes on', async () => {
+        const { relay, pool, id } = await aged(PASSKEYS_REFUSED('NotAuthorizedException'));
+        const before = await tableOf(db);
+        const res = await relay(bySession(route, id, body));
+        expect([res.statusCode, res.body, res.cookies]).toEqual([
+          401,
+          NEW_SIGN_IN_NEEDED,
+          undefined,
+        ]);
+        expect(pool.of(op)).toEqual([given]);
+        expect(await tableOf(db)).toEqual(before);
+        const still = await relay(bySession(SESSION_ROUTE, id));
+        expect([still.statusCode, bodyOf(still)]).toEqual([
+          200,
+          expect.objectContaining({ sub: ACCOUNT, email: EMAIL }),
+        ]);
+      });
+
+      for (const [what, spoil] of UNOPENABLE) {
+        it(`answers that a new sign-in is needed for ${what}, asking Cognito nothing`, async () => {
+          const { relay, pool, id } = await aged();
+          await spoiling(db, id, spoil);
+          const before = await tableOf(db);
+          const res = await relay(bySession(route, id, body));
+          expect([res.statusCode, res.body, res.cookies]).toEqual([
+            401,
+            NEW_SIGN_IN_NEEDED,
+            undefined,
+          ]);
+          expect(pool.of(op)).toEqual([]);
+          expect(await tableOf(db)).toEqual(before);
+          expect((await relay(bySession(SESSION_ROUTE, id))).statusCode).toBe(200);
+        });
+      }
+
+      // RFC 6750 §3.1: a Google sign-in's token is good and lacks the scope, which is not a dead token.
+      it('answers 403 for a row whose token lacks the admin scope, asking Cognito nothing', async () => {
+        const { relay, pool, id } = await aged({}, GOOGLE);
+        const res = await relay(bySession(route, id, body));
+        expect([res.statusCode, res.body, res.cookies]).toEqual([
+          403,
+          '{"error":"insufficient_scope"}',
+          undefined,
+        ]);
+        expect(pool.of(op)).toEqual([]);
+      });
+
+      it('is refused once the session has gone two hours unused, though the day is not over', async () => {
+        const { relay, pool, id } = await aged();
+        await db.query('UPDATE "session" SET last_used_at = $1::timestamptz', [
+          new Date(T0).toISOString(),
+        ]);
+        const res = await relay(bySession(route, id, body));
+        expect([res.statusCode, res.body, res.cookies]).toEqual([401, NOT_AUTHORIZED, undefined]);
+        expect(pool.of(op)).toEqual([]);
+      });
+
+      it('is a failure, logged, while the table cannot be read', async () => {
+        const { relay, store, pool, id } = await aged();
+        store.down = true;
+        const res = await relay(bySession(route, id, body));
+        expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
+        expect(console.error).toHaveBeenCalled();
+        expect(pool.of(op)).toEqual([]);
+      });
+
+      it('is refused with no session cookie, and with one that names no row', async () => {
+        const { relay, pool } = await aged();
+        for (const session of [undefined, randomBytes(32).toString('base64url')]) {
+          const res = await relay(bySession(route, session, body));
+          expect([res.statusCode, res.body, res.cookies]).toEqual([401, NOT_AUTHORIZED, undefined]);
+        }
+        expect(pool.of(op)).toEqual([]);
+      });
+
+      // THE ROW'S ACCOUNT, not the token's: the tab names the account it shows.
+      it('is refused for a row of another account than the body names, whose token is its own', async () => {
+        const { relay, pool, id } = await aged();
+        await db.query('UPDATE "session" SET user_id = $1', [OTHER_ACCOUNT]);
+        const res = await relay(bySession(route, id, body));
+        expect([res.statusCode, res.body, res.cookies]).toEqual([401, NOT_AUTHORIZED, undefined]);
+        expect(pool.of(op)).toEqual([]);
+      });
+    });
+  }
+});
+
+// THE FIVE MINUTES ARE THE ROW'S: its `authenticated_at`, which the sign-in wrote, and the pool
+// username it names is the row's too. Each case holds a second session of the account and one of
+// another, to show what is and is not ended.
+describe('sign-out everywhere reads the session’s row alone', () => {
+  let db: PGlite;
+  beforeEach(async () => {
+    db = await userDb();
+  });
+
+  /** A browser's session A, a sibling B of the same account, and C of another account. */
+  const held = async (
+    script: Partial<IdentityClient> = {},
+    providers: string[] = WITHOUT_GOOGLE,
+    kind: Kind = PASSKEY,
+  ) => {
+    const world = onRows(db, script, providers);
+    const a = await world.signIn(kind);
+    const b = await plant(db, ACCOUNT);
+    const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+    return { ...world, a, b, c };
+  };
+
+  // AN HOUR ON, so the token's own `auth_time` says the sign-in is old and only the row can say it is
+  // new: the clock is the row's, and the age is counted from what the row holds.
+  for (const seconds of [0, 1, 299]) {
+    it(`ends every session of the account and no other for a sign-in ${seconds} seconds old, naming the row’s username`, async () => {
+      const { relay, clock, pool, a, c } = await held();
+      clock.now = T0 + HOUR;
+      await signedInAt(db, a, clock.now - seconds * 1000);
+      const res = await relay(outEverywhere(a));
+      expect([res.statusCode, res.body, res.cookies]).toEqual([
+        200,
+        SIGNED_OUT_WORD,
+        [SESSION_CLEARED],
+      ]);
+      expect(await hashesOf(db)).toEqual(hashed(c));
+      expect(pool.of('getUser')).toEqual([{ AccessToken: ROW_ACCESS }]);
+      expect(pool.of('adminUserGlobalSignOut')).toEqual([
+        { UserPoolId: POOL, Username: ROW_USERNAME },
+      ]);
+      expect(tokenCallsIn(pool.calls)).toEqual([]);
+    });
+  }
+
+  for (const seconds of [300, 301, 86_000]) {
+    it(`refuses a sign-in ${seconds} seconds old, ending nothing`, async () => {
+      const { relay, clock, pool, a, b, c } = await held();
+      clock.now = T0 + HOUR;
+      await signedInAt(db, a, clock.now - seconds * 1000);
+      const res = await relay(outEverywhere(a));
+      expect([res.statusCode, res.body, res.cookies]).toEqual([401, NEW_SIGN_IN_NEEDED, undefined]);
+      expect(await hashesOf(db)).toEqual(hashed(a, b, c));
+      expect(pool.of('adminUserGlobalSignOut')).toEqual([]);
+    });
+  }
+
+  // A GOOGLE TOKEN LACKS THE ADMIN SCOPE, so userInfo judges it, and the pool username is still the row's.
+  it('ends a Google account’s by the row’s username, and names Cognito’s logout', async () => {
+    const { relay, pool, a, c } = await held({}, WITH_GOOGLE, GOOGLE);
+    const res = await relay(outEverywhere(a));
+    expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
+      200,
+      { status: 'signed_out', logout: LOGOUT_AT },
+      [SESSION_CLEARED],
+    ]);
+    expect(pool.of('adminUserGlobalSignOut')).toEqual([
+      { UserPoolId: POOL, Username: ROW_USERNAME },
+    ]);
+    expect([pool.of('userInfo'), pool.of('getUser')]).toEqual([
+      [{ domain: DOMAIN, token: GOOGLE_ACCESS }],
+      [],
+    ]);
+    expect(await hashesOf(db)).toEqual(hashed(c));
+  });
+
+  it('ends nothing for a row of another account than the body names', async () => {
+    const { relay, pool, a, b, c } = await held();
+    await db.query('UPDATE "session" SET user_id = $1 WHERE id_hash = $2', [
+      OTHER_ACCOUNT,
+      sha256(a),
+    ]);
+    const res = await relay(outEverywhere(a));
+    expect([res.statusCode, res.body, res.cookies]).toEqual([401, NOT_AUTHORIZED, undefined]);
+    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
+    expect(pool.of('adminUserGlobalSignOut')).toEqual([]);
+  });
+
+  // NO SESSION OVER HERE: the browser is told, and cleared, and no other session of the account ends.
+  const NO_LIVE_ROW: [
+    string,
+    (held: { a: string; clock: { now: number } }) => string | undefined,
+  ][] = [
+    ['no session cookie', () => undefined],
+    ['a cookie that names no row', () => randomBytes(32).toString('base64url')],
+    [
+      'a row idle for two hours',
+      ({ a, clock }) => {
+        clock.now = T0 + 2 * HOUR;
+        return a;
+      },
+    ],
+  ];
+  for (const [what, present] of NO_LIVE_ROW) {
+    for (const google of [false, true]) {
+      it(`ends no other session for ${what}, Google ${google ? 'on' : 'off'}`, async () => {
+        const { relay, clock, pool, a, b, c } = await held(
+          {},
+          google ? WITH_GOOGLE : WITHOUT_GOOGLE,
+        );
+        const res = await relay(outEverywhere(present({ a, clock })));
+        expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
+          401,
+          google
+            ? { error: 'not_authorized', google, logout: LOGOUT_AT }
+            : { error: 'not_authorized', google },
+          [SESSION_CLEARED],
+        ]);
+        expect(await hashesOf(db)).toEqual(expect.arrayContaining(hashed(b, c)));
+        expect(pool.of('adminUserGlobalSignOut')).toEqual([]);
+        expect(tokenCallsIn(pool.calls)).toEqual([]);
+      });
+    }
+  }
+
+  // A SESSION COGNITO HAS ENDED ENDS THIS BROWSER'S ROW AND NO OTHER, and nothing is asked of Cognito
+  // to end the rest.
+  const ENDED_BY_COGNITO: [string, Kind, (over: () => boolean) => Partial<IdentityClient>][] = [
+    [
+      'GetUser refuses the token',
+      PASSKEY,
+      (over) => ({
+        getUser: async () => {
+          if (over()) throw refusal('NotAuthorizedException');
+          return {};
+        },
+      }),
+    ],
+    [
+      'GetUser finds no user',
+      PASSKEY,
+      (over) => ({
+        getUser: async () => {
+          if (over()) throw refusal('UserNotFoundException');
+          return {};
+        },
+      }),
+    ],
+    [
+      'userInfo refuses the token',
+      GOOGLE,
+      (over) => ({
+        userInfo: async () => {
+          if (over()) throw refusal('invalid_token');
+        },
+      }),
+    ],
+  ];
+  for (const [what, kind, script] of ENDED_BY_COGNITO) {
+    for (const google of [false, true]) {
+      it(`ends this browser’s row alone when ${what}, Google ${google ? 'on' : 'off'}`, async () => {
+        let over = false;
+        const { relay, pool, a, b, c } = await held(
+          script(() => over),
+          google ? WITH_GOOGLE : WITHOUT_GOOGLE,
+          kind,
+        );
+        over = true;
+        const res = await relay(outEverywhere(a));
+        expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
+          401,
+          google
+            ? { error: 'not_authorized', google, logout: LOGOUT_AT }
+            : { error: 'not_authorized', google },
+          [SESSION_CLEARED],
+        ]);
+        expect(await hashesOf(db)).toEqual(hashed(b, c));
+        expect(pool.of('adminUserGlobalSignOut')).toEqual([]);
+        expect(tokenCallsIn(pool.calls)).toEqual([]);
+      });
+    }
+  }
+
+  for (const [what, spoil] of UNOPENABLE) {
+    it(`asks for a new sign-in and ends nothing when the row holds ${what}`, async () => {
+      const { relay, pool, a, b, c } = await held();
+      await spoiling(db, a, spoil);
+      const res = await relay(outEverywhere(a));
+      expect([res.statusCode, res.body, res.cookies]).toEqual([401, NEW_SIGN_IN_NEEDED, undefined]);
+      expect(await hashesOf(db)).toEqual(hashed(a, b, c));
+      expect([pool.of('adminUserGlobalSignOut'), pool.of('getUser')]).toEqual([[], []]);
+    });
+  }
+});
+
+// A BROWSER SIGNED IN BEFORE THIS RELAY STILL HOLDS THE THREE COOKIES IT SET, for a day at most, and
+// sends them. Nothing reads them: the access one is sealed as the old relay sealed it, so that what
+// keeps it from being read is the relay and not the cookie's being unopenable.
+describe('the cookies a browser signed in before still holds are ignored', () => {
+  let db: PGlite;
+  beforeEach(async () => {
+    db = await userDb();
+  });
+
+  const OLD_REFRESH = 'old.refresh.cookie.jwe';
+  const OLD_ORIGIN = 'old.origin.cookie.jwe';
+  const OLD_USERNAME = 'the-old-cookies-username';
+  const OLD_ACCESS = jwt({
+    sub: ACCOUNT,
+    token_use: 'access',
+    scope: 'aws.cognito.signin.user.admin',
+    auth_time: AUTH_TIME,
+    username: OLD_USERNAME,
+    jti: 'the-old-cookies-token',
+  });
+  const OLD_KEY = Buffer.from(
+    hkdfSync('sha256', SECRET, '__Host-Http-access', 'quirenote relay: the access token', 32),
+  );
+  const LEFTOVERS = [
+    `__Host-Http-refresh=${OLD_REFRESH}`,
+    `__Host-Http-origin=${OLD_ORIGIN}`,
+    `__Host-Http-access=${seal(OLD_KEY, OLD_ACCESS)}`,
+  ];
+  const withLeftovers = (event: ApiEvent): ApiEvent => ({
+    ...event,
+    cookies: [...LEFTOVERS, ...(event.cookies ?? [])],
+  });
+  /** What the old cookies hold that reached Cognito: nothing, when none did. */
+  const oldTokensIn = (calls: unknown[]) => {
+    const text = JSON.stringify(calls);
+    return [OLD_REFRESH, OLD_ORIGIN, OLD_ACCESS, OLD_USERNAME].filter((token) =>
+      text.includes(token),
+    );
+  };
+
+  for (const kind of [PASSKEY, GOOGLE]) {
+    it(`completes ${kind.name} as it does without them, revoking nothing`, async () => {
+      const { idp, calls } = kind.pool();
+      const res = await environment(
+        idp,
+        after(0),
+        PASSES,
+        storing(db).open,
+      )(withLeftovers(kind.event()));
+      expect([res.statusCode, res.body, res.cookies]).toEqual([
+        200,
+        SIGNED_IN_WORD,
+        kind.google ? [started, FLOW_CLEARED] : [started],
+      ]);
+      expect(tokenCallsIn(calls)).toEqual([]);
+      expect(oldTokensIn(calls)).toEqual([]);
+    });
+  }
+
+  const held = async () => {
+    const world = onRows(db, {}, WITHOUT_GOOGLE);
+    const a = await world.signIn();
+    const b = await plant(db, ACCOUNT);
+    const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+    return { ...world, a, b, c };
+  };
+  /** Every call but the read of the client, which only says whether Google is on. */
+  const askedOfCognito = (calls: { op: unknown }[]) =>
+    namesOf(calls).filter((name) => name !== 'describeUserPoolClient');
+
+  it('signs out as it does without them, ending the session and revoking nothing', async () => {
+    const { relay, pool, a, b, c } = await held();
+    const res = await relay(withLeftovers(bySession(SIGN_OUT_ROUTE, a)));
+    expect([res.statusCode, res.body, res.cookies]).toEqual([
+      200,
+      SIGNED_OUT_WORD,
+      [SESSION_CLEARED],
+    ]);
+    expect(await hashesOf(db)).toEqual(hashed(b, c));
+    expect(askedOfCognito(pool.calls)).toEqual([]);
+  });
+
+  it('signs out a browser with no session cookie as it does without them, asking Cognito nothing', async () => {
+    const { relay, store, pool, a, b, c } = await held();
+    const opened = store.opened;
+    const res = await relay(withLeftovers(bySession(SIGN_OUT_ROUTE, undefined)));
+    expect([res.statusCode, res.body, res.cookies]).toEqual([
+      200,
+      SIGNED_OUT_WORD,
+      [SESSION_CLEARED],
+    ]);
+    expect(store.opened).toBe(opened);
+    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
+    expect(askedOfCognito(pool.calls)).toEqual([]);
+  });
+
+  it('signs out everywhere as it does without them, with the row’s token and username', async () => {
+    const { relay, pool, a, c } = await held();
+    const res = await relay(withLeftovers(outEverywhere(a)));
+    expect([res.statusCode, res.body, res.cookies]).toEqual([
+      200,
+      SIGNED_OUT_WORD,
+      [SESSION_CLEARED],
+    ]);
+    expect(await hashesOf(db)).toEqual(hashed(c));
+    expect(askedOfCognito(pool.calls)).toEqual(['getUser', 'adminUserGlobalSignOut']);
+    expect(pool.of('getUser')).toEqual([{ AccessToken: ROW_ACCESS }]);
+    expect(pool.of('adminUserGlobalSignOut')).toEqual([
+      { UserPoolId: POOL, Username: ROW_USERNAME },
+    ]);
+    expect(oldTokensIn(pool.calls)).toEqual([]);
+  });
+
+  it('answers sign-out everywhere with no session cookie as it does without them', async () => {
+    const { relay, pool, a, b, c } = await held();
+    const res = await relay(withLeftovers(outEverywhere(undefined)));
+    expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
+      401,
+      { error: 'not_authorized', google: false },
+      [SESSION_CLEARED],
+    ]);
+    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
+    expect(askedOfCognito(pool.calls)).toEqual([]);
+  });
+
+  it('lists a passkey with the row’s token, not the old access cookie’s', async () => {
+    const { relay, pool, a } = await held();
+    const res = await relay(withLeftovers(bySession(PASSKEY_LIST_ROUTE, a, ASKED)));
+    expect(res.statusCode).toBe(200);
+    expect(pool.of('listWebAuthnCredentials')).toEqual([
+      { AccessToken: ROW_ACCESS, MaxResults: 20 },
+    ]);
+    expect(oldTokensIn(pool.calls)).toEqual([]);
+  });
+
+  it('answers a passkey call with only the old cookies as it does with no cookie at all', async () => {
+    const { relay, pool } = await held();
+    const res = await relay(withLeftovers(bySession(PASSKEY_START_ROUTE, undefined, ASKED)));
+    expect([res.statusCode, res.body, res.cookies]).toEqual([401, NOT_AUTHORIZED, undefined]);
+    expect(askedOfCognito(pool.calls)).toEqual([]);
+  });
+
+  // THE REFRESH IS NO ROUTE: it is answered as any other path the relay does not serve.
+  it('answers a POST /auth/refresh as no route, whatever it carries', async () => {
+    const { relay, pool, a, b, c } = await held();
+    const before = await tableOf(db);
+    const res = await relay(withLeftovers(bySession('POST /auth/refresh', a)));
+    expect([res.statusCode, res.body, res.cookies]).toEqual([
+      400,
+      '{"error":"invalid_request"}',
+      undefined,
+    ]);
+    expect(askedOfCognito(pool.calls)).toEqual([]);
+    expect(await tableOf(db)).toEqual(before);
+    expect(await hashesOf(db)).toEqual(hashed(a, b, c));
+  });
+});
+
+// A WALK OVER EVERY ROUTE, success and refusal: whatever Cognito issues, nothing the relay answers
+// carries it, and the cookies it sets are the session's and Google's flow.
+describe('no answer of any relay route holds a Cognito token, and the only cookies set are the session’s and Google’s', () => {
+  let db: PGlite;
+  beforeEach(async () => {
+    db = await userDb();
+  });
+
+  /** What Cognito issues here, each token its own text: a password sign-in's and a Google one's. */
+  const ISSUED: Partial<IdentityClient> = {
+    respondToAuthChallenge: async (input) => {
+      if (input.Session === 'refused-session') throw refusal('NotAuthorizedException');
+      return {
+        AuthenticationResult: {
+          IdToken: ID,
+          AccessToken: ACCESS,
+          RefreshToken: REFRESH,
+          ExpiresIn: 3600,
+        },
+      };
+    },
+    redeemCode: async (input) => {
+      if (input.code === 'spent-code') throw refusal('invalid_grant');
+      return {
+        id_token: GOOGLE_ID,
+        access_token: GOOGLE_ACCESS,
+        refresh_token: GOOGLE_REFRESH,
+        expires_in: 3600,
+      };
+    },
+  };
+  const COOKIES_SET = ['__Host-Http-session', '__Host-Http-google'];
+
+  type Walked = {
+    relay: (event: ApiEvent) => Promise<ApiResult>;
+    clock: { now: number };
+    store: Store;
+    password: () => Promise<string>;
+    google: () => Promise<string>;
+    /** Every sealed token a row held, as the table showed it after each answer. */
+    sealed: Set<string>;
+  };
+  const walking = (): Walked => {
+    const { relay: answering, clock, store } = onRows(db, ISSUED, WITH_GOOGLE);
+    const sealed = new Set<string>();
+    const relay = async (event: ApiEvent) => {
+      const res = await answering(event);
+      for (const row of await tableOf(db)) sealed.add(String(row.access_token));
+      return res;
+    };
+    const signIn = async (kind: Kind) => sessionIn(await relay(kind.event()));
+    return {
+      relay,
+      clock,
+      store,
+      sealed,
+      password: () => signIn(PASSKEY),
+      google: () => signIn(GOOGLE),
+    };
+  };
+
+  const passkeys =
+    (route: string, extra: object) =>
+    async ({ relay, password, google }: Walked) => {
+      const body = { sub: ACCOUNT, ...extra };
+      return [
+        await relay(bySession(route, await password(), body)),
+        await relay(bySession(route, undefined, body)),
+        await relay(bySession(route, await google(), body)),
+      ];
+    };
+
+  /** Each route, driven through at least one answer that succeeds and one that refuses. */
+  const DRIVEN: Record<string, (walked: Walked) => Promise<ApiResult[]>> = {
+    [START_ROUTE]: async ({ relay }) => [
+      await relay(
+        post(START_ROUTE, {
+          USERNAME: EMAIL,
+          PREFERRED_CHALLENGE: 'WEB_AUTHN',
+          botCheck: BOT_CHECK,
+        }),
+      ),
+      await relay(post(START_ROUTE, {})),
+    ],
+    [RESPOND_ROUTE]: async ({ relay }) => [
+      await relay(SIGN_IN),
+      await relay(
+        post(RESPOND_ROUTE, {
+          challenge: 'WEB_AUTHN',
+          session: 'refused-session',
+          responses: { USERNAME: EMAIL, CREDENTIAL: '{}' },
+        }),
+      ),
+    ],
+    [SIGN_OUT_ROUTE]: async ({ relay, store, password }) => {
+      const out = await relay(bySession(SIGN_OUT_ROUTE, await password()));
+      const again = await password();
+      store.down = true;
+      const refused = await relay(bySession(SIGN_OUT_ROUTE, again));
+      store.down = false;
+      return [out, refused];
+    },
+    [SIGN_OUT_GLOBAL_ROUTE]: async ({ relay, clock, password }) => {
+      const out = await relay(bySession(SIGN_OUT_GLOBAL_ROUTE, await password(), ASKED));
+      const old = await password();
+      clock.now += 300_000;
+      return [
+        out,
+        await relay(bySession(SIGN_OUT_GLOBAL_ROUTE, old, ASKED)),
+        await relay(bySession(SIGN_OUT_GLOBAL_ROUTE, undefined, ASKED)),
+      ];
+    },
+    [GOOGLE_BEGIN_ROUTE]: async ({ relay }) => [
+      await relay(post(GOOGLE_BEGIN_ROUTE)),
+      await relay(post(GOOGLE_BEGIN_ROUTE, { sub: 'not.cookie.safe' })),
+    ],
+    [GOOGLE_COMPLETE_ROUTE]: async ({ relay }) => [
+      await relay(GOOGLE.event()),
+      await relay(post(GOOGLE_COMPLETE_ROUTE, { code: CODE, state: STATE })),
+      await relay({
+        ...post(GOOGLE_COMPLETE_ROUTE, { code: 'spent-code', state: STATE }),
+        cookies: cookiesOf({ google: `${STATE}.${VERIFIER}` }),
+      }),
+    ],
+    [PASSKEY_LIST_ROUTE]: passkeys(PASSKEY_LIST_ROUTE, {}),
+    [PASSKEY_START_ROUTE]: passkeys(PASSKEY_START_ROUTE, {}),
+    [PASSKEY_COMPLETE_ROUTE]: passkeys(PASSKEY_COMPLETE_ROUTE, { credential: CREDENTIAL }),
+    [SESSION_ROUTE]: async ({ relay, password }) => [
+      await relay(bySession(SESSION_ROUTE, await password())),
+      await relay(bySession(SESSION_ROUTE, undefined)),
+    ],
+  };
+
+  const cookieNames = (res: ApiResult) => [
+    ...(res.cookies ?? []).map((cookie) => cookie.split('=')[0]),
+    ...Object.keys(res.headers).filter((name) => name.toLowerCase() === 'set-cookie'),
+  ];
+
+  for (const [route, drive] of Object.entries(DRIVEN)) {
+    it(`${route} answers with no token and sets no cookie but the session’s and Google’s`, async () => {
+      const walked = walking();
+      // EVERY ROUTE REFUSES A REQUEST WITHOUT THE APP'S HEADER, a refusal of its own beside the route's.
+      const results = [
+        ...(await drive(walked)),
+        await walked.relay(post(route, undefined, { 'x-csrf': undefined })),
+      ];
+      const issued = [ID, ACCESS, REFRESH, GOOGLE_ID, GOOGLE_ACCESS, GOOGLE_REFRESH];
+      const secrets = [...issued, ...issued.map((token) => token.split('.')[1]), ...walked.sealed];
+      for (const res of results) {
+        const text = [
+          res.body,
+          JSON.stringify(res.headers),
+          JSON.stringify(res.cookies ?? []),
+        ].join('\n');
+        expect([
+          route,
+          res.statusCode,
+          cookieNames(res).filter((name) => !COOKIES_SET.includes(name)),
+        ]).toEqual([route, res.statusCode, []]);
+        expect([route, res.statusCode, text.match(TOKEN_KEY)?.[0]]).toEqual([
+          route,
+          res.statusCode,
+          undefined,
+        ]);
+        expect([route, res.statusCode, secrets.filter((secret) => text.includes(secret))]).toEqual([
+          route,
+          res.statusCode,
+          [],
+        ]);
+      }
+      const ok = (res: ApiResult) => res.statusCode >= 200 && res.statusCode < 300;
+      expect([route, results.some(ok), results.some((res) => !ok(res))]).toEqual([
+        route,
+        true,
+        true,
+      ]);
+    });
+  }
+
+  // A NEW ROUTE HAS TO BE WALKED, and a refresh is no route at all.
+  it('drives every route the relay declares, and no other', () => {
+    expect(Object.keys(DRIVEN).sort()).toEqual(Object.keys(RESPONSES).sort());
+  });
+
+  it('declares no /auth/refresh', () => {
+    expect(Object.keys(RESPONSES).filter((route) => route.endsWith('/auth/refresh'))).toEqual([]);
+  });
+});
+
+// THE PAGE HOLDS NO TOKEN (*Auth model*): over every answer this file was given and every example the
+// document publishes, none is in a body, a header or a cookie.
+describe('no answer carries a token, on any route', () => {
+  const NAMED = /"(?:id|access|refresh)_?token"/i;
+  const TOKENS = [ID, ACCESS, REFRESH, GOOGLE_ACCESS, ROW_ID, ROW_ACCESS];
+
+  it('puts none in a body, a header or a cookie', () => {
     if (answered.length < 60) {
       throw new Error(`only ${answered.length} answers were recorded — run the whole file`);
     }
     const leaking = answered.filter((res) =>
       [res.body, JSON.stringify(res.headers), JSON.stringify(res.cookies ?? [])].some(
-        (part) => part.includes(ACCESS) || NAMED.test(part),
+        (part) => TOKENS.some((token) => part.includes(token)) || NAMED.test(part),
       ),
     );
     expect(leaking).toEqual([]);
   });
 
-  it('names no access token in any answer a route declares', () => {
+  it('names none in any answer a route declares', () => {
     const examples = Object.entries(RESPONSES).flatMap(([route, answers]) =>
       answers.map(
         (answer) => [route, 'example' in answer ? JSON.stringify(answer.example) : ''] as const,

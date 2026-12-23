@@ -22,7 +22,6 @@ import {
   PASSKEY_COMPLETE_ROUTE,
   PASSKEY_LIST_ROUTE,
   PASSKEY_START_ROUTE,
-  REFRESH_ROUTE,
   RESPOND_ROUTE,
   SESSION_ROUTE,
   SIGN_OUT_GLOBAL_ROUTE,
@@ -244,15 +243,14 @@ describe('the route is throttled below the stage it sits in', () => {
   });
 });
 
-describe('the relay: eleven public POSTs, reading its two secrets', () => {
+describe('the relay: ten public POSTs, reading its two secrets', () => {
   const relay = ['Resources', 'AuthRelayFunction', 'Properties', 'Policies', 0, 'Statement'];
 
-  it('routes the six sign-in routes, sign-out everywhere, the three passkey calls and the session at the relay', () => {
+  it('routes the five sign-in routes, sign-out everywhere, the three passkey calls and the session at the relay', () => {
     const routes = declaredRoutes().filter((r) => r.fn === 'AuthRelayFunction');
     expect(routes.map((r) => r.key)).toEqual([
       START_ROUTE,
       RESPOND_ROUTE,
-      REFRESH_ROUTE,
       SIGN_OUT_ROUTE,
       SIGN_OUT_GLOBAL_ROUTE,
       GOOGLE_BEGIN_ROUTE,
@@ -266,6 +264,14 @@ describe('the relay: eleven public POSTs, reading its two secrets', () => {
       expect([route.key, route.api]).toEqual([route.key, 'PublicApi']);
     }
     expect(props('AuthRelayFunction').Handler).toBe('auth-relay.handler');
+  });
+
+  // NOTHING RENEWS A TOKEN: the session's row holds the one access token, so the refresh has no route
+  // and no throttle. Written out, since the relay no longer exports the name.
+  it('declares no /auth/refresh event and throttles no such route', () => {
+    const throttled = Object.keys(props('PublicApi').RouteSettings as object);
+    expect(declaredRoutes().filter((r) => r.key.endsWith('/auth/refresh'))).toEqual([]);
+    expect(throttled.filter((key) => key.endsWith('/auth/refresh'))).toEqual([]);
   });
 
   // NO GET REACHES IT, and neither does a catch-all: a GET is a request a page can send cross-site

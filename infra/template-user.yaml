@@ -245,29 +245,21 @@ Resources:
       # only `AuthRelayFunction` can read it (RFC 10017 §6.2.3.1, *Auth model*).
       GenerateSecret: true
       # ALLOW_USER_AUTH is choice-based sign-in, the flow a passkey is selected through; SRP is the
-      # explicit spelling of a path that must keep working. NO ALLOW_REFRESH_TOKEN_AUTH, because AWS
-      # refuses it alongside rotation: the relay refreshes through `GetTokensFromRefreshToken`.
+      # explicit spelling of a path that must keep working. NO ALLOW_REFRESH_TOKEN_AUTH: nothing here
+      # refreshes, and AWS refuses it alongside rotation.
       ExplicitAuthFlows: [ALLOW_USER_AUTH, ALLOW_USER_SRP_AUTH]
-      # ONE DAY, AND IT ANSWERS THE THREE REFRESH REQUIREMENTS THE BROWSER BCP SINGLES
-      # OUT (draft-ietf-oauth-browser-based-apps §6.3.2.3), two of them alternatives rather than
-      # items on a list: rotate on each use OR sender-constrain, which Cognito does not offer;
-      # cap the lifetime OR expire on inactivity; and the flat MUST NOT on a rotated token
-      # outliving the original. The section binds more than those three — it also incorporates
-      # RFC 9700, whose replay rule Cognito meets only in part; the relay revokes the family's
-      # original on a replay that carries it, and keeps it in a cookie exactly this long
-      # (`docs/reference/COGNITO-POOL-PARAMS.md`).
+      # A DAY AND NO MORE, FOR A TOKEN NOBODY KEEPS: Cognito issues one at every sign-in and the relay
+      # drops it (*Auth model*), so this and the rotation below bound one that got out.
       RefreshTokenValidity: 24
-      # AS LONG AS A SESSION LASTS: the relay makes the passkey calls with the access token its cookie
-      # holds, and the page asks for no refresh. Revoking the refresh token ends it early.
+      # AS LONG AS A SESSION LASTS: the relay makes the passkey calls with the access token the
+      # session's row holds, and nothing renews it.
       AccessTokenValidity: 24
       IdTokenValidity: 60
       TokenValidityUnits:
         RefreshToken: hours
         AccessToken: hours
         IdToken: minutes
-      # THE GRACE PERIOD IS 60 SECONDS, the documented maximum, so a refresh retried after a lost
-      # answer still succeeds. It does not settle two tabs racing: only the newer child lives after
-      # it and one cookie keeps whichever landed last, so the app refreshes once at a time.
+      # AWS: "As a security best practice, enable refresh token rotation on your app clients."
       RefreshTokenRotation:
         Feature: ENABLED
         RetryGracePeriodSeconds: 60
@@ -447,14 +439,11 @@ Resources:
         'GET /admin/archive/operations/{id}':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
-        # The relay's eleven. A ceiling per route bounds its requests, not the concurrency they share.
+        # The relay's ten. A ceiling per route bounds its requests, not the concurrency they share.
         'POST /auth/start':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
         'POST /auth/respond':
-          ThrottlingRateLimit: 2
-          ThrottlingBurstLimit: 5
-        'POST /auth/refresh':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
         'POST /auth/sign-out':
@@ -635,7 +624,7 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /applications
-            # PUBLIC, as the relay's eleven are: this endpoint creates the row every other route is
+            # PUBLIC, as the relay's ten are: this endpoint creates the row every other route is
             # checked against, so there is nothing to check it with (`PUBLIC_ROUTES`, `openapi.ts`).
 
   ApplicationsLogGroup:
@@ -1017,9 +1006,9 @@ Resources:
                 JitterStrategy: FULL
             End: true
 
-  # THE ONE HOLDER OF THE CLIENT SECRET AND READER OF THE ACCESS TOKEN IT SEALS, and the writer of the
-  # sessions. Its routes take no bearer token, only its cookies, so `x-csrf` and `Sec-Fetch-Site`
-  # guard them.
+  # THE ONE HOLDER OF THE CLIENT SECRET, the writer of the sessions, and the one reader of the access
+  # token each row seals. Its routes take no bearer token, only its cookies, so `x-csrf` and
+  # `Sec-Fetch-Site` guard them.
   AuthRelayFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -1096,12 +1085,6 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /auth/respond
-        Refresh:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref PublicApi
-            Method: POST
-            Path: /auth/refresh
         SignOut:
           Type: HttpApi
           Properties:

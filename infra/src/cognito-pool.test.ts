@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseDocument } from 'yaml';
 import { REPO, skipped } from '../../src/repo-root';
-import { ORIGIN_SECONDS } from './auth-relay';
 import { PROVIDERS } from './providers';
 import { envVars, grantAt, intrinsicAt } from './template-intrinsic';
 
@@ -225,11 +224,9 @@ describe('three sign-in methods reach the pool', () => {
     expect(rendered).not.toContain('"UserPoolClient","ClientSecret"');
   });
 
-  // The absolute bound answers the three refresh requirements the browser BCP singles out; the
-  // section incorporates RFC 9700 besides, so this is no claim about the section. Cognito has no
-  // inactivity expiry and that is not a gap. [*Auth model* · docs/reference/COGNITO-POOL-PARAMS.md]
-  // The page holds no token and does not refresh, and the relay asks Cognito with the access token
-  // it holds, so that one lives as long as the session does: a shorter one would end it early.
+  // The relay asks Cognito with the access token the session's row holds, and nothing renews it, so it
+  // lives as long as the session does. The refresh token is dropped at sign-in; a day bounds one that
+  // got out. [*Auth model*]
   // `authorize.ts` reads `status` and `role` per request, so a longer one grants nothing stale.
   // Field by field, and `TokenValidityUnits` compared entire — a dropped unit re-defaults, and a
   // refresh token's default unit is DAYS.
@@ -245,18 +242,9 @@ describe('three sign-in methods reach the pool', () => {
     });
   });
 
-  // Each rotated token is valid "for the remaining duration of the original refresh token" it
-  // replaced (AWS), so a family ends with the sign-in's original, and so does the relay's cookie.
-  it('keeps the family’s original in the relay exactly as long as the family lives', () => {
-    const client = props('UserPoolClient');
-    expect(client.TokenValidityUnits).toMatchObject({ RefreshToken: 'hours' });
-    expect(ORIGIN_SECONDS).toBe(Number(client.RefreshTokenValidity) * 3600);
-  });
-
-  // The grace period is not 0: at 0 "a successful request immediately invalidates the submitted
-  // refresh token", so a refresh retried after a lost answer signs the user out. It does not settle
-  // two tabs racing — measured in `docs/reference/COGNITO-POOL-PARAMS.md`.
-  it('rotates the refresh token, with a window for a retried refresh', () => {
+  // AWS: "As a security best practice, enable refresh token rotation on your app clients." Nothing
+  // here refreshes, so it bounds a token that got out and costs no caller anything.
+  it('rotates the refresh token nobody keeps', () => {
     expect(props('UserPoolClient').RefreshTokenRotation).toEqual({
       Feature: 'ENABLED',
       RetryGracePeriodSeconds: 60,
@@ -268,9 +256,8 @@ describe('three sign-in methods reach the pool', () => {
     expect(props('UserPoolClient').EnableTokenRevocation).toBe(true);
   });
 
-  // The whole list: `ALLOW_REFRESH_TOKEN_AUTH` is ABSENT and that is rotation's doing, not an
-  // oversight — AWS refuses the pair. The relay refreshes through `GetTokensFromRefreshToken`, the
-  // path AWS names for rotation (`docs/reference/COGNITO-POOL-PARAMS.md`).
+  // The whole list: `ALLOW_REFRESH_TOKEN_AUTH` is ABSENT, as nothing refreshes and AWS refuses it
+  // beside rotation.
   it('offers selection-based sign-in and SRP, and no refresh flow', () => {
     expect(props('UserPoolClient').ExplicitAuthFlows).toEqual([
       'ALLOW_USER_AUTH',
@@ -626,26 +613,7 @@ describe('nothing explains itself by a lifetime that is gone', () => {
     expect(entry).toMatch(/last a day/);
   });
 
-  // One compliance claim lives in three files in three phrasings, and narrowing one copy leaves the
-  // others asserting what was corrected. The claim is bounded, so a statement of unqualified
-  // compliance is wrong wherever it appears.
-  it('claims only what was checked about the BCP, in every file that mentions it', () => {
-    // Concatenated for the reason NEEDLES is: spelled out, this list is the first thing the guard
-    // would find, in the guard.
-    const OVERCLAIM = ['bcp ' + 'whole', 'bcp ' + 'outright', 'meets the ' + 'bcp'];
-    const mentions = searched.filter((f) => /browser-based-apps|browser bcp/.test(prose(f)));
-    // A floor, because "no file mentions it" would otherwise pass every assertion below.
-    expect(mentions.length).toBeGreaterThanOrEqual(3);
-    for (const f of mentions) {
-      const text = prose(f);
-      expect([f, OVERCLAIM.filter((p) => text.includes(p))]).toEqual([f, []]);
-      // Every site says which three it answers, and that the section binds more than three.
-      expect([f, text.includes('singles out')]).toEqual([f, true]);
-      expect([f, /rfc 9700/.test(text)]).toEqual([f, true]);
-    }
-  });
-
-  // The same shape for a second claim: the pool's user count set against the month's actives.
+  // One claim lives in several files: the pool's user count set against the month's actives.
   // Cognito keeps metering a user deleted during the month while the count drops it, so each file
   // that makes the claim states that condition and both calls that delete a user.
   it('holds the pool count to the month’s actives only while no user is deleted', () => {

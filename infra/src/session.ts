@@ -8,7 +8,7 @@ import { codeOf } from './dsql';
 import { loggable } from './log';
 import type { SqlClient } from './migrate';
 import { RETRY_DELAYS_MS, retryable, sleep } from './provision';
-import { seal } from './sealed';
+import { seal, unseal } from './sealed';
 
 /** A session's two limits (ASVS 5.0.0 7.3.1 and 7.3.2): since its last use, and since it opened. */
 export const SESSION_IDLE_SECONDS = 7200;
@@ -48,7 +48,7 @@ const END = `DELETE FROM session WHERE id_hash = $1`;
 // match nothing.
 const EXTEND = `UPDATE session SET last_used_at = $2::timestamptz
                  WHERE id_hash = $1 AND last_used_at <= $3::timestamptz`;
-const LIVE = `SELECT user_id, email, google, authenticated_at
+const LIVE = `SELECT user_id, email, username, google, authenticated_at, access_token
                 FROM session
                WHERE id_hash = $1 AND expires_at > $2::timestamptz AND last_used_at > $3::timestamptz`;
 // BY THE ADDRESS TOO, as the gate finds a row: a pending application's id is a placeholder, and a
@@ -98,25 +98,35 @@ export async function openSession(client: SqlClient, who: SignIn, now: number): 
   return id;
 }
 
-/** The account of a live session, or nothing. It moves neither limit. */
+/** The account of a live session and the token it holds, or nothing. It moves neither limit. A token
+ *  the id's key does not open is none, and costs the session nothing else. */
 export async function readSession(
   client: SqlClient,
   id: string,
   now: number,
-): Promise<Pick<SignIn, 'userId' | 'email' | 'google' | 'authenticatedAt'> | undefined> {
+): Promise<
+  | (Pick<SignIn, 'userId' | 'email' | 'username' | 'google' | 'authenticatedAt'> & {
+      accessToken: string | undefined;
+    })
+  | undefined
+> {
   const { rows } = await client.query<{
     user_id: string;
     email: string;
+    username: string;
     google: boolean;
     authenticated_at: Date;
+    access_token: string;
   }>(LIVE, [hashOf(id), iso(now), iso(now - SESSION_IDLE_SECONDS * 1000)]);
   const [row] = rows;
   if (row === undefined) return undefined;
   return {
     userId: row.user_id,
     email: row.email,
+    username: row.username,
     google: row.google,
     authenticatedAt: row.authenticated_at.getTime() / 1000,
+    accessToken: unseal(accessKeyOf(id), row.access_token),
   };
 }
 

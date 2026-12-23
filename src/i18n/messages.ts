@@ -1362,6 +1362,7 @@ export const en = {
           'Application: your email address, when you applied, the language of the page you applied on, and which version of the terms of use you accepted and when.',
           'Account: your address, role, the language Quirenote writes to you in, the dates you applied and were approved, and which version of the terms of use you accepted and when. Amazon Cognito keeps your password; Quirenote does not keep it. Passkeys: Amazon Cognito keeps their ID, name, device type and creation date; the private key stays on your device.',
           'Google sign-in: Google gives Amazon Cognito your name, address and profile photo. Only the address, the mark that Google verified it, and your Google account ID are kept.',
+          'Sign-in sessions: for each session our server keeps your account’s ID and address, when you signed in and last used it, whether it was through Google, and an encrypted Amazon Cognito access token. It keeps the session’s number from your browser only as a hash.',
           'Portfolio: the accounts, assets, transactions with their notes, prices and settings you enter.',
           'Technical data: the IP address and browser details received by Cloudflare, whose network the site opens through, and by Amazon Web Services, whose servers run the app and the sign-in. To check a form, the server passes your IP address to Cloudflare. The service’s logs name an account by its ID, not its address.',
           'Messages: what you write to support@quirenote.com.',
@@ -1396,6 +1397,7 @@ export const en = {
       retention: section('How long we keep it', [
         'An application — until it is reviewed. A declined one is deleted when it is declined.',
         'Your account and portfolio — as long as the account exists. You can delete it in Profile: at once, or in 30 days, and until then the deletion can be cancelled.',
+        'A sign-in session — until you sign out, otherwise no longer than two days after the sign-in.',
         'Data removed with “Erase data” leaves the working database within 30 days.',
         'Database backups are kept 35 days, so deleted data leaves them within 35 days of leaving the working database.',
         'Service logs — 30 days. The AWS account’s event history (CloudTrail), which shows Google sign-ins with the IP address and browser details, and account actions by ID — 90 days; AWS does not let it be shortened.',
@@ -1427,9 +1429,6 @@ export const en = {
         ),
         // What each entry is for and how long it lasts; its name is the code's, beside it on the page.
         rows: {
-          refresh: 'ends the sign-in when you sign out · 2 hours',
-          origin: 'lets a stolen sign-in be revoked · 24 hours',
-          access: 'the encrypted access token · up to 24 hours',
           session: 'keeps you signed in, by a session on our server · 24 hours',
           google: 'Google sign-in · 15 minutes',
           cognito: 'Google sign-in · 1 hour',
@@ -3048,6 +3047,7 @@ export const uk: Dict = {
           'Заявка: адреса електронної пошти, час подання, мова сторінки, на якій ви подали заявку, версія Умов користування, яку ви прийняли, і час її прийняття.',
           'Обліковий запис: адреса, роль, мова, якою Quirenote вам пише, дати подання заявки й схвалення, версія Умов користування, яку ви прийняли, і час її прийняття. Пароль зберігає Amazon Cognito, Quirenote його не зберігає. Ключі доступу: Amazon Cognito зберігає їхні ідентифікатор, назву, тип пристрою й дату створення; закритий ключ лишається на вашому пристрої.',
           'Вхід через Google: Google передає Amazon Cognito ваше ім’я, адресу й фото профілю. Зберігаються лише адреса, позначка, що Google її підтвердив, і ідентифікатор облікового запису Google.',
+          'Сеанси входу: для кожного сеансу наш сервер зберігає ідентифікатор і адресу облікового запису, час входу й останнього використання, чи був вхід через Google, і зашифрований токен доступу Amazon Cognito. Номер сеансу з вашого браузера сервер зберігає лише як хеш.',
           'Портфель: рахунки, активи, операції з нотатками, ціни й налаштування, які ви вносите.',
           'Технічні дані: IP-адреса й дані браузера, які отримують Cloudflare, через мережу якого відкривається сайт, і Amazon Web Services, на серверах якого працюють застосунок і вхід. Щоб перевірити форму, сервер передає Cloudflare вашу IP-адресу. У журналах сервісу обліковий запис названо ідентифікатором, а не адресою.',
           'Звернення: те, що ви пишете на support@quirenote.com.',
@@ -3082,6 +3082,7 @@ export const uk: Dict = {
       retention: section('Скільки ми зберігаємо', [
         'Заявку — доки її не розглянуто. Відхилену видаляємо в момент відхилення.',
         'Обліковий запис і портфель — доки існує обліковий запис. Видалити його можна в Профілі: одразу або через 30 днів, а до того видалення можна скасувати.',
+        'Сеанс входу — доки ви не вийдете, а інакше не довше ніж два дні після входу.',
         'Дані, стерті кнопкою «Стерти дані», зникають з робочої бази протягом 30 днів.',
         'Резервні копії бази зберігаються 35 днів, тож видалене зникає з них протягом 35 днів після того, як зникло з робочої бази.',
         'Журнали сервісу — 30 днів. Журнал подій облікового запису AWS (CloudTrail), де видно вхід через Google з IP-адресою й даними браузера та дії з обліковими записами за ідентифікатором, — 90 днів; AWS не дає його скоротити.',
@@ -3112,9 +3113,6 @@ export const uk: Dict = {
           'Усі вони потрібні, щоб сервіс працював. Аналітичних і рекламних cookie немає, тож згоди на них ми не просимо. Перевірка Cloudflare cookie не ставить.',
         ),
         rows: {
-          refresh: 'закриває вхід, коли ви виходите · 2 години',
-          origin: 'дає скасувати вхід, якщо його викрали · 24 години',
-          access: 'зашифрований токен доступу · до 24 годин',
           session: 'тримає вхід через сеанс на нашому сервері · 24 години',
           google: 'вхід через Google · 15 хвилин',
           cognito: 'вхід через Google · 1 година',

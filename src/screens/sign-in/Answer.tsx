@@ -102,7 +102,7 @@ export function AnswerScreen({ held }: { held: HeldAnswer }) {
   async function leave(to: '/sign-in' | '/apply', state?: typeof SIGNED_OUT) {
     if (leaving || accepting || cancelling) return;
     setLeaving(to);
-    // Not revoked keeps both cookies for a retry, so the answer stays and the button comes back.
+    // Not ended keeps the cookie for a retry, so the answer stays and the button comes back.
     const out = await session.signOut();
     if (!out) {
       setLeaving(undefined);

@@ -12,7 +12,7 @@ export type Locks = Pick<LockManager, 'request'>;
 /** A finished sign-out, and Cognito's logout endpoint while Google is on. */
 export type SignedOut = { logout?: string };
 /** Sign-out everywhere's outcome: every session over, this one's too; a sign-in too old to act on,
- *  which a new one renews; or nothing ended, and the same sign-in may ask again. */
+ *  which a new one renews; or a failure, after which the same sign-in may ask again. */
 export type Everywhere =
   ({ kind: 'signedOut' } & SignedOut) | { kind: 'reauthenticate' } | { kind: 'failed' };
 
@@ -40,9 +40,9 @@ export interface Session {
   /** Every `/auth/respond` goes through here, so none can run outside the lock. Signed in only once
    *  the check after it has said who. */
   respond(body: unknown): Promise<RelayAnswer>;
-  /** Google's code and state, back from Cognito; it writes the cookies, so it takes the lock too. */
+  /** Google's code and state, back from Cognito; it writes the session's cookie, so it takes the lock too. */
   complete(body: unknown): Promise<RelayAnswer>;
-  /** `false` when the relay could not revoke, which keeps both cookies for a retry. */
+  /** `false` when the relay could not end the session, which keeps its cookie for a retry. */
   signOut(): Promise<false | SignedOut>;
   /** Ends every session the account holds, this browser's last, for the account this tab shows. A
    *  sign-out to every reader, counted and told as one. */
@@ -50,8 +50,8 @@ export interface Session {
   /** How many sign-outs this page has begun, counted when one begins and not when the relay answers:
    *  a reader that saw a different count when it asked has an answer from before one. */
   signOuts(): number;
-  /** True from when a sign-out begins until the relay answers it: the pair held meanwhile is the
-   *  account's that is leaving. Subscribers are told at both edges, a failed one's too. */
+  /** True from when a sign-out begins until the relay answers it: the session held meanwhile is
+   *  the account's that is leaving. Subscribers are told at both edges, a failed one's too. */
   signingOut(): boolean;
   /** How many times a signed-in answer has named another account than the one held, with no
    *  sign-out between: the cookie another tab replaced. Counted as the answer lands, so a reader that
@@ -63,7 +63,7 @@ export interface Session {
   account(): string | undefined;
 }
 
-// ONE LOCK FOR EVERY CALL THAT CHANGES THE COOKIES, held until the answer lands. A check only reads, so
+// ONE LOCK FOR EVERY CALL THAT CHANGES THE SESSION'S COOKIE, held until the answer lands. A check only reads, so
 // it shares the lock: it waits out another tab's re-authentication, whose old cookie would be answered
 // "signed out", and holds up no other check (*Auth model*).
 const LOCK = 'quirenote-auth';
@@ -214,11 +214,11 @@ export function createSession({
               return { kind: 'reauthenticate' };
             }
             const refused = answer.kind === 'refused' && answer.reason === 'notAuthorized';
-            // A plain refusal names no cause: this browser holds no access token, or another
-            // account's.
+            // A plain refusal names no cause: the session is another account's, or the account is
+            // refused.
             if (refused && answer.google === undefined) return 'ask';
-            // One that says whether Google is on is a session already over here, its cookies
-            // cleared: a token Cognito refused, or a browser no cookie can serve.
+            // One that says whether Google is on is a session already over here, its cookie
+            // cleared: none was live, or Cognito no longer takes its token.
             if (answer.kind !== 'signedOut' && !refused) return { kind: 'failed' };
             set('signedOut');
             return answer.logout === undefined

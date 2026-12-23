@@ -31,7 +31,7 @@
     },
     {
       "name": "auth",
-      "description": "The relay: sign-in by password, passkey or Google, the session’s refresh and sign-out, sign-out everywhere, the account’s passkeys, and who is signed in."
+      "description": "The relay: sign-in by password, passkey or Google, sign-out, sign-out everywhere, the account’s passkeys, and who is signed in."
     },
     {
       "name": "view",
@@ -2399,10 +2399,9 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "tokens": {
+                  "signed_in": {
                     "value": {
-                      "idToken": "<JWT>",
-                      "expiresIn": 3600
+                      "status": "signed_in"
                     }
                   },
                   "challenge": {
@@ -2481,109 +2480,6 @@
                   "too_many_attempts": {
                     "value": {
                       "error": "too_many_attempts"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Failed",
-            "content": {
-              "application/json": {
-                "examples": {
-                  "internal": {
-                    "value": {
-                      "error": "internal"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/auth/refresh": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "operationId": "postAuthRefresh",
-        "summary": "POST /auth/refresh",
-        "parameters": [
-          {
-            "name": "x-csrf",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "1"
-              ]
-            }
-          }
-        ],
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Accepted",
-            "headers": {
-              "set-cookie": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "cache-control": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "examples": {
-                  "tokens": {
-                    "value": {
-                      "idToken": "<JWT>",
-                      "expiresIn": 3600,
-                      "google": true
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Refused",
-            "headers": {
-              "set-cookie": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "examples": {
-                  "not_authorized": {
-                    "value": {
-                      "error": "not_authorized",
-                      "google": true
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Refused",
-            "content": {
-              "application/json": {
-                "examples": {
-                  "csrf": {
-                    "value": {
-                      "error": "csrf"
                     }
                   }
                 }
@@ -3016,10 +2912,9 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "tokens": {
+                  "signed_in": {
                     "value": {
-                      "idToken": "<JWT>",
-                      "expiresIn": 3600
+                      "status": "signed_in"
                     }
                   }
                 }
@@ -3201,6 +3096,11 @@
                     "value": {
                       "error": "not_authorized"
                     }
+                  },
+                  "insufficient_user_authentication": {
+                    "value": {
+                      "error": "insufficient_user_authentication"
+                    }
                   }
                 }
               }
@@ -3334,6 +3234,11 @@
                     "value": {
                       "error": "not_authorized"
                     }
+                  },
+                  "insufficient_user_authentication": {
+                    "value": {
+                      "error": "insufficient_user_authentication"
+                    }
                   }
                 }
               }
@@ -3457,6 +3362,11 @@
                   "not_authorized": {
                     "value": {
                       "error": "not_authorized"
+                    }
+                  },
+                  "insufficient_user_authentication": {
+                    "value": {
+                      "error": "insufficient_user_authentication"
                     }
                   }
                 }

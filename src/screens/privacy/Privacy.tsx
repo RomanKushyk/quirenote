@@ -15,9 +15,6 @@ type Rows = Dict['privacy']['sections']['cookies']['rows'];
 /** Each entry by the code's untranslated name, the copy saying what it is for: the relay's cookies
  *  are in `infra/src/auth-relay.ts`, and `src/storage-entries.test.ts` holds `src/`'s keys here. */
 const ENTRIES: [name: string | undefined, row: keyof Rows][] = [
-  ['__Host-Http-refresh', 'refresh'],
-  ['__Host-Http-origin', 'origin'],
-  ['__Host-Http-access', 'access'],
   ['__Host-Http-session', 'session'],
   ['__Host-Http-google', 'google'],
   // Named in the copy: it is Cognito's, on another host.

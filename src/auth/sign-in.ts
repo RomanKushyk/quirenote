@@ -231,7 +231,7 @@ export async function signInWithPassword(
   if (proof === 'stale') return { kind: 'stale' };
   if (typeof proof === 'string') return refused(proof);
   const { answer, userId } = proof;
-  // The relay asks Cognito with the access token this answer sealed, so only once it has landed;
+  // The relay asks Cognito with the access token in the session's row, so only once the sign-in has landed;
   // an answer it cannot give offers nothing, and the offer comes back on the next sign-in. The
   // account's setting is read beside it, and one that cannot be read is its default, on.
   if (answer.kind === 'signedIn') {

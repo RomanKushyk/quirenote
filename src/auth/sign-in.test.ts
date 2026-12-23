@@ -300,7 +300,7 @@ describe('the password step', () => {
   });
 
   // The session's answer follows the sign-in in the same hold, so no other tab's check runs between.
-  it('runs only the calls that write the cookies, and the session read after them, inside the lock', async () => {
+  it('runs only the calls that write the cookie, and the session read after them, inside the lock', async () => {
     const { deps, calls } = world({ start: [VERIFIER], respond: [SIGNED_IN] });
     await signInWithPassword(EMAIL, PASSWORD, TOKEN, deps);
     expect(calls.map(({ route, locked }) => [route, locked])).toEqual([

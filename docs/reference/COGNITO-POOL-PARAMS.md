@@ -82,16 +82,9 @@ aws cognito-idp create-user-pool-client --region eu-north-1 \
 
 **There is no `years` unit.** `TokenValidityUnits` accepts `seconds`, `minutes`, `hours` and `days` only, and the refresh maximum is 315360000 seconds — so **3650 days is the ceiling**, and a refresh lifetime asked for in years has to be spelled in days. Access and ID cap at 86400 seconds; 60 minutes is well inside.
 
-This client is not a template for the real one: its `--explicit-auth-flows` carries no `ALLOW_USER_AUTH`, which is the flow choice-based sign-in — passkeys included — is selected through. Nor is its refresh validity, nor its missing secret: the shipped client is **24 hours with rotation**, its access token's 24 hours being the cap above, and **confidential** — every call carries the secret or its hash, and only the relay (`infra/src/auth-relay.ts`) can read it — and the ceiling above is a fact about the product rather than a setting anything here uses.
+This client is not a template for the real one: its `--explicit-auth-flows` carries no `ALLOW_USER_AUTH`, which is the flow choice-based sign-in — passkeys included — is selected through. Nor is its refresh validity, nor its missing secret: the shipped client is **24 hours with rotation**, though nothing here refreshes, its access token's 24 hours being the cap above, and **confidential** — every call carries the secret or its hash, and only the relay (`infra/src/auth-relay.ts`) can read it — and the ceiling above is a fact about the product rather than a setting anything here uses.
 
-### What rotation does, measured on the dev pool with the 60-second grace period
 
-- **The refresh path is `GetTokensFromRefreshToken`.** The developer guide settles what the two references left open: "Refresh token rotation isn't compatible with the authentication flow REFRESH_TOKEN_AUTH … design your application to submit token-refresh requests with the GetTokensFromRefreshToken API operation". The relay (`infra/src/auth-relay.ts`) refreshes that way, with the client secret.
-- **A replay outside the window is refused, and revokes nothing.** A rotated-out token answers `RefreshTokenReuseException` ("Refresh token reuse detected"), and the newest token in the same family still refreshes afterwards. So Cognito meets RFC 9700 §4.14.2 only in part: the replay is detected, but the active token is not revoked.
-- **Only two tokens end a family when revoked: the live one and the sign-in's original.** After `RevokeToken` on the newest token, it and the original both answer `NotAuthorizedException`. Revoking the original ends every branch: a plain chain, a fork of the original itself, and a fork of a mid-chain token, whose newest child refreshed before the revoke and answers `NotAuthorizedException` after it. Revoking any other rotated-out token, a mid-chain one or a sibling forked inside the window, leaves the newest refreshing. So the relay keeps the original in a cookie of its own, and revokes that on a replay, at sign-out and at the next sign-in.
-- **A replay inside the window succeeds, and forks the family.** It mints a second child, and from then on only the newest child refreshes; the first answers `RefreshTokenReuseException`. The window therefore saves a retried request but not two tabs racing: a browser with one cookie keeps whichever answer landed last, so a client must refresh once at a time across tabs rather than lean on the window.
-- **Revocation is idempotent.** `RevokeToken` succeeds on a token already revoked and on one that was never issued. Refreshing either answers `NotAuthorizedException`.
-- **With the relay's `prompt=select_account`, the managed-login session did not make a Google sign-in silent** (*Google and the managed-login session*, below).
 
 ## Four deviations this pool made, which a real one must not copy
 
@@ -405,7 +398,7 @@ passkey sheet and signed in. The origin travels inside `clientDataJSON`, which t
 and Cognito does not ask who carried it. So the relay can make these calls
 (`infra/src/auth-relay.ts`).
 
-**`DeleteUser` refuses an ID token.** The ID token `/auth/respond` handed the page, given to
+**`DeleteUser` refuses an ID token.** A password sign-in's ID token, given to
 `aws cognito-idp delete-user --access-token`, answered `NotAuthorizedException`, "Invalid Access
 Token", and `AdminGetUser` still found the user, confirmed and enabled.
 
@@ -456,7 +449,7 @@ The pool was deleted afterwards, and `DescribeUserPool` answered `ResourceNotFou
 AWS's refresh-token page says both that managed-login sessions "are set in a browser cookie and are
 valid for one hour" and that they "don't expire automatically, your user can re-authenticate with a
 session cookie, with no additional prompt for credentials"; the managed-login page sides with the
-hour. Either would decide whether a Google sign-in past the twenty-four-hour refresh token asks for
+hour. Either would decide whether a Google sign-in after the session has ended asks for
 anything — if Cognito reused the session for a federated authorize. Whether it does was measured on
 the dev pool with Google enabled, in a real browser, through the relay's `POST /auth/google/begin`,
 which names `identity_provider=Google` and sends `prompt=select_account`. In order:

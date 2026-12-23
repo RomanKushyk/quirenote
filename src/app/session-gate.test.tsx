@@ -836,7 +836,7 @@ describe('a sign-out', { timeout: 60_000 }, () => {
     expect(screen.queryByText(ENDED)).toBeNull();
   });
 
-  // A ROUTE CHANGE WHILE THE RELAY REVOKES moves no landing: the sign-out still lands it, once.
+  // A ROUTE CHANGE WHILE THE RELAY ANSWERS moves no landing: the sign-out still lands it, once.
   it('lands with its own line when the route changes while it runs', async () => {
     const { routes } = await load();
     const router = open(routes, '/yield');

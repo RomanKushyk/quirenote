@@ -154,8 +154,8 @@ describe('deleting an account', () => {
     expect((await sessionsHeld()).map((s) => s.id_hash)).toEqual([other]);
   });
 
-  // THE SESSIONS END BEFORE COGNITO IS ASKED to end the account's tokens: an ID token turned away
-  // by the pool must not still open a session here.
+  // THE SESSIONS END BEFORE COGNITO IS ASKED to end the account's tokens: nothing the pool ends reaches
+  // a session here, which reads no token.
   it('has ended every session of the account, its address’s included, when Cognito is first asked', async () => {
     await seed(BOB, BOB_EMAIL, 1_000);
     await insertSessions(db, u(7_001), 1, { email: BOB_EMAIL });

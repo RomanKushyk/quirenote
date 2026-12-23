@@ -36,7 +36,7 @@ export function addressRefusal(typed: string): 'emailMissing' | 'emailInvalid' |
 
 /** `POST /applications`. Its 202 is one constant for every address, so all it can tell is that
  *  the application was recorded. No cookie: the route reads none, and through the dev server's
- *  proxy the relay's refresh cookie is same-origin and would ride along. `language` is the page's,
+ *  proxy the session's cookie is same-origin and would ride along. `language` is the page's,
  *  which the route records as the account's language. */
 export function createApply({
   base,

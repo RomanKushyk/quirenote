@@ -123,7 +123,7 @@ function browser(latencies: number[]) {
   const relay: RelayCall = async (route) => {
     const [answer, land] = reach(route, { ...jar });
     const writes = route !== 'session';
-    // A call that writes the cookies beside any other, or any other beside one.
+    // A call that writes the cookie beside any other, or any other beside one.
     if (writing > 0 || (writes && inFlight > 0)) clash = true;
     inFlight += 1;
     if (writes) writing += 1;
@@ -676,9 +676,9 @@ describe('a check', () => {
     expect(relay).toHaveBeenCalledTimes(3);
   });
 
-  // THE LOCK, SHARED: a check waits for a sign-in in another tab, which writes the cookies, and for
-  // nothing else; every call that writes them keeps the exclusive lock.
-  it('holds the lock in shared mode, and every call that writes the cookies in the exclusive one', async () => {
+  // THE LOCK, SHARED: a check waits for a sign-in in another tab, which writes the cookie, and for
+  // nothing else; every call that writes it keeps the exclusive lock.
+  it('holds the lock in shared mode, and every call that writes the cookie in the exclusive one', async () => {
     const asked: Asked[] = [];
     const relay = scripted(
       ME('u-1'),
@@ -1019,7 +1019,7 @@ describe('signing out everywhere', () => {
     vi.fn<RelayCall>(async () => answers.shift() ?? REFUSED('failed'));
 
   // THE RELAY ACTS ONLY FOR THE ACCOUNT THIS TAB SHOWS, as every passkey call names it, read at the
-  // press from the last session answer; it writes the cookies, so it takes the lock.
+  // press from the last session answer; it writes the cookie, so it takes the lock.
   it('names the account it holds, with no call before it, inside the lock, and is signed out by the answer', async () => {
     const relay = scripted(signedIn, { kind: 'signedOut', logout });
     const asked: Asked[] = [];
@@ -1037,7 +1037,7 @@ describe('signing out everywhere', () => {
     expect(session.account()).toBeUndefined();
   });
 
-  // A SESSION ALREADY OVER HERE is a 401 that says whether Google is on, its cookies cleared: an
+  // A SESSION ALREADY OVER HERE is a 401 that says whether Google is on, its cookie cleared: an
   // answer the network lost, retried. Anything else ended nothing, and the session stays.
   it.each<[string, RelayAnswer, unknown, 'signedIn' | 'signedOut']>([
     [
@@ -1097,7 +1097,7 @@ describe('signing out everywhere', () => {
     ]);
   });
 
-  // A REFUSAL WITH THE COOKIES GONE, a sign-out in another tab, while this tab holds its account:
+  // A REFUSAL WITH THE COOKIE GONE, a sign-out in another tab, while this tab holds its account:
   // one check, after the lock is let go, says whether this browser is still signed in.
   it.each<[string, RelayAnswer, unknown, 'signedIn' | 'signedOut']>([
     ['signed out', REFUSED('notAuthorized'), { kind: 'signedOut' }, 'signedOut'],

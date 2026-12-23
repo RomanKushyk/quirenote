@@ -141,7 +141,7 @@ async function settle(client: QueryClient, path?: string) {
   );
 }
 
-/** What the API was asked, by route: the data routes only, the relay's refresh being the session's. */
+/** What the API was asked, by route: the data routes only, the relay's being the session's. */
 const asked = () => {
   const count = (route: string) => api.seen.filter((r) => r.path.split('?')[0] === route).length;
   return {

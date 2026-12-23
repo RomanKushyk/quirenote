@@ -1,5 +1,5 @@
-// A token kept where somebody else may read it: AES-256-GCM under a key the caller draws, the
-// relay's from its client secret and a session's from its id (*Auth model*).
+// A token kept where somebody else may read it: AES-256-GCM under a key the caller draws, a
+// session's from its id (*Auth model*).
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
 const NONCE_BYTES = 12;

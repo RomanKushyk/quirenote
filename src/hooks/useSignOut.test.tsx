@@ -168,7 +168,7 @@ describe("the shell's account slot", () => {
     expect(seen.drawn, '«Увійти» stood in for the pressed «Вийти»').not.toContain('entry');
   });
 
-  // Nothing holds a sign-out that succeeded: the relay has revoked the session before any guard
+  // Nothing holds a sign-out that succeeded: the relay has ended the session before any guard
   // could ask, and the work went with the account's figures.
   it('leaves for /sign-in past unsaved work, asking nothing', async () => {
     block = true;

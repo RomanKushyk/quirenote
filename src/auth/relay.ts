@@ -27,8 +27,8 @@ export interface Challenge {
 
 /** 400s: `invalid`, or a new password the pool's rule or history refuses; `botCheck`, the start's
  *  403 for its token; `googleSession`, a passkey call's 403 for a token without the scope, which a
- *  Google sign-in's is; `reauthenticate`, sign-out everywhere's 401 for a sign-in too old to act
- *  on (RFC 9470 §3); `throttled`, any 429; `failed`, all else. */
+ *  Google sign-in's is; `reauthenticate`, the 401 that asks for a new sign-in (RFC 9470 §3):
+ *  sign-out everywhere's for one too old, a passkey call's for a token Cognito no longer takes; `throttled`, any 429; `failed`, all else. */
 export type Refusal =
   | 'notAuthorized'
   | 'reauthenticate'

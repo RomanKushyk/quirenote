@@ -54,7 +54,6 @@ import {
   PASSKEY_COMPLETE_ROUTE,
   PASSKEY_LIST_ROUTE,
   PASSKEY_START_ROUTE,
-  REFRESH_ROUTE,
   RESPOND_BODY,
   RESPOND_ROUTE,
   RESPONSES as RELAY_RESPONSES,
@@ -383,7 +382,7 @@ describe('every answer a handler can give is in the document', () => {
 
   it('finds the declarations at all, a 304 among them', () => {
     const found = declarationsInSource().map((d) => `${d.file} ${d.status} ${d.name}`);
-    expect(found).toContain('auth-relay.ts 200 tokens');
+    expect(found).toContain('auth-relay.ts 200 signed_in');
     expect(found).toContain('view.ts 304 not_modified');
     expect(found).toContain('imports.ts 204 aborted');
   });
@@ -567,7 +566,6 @@ describe('the routes, the session they ask for, and the routes that ask for none
   const RELAY = [
     START_ROUTE,
     RESPOND_ROUTE,
-    REFRESH_ROUTE,
     SIGN_OUT_ROUTE,
     SIGN_OUT_GLOBAL_ROUTE,
     GOOGLE_BEGIN_ROUTE,
@@ -578,7 +576,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
     SESSION_ROUTE,
   ];
 
-  it('declares the thirty-nine routes and no others', () => {
+  it('declares the thirty-eight routes and no others', () => {
     expect(specRoutes(spec).sort()).toEqual(
       [
         APPLY_ROUTE,
@@ -622,7 +620,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
 
   // WRITTEN OUT HERE TOO: the document, the walk of the gate and the terms walk all read this list, so
   // a route added to it by mistake would leave every one of them at once.
-  it('lists the application and the relay’s eleven as the public routes, and nothing else', () => {
+  it('lists the application and the relay’s ten as the public routes, and nothing else', () => {
     expect([...PUBLIC_ROUTES].sort()).toEqual([APPLY_ROUTE, ...RELAY].sort());
   });
 
@@ -713,7 +711,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
         ),
       })),
     );
-    expect(asked).toHaveLength(39);
+    expect(asked).toHaveLength(38);
     for (const { route, shared } of asked) {
       const wanted =
         route === APPLY_ROUTE ? [] : RELAY.includes(route) ? ASKING_FOR_THE_HEADER : SIGNED_IN;

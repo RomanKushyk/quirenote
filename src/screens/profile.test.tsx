@@ -807,7 +807,7 @@ describe('signing out everywhere', () => {
     expect(session.status()).toBe('signedOut');
   });
 
-  // The session ended while the dialog waited, its cookies gone: one check says so.
+  // The session ended while the dialog waited, its cookie gone: one check says so.
   it('lands signed out after a plain refusal whose check finds nobody signed in', async () => {
     api.everywhere = ['cookieGone'];
     signIn.password.mockResolvedValue({ kind: 'signedIn', offerPasskey: false });

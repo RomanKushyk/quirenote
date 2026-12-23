@@ -752,8 +752,7 @@ describe('open registration is the only thing that writes a row here', () => {
   });
 });
 
-// A DELETED ACCOUNT'S ID TOKEN OUTLIVES IT by up to an hour, and Cognito's revocation does not
-// reach a token verified by signature and expiry (#577). Provisioning is the one path that writes
+// AN IDENTITY DELETED BY HAND LEAVES ITS SESSION LIVE (#577). Provisioning is the one path that writes
 // for a caller with no row, so it asks the pool, before the write and again after it (CWE-367).
 describe('open registration provisions only an identity the pool still holds', () => {
   const datasets = async () => (await db.query('SELECT id FROM dataset')).rows;

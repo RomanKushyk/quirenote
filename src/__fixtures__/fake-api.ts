@@ -225,7 +225,7 @@ export function fakeApi(
     account: { sub: ME_USER_ID, email: ME_EMAIL, authAge: 0 },
     google: false,
     sessionChecks: 0,
-    signInBody: {},
+    signInBody: { status: 'signed_in' },
     passkeys: [],
     passkeyLists: 0,
     everywhere: [],

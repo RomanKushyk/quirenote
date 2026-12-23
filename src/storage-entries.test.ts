@@ -578,5 +578,7 @@ describe('the privacy notice lists every key the app writes to browser storage',
     );
     expect(cookies.sort()).toEqual(LISTED.filter((name) => name.startsWith('__Host-')).sort());
     expect(cookies).toContain('__Host-Http-session');
+    // THE SESSION'S ID AND GOOGLE'S FLOW ARE ALL THE RELAY SETS: no token has a cookie.
+    expect(cookies).toEqual(['__Host-Http-google', '__Host-Http-session']);
   });
 });

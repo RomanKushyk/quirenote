@@ -54,8 +54,8 @@ export const INTERNAL = json(500, '{"error":"internal"}');
 export const NOT_AUTHORIZED = json(401, '{"error":"not_authorized"}');
 /** A request the app did not make: no static header, or another site's page behind it. */
 export const CSRF = json(403, '{"error":"csrf"}');
-/** How recent a sign-in sign-out everywhere and a deletion take, by `auth_time`, which a refresh
- *  never resets: Firebase's server check takes a sign-in only "in the last 5 minutes". */
+/** How recent a sign-in sign-out everywhere and a deletion take, by the session's row: Firebase's
+ *  server check takes a sign-in only "in the last 5 minutes". */
 export const REAUTHENTICATED_SECONDS = 300;
 /** RFC 9470 §3's error code, in the body as every refusal is: a good token whose sign-in "does not
  *  meet the authentication requirements". */
