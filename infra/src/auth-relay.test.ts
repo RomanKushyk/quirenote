@@ -6,7 +6,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { u } from './__fixtures__/account-rows';
-import { watchConsole } from './__fixtures__/console';
+import { ADDRESS, watchConsole } from './__fixtures__/console';
 import { userDb } from './__fixtures__/pglite';
 import {
   GOOGLE_BEGIN_ROUTE,
@@ -29,7 +29,9 @@ import {
 } from './auth-relay';
 import { BYPASS_HEADER, type Verify, type Verdict, withBypass } from './bot-check';
 import type { ApiEvent, ApiResult } from './http';
+import type { MailEvent } from './mail';
 import type { SqlClient } from './migrate';
+import type { Notifier } from './notify';
 import { proveRouteContract, recorder } from './route-contract';
 import { seal } from './sealed';
 import { accessKeyOf, endSessionsOf } from './session';
@@ -296,14 +298,28 @@ const withLiveSession = (token = ACCESS): Open => {
   });
 };
 
+const MAIL_FUNCTION = 'quirenote-mail-function';
+
+/** Every invoke the relay asked for, as the notifier received it. */
+let invoked: Parameters<Notifier['invoke']>[0][] = [];
+const recording: Notifier = {
+  invoke: async (input) => {
+    invoked.push(input);
+    return {};
+  },
+};
+/** The mail events those invokes carry, as the mail function reads them. */
+const sent = () => invoked.map(({ Payload }) => JSON.parse(Payload) as MailEvent);
+
 /** One execution environment: a relay whose secret cache survives between the calls it answers. */
 const environment = (
   idp: IdentityClient,
   now?: () => number,
   verify: Verify = PASSES,
   open: Open = withLiveSession(),
+  notifier: Notifier = recording,
 ) => {
-  const relay = createRelay(idp, verify, open, now);
+  const relay = createRelay(idp, verify, open, notifier, now);
   return async (event: ApiEvent): Promise<ApiResult> => seen(event, await relay(event));
 };
 
@@ -332,6 +348,8 @@ beforeEach(() => {
   vi.stubEnv('USER_POOL_ID', POOL);
   vi.stubEnv('USER_POOL_CLIENT_ID', CLIENT);
   vi.stubEnv('AUTH_DOMAIN', DOMAIN);
+  vi.stubEnv('MAIL_FUNCTION_NAME', MAIL_FUNCTION);
+  invoked = [];
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -2023,6 +2041,211 @@ describe('the passkey calls, made with the token the session’s row holds', () 
   });
 });
 
+// THE HOLDER IS TOLD THAT A PASSKEY WAS ADDED once Cognito has taken it (NIST SP 800-63B-4 §4.1.2.1),
+// and what becomes of the notice never changes the answer: the registration is done.
+describe('a completed registration asks for the passkey-added notice', () => {
+  const REGISTRATION = { sub: ACCOUNT, credential: CREDENTIAL };
+  const CLOCK = after(90);
+  const added = {
+    kind: 'passkey-added',
+    userId: ACCOUNT,
+    params: { addedAt: new Date(CLOCK()).toISOString() },
+  };
+  const registering = (
+    idp: IdentityClient,
+    notifier?: Notifier,
+    open?: Open,
+    event: ApiEvent = asking(PASSKEY_COMPLETE_ROUTE, REGISTRATION),
+  ) => environment(idp, CLOCK, PASSES, open, notifier)(event);
+
+  it('invokes the mail function once, asynchronously, naming the account and the instant, and no address', async () => {
+    const { idp } = cognito();
+
+    const res = await registering(idp);
+
+    expect([res.statusCode, bodyOf(res)]).toEqual([200, { status: 'registered' }]);
+    expect(invoked).toEqual([
+      expect.objectContaining({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' }),
+    ]);
+    expect(sent()).toEqual([added]);
+    expect(sent()[0]).not.toHaveProperty('to');
+    expect(invoked[0].Payload).not.toMatch(ADDRESS);
+    for (const secret of [ACCESS, BROWSER_SESSION])
+      expect(invoked[0].Payload).not.toContain(secret);
+  });
+
+  // The notice says a passkey was added, which is false until Cognito has taken it.
+  it('asks for it only once Cognito has taken the credential', async () => {
+    const order: string[] = [];
+    const { idp } = cognito({
+      completeWebAuthnRegistration: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push('Cognito took the credential');
+        return {};
+      },
+    });
+    const notifier: Notifier = {
+      invoke: async (input) => {
+        invoked.push(input);
+        order.push('the notice was asked for');
+        return {};
+      },
+    };
+
+    await registering(idp, notifier);
+
+    expect(order).toEqual(['Cognito took the credential', 'the notice was asked for']);
+  });
+
+  describe('asks for nothing', () => {
+    it.each([
+      'NotAuthorizedException',
+      'InvalidParameterException',
+      'LimitExceededException',
+      'WebAuthnChallengeNotFoundException',
+      'TooManyRequestsException',
+    ])('when Cognito refuses the credential with %s', async (name) => {
+      const { idp, of } = cognito({
+        completeWebAuthnRegistration: async () => {
+          throw refusal(name);
+        },
+      });
+
+      const res = await registering(idp);
+
+      expect(of('completeWebAuthnRegistration')).toHaveLength(1);
+      expect(res.statusCode).not.toBe(200);
+      expect(invoked).toEqual([]);
+    });
+
+    it.each([
+      { sub: ACCOUNT },
+      { credential: CREDENTIAL },
+      { sub: ACCOUNT, credential: 'text' },
+      { sub: ACCOUNT, credential: [CREDENTIAL] },
+      { sub: ACCOUNT, credential: CREDENTIAL, extra: 'x' },
+    ])('for the malformed body %j', async (body) => {
+      const { idp, calls } = cognito();
+
+      const res = await registering(
+        idp,
+        undefined,
+        undefined,
+        asking(PASSKEY_COMPLETE_ROUTE, body),
+      );
+
+      expect(res.statusCode).toBe(400);
+      expect(calls).toEqual([]);
+      expect(invoked).toEqual([]);
+    });
+
+    it('for a session of another account than the body names', async () => {
+      const { idp, calls } = cognito();
+      const other = asking(PASSKEY_COMPLETE_ROUTE, {
+        sub: '5a1b2c3d-0000-4000-8000-0000000000a2',
+        credential: CREDENTIAL,
+      });
+
+      const res = await registering(idp, undefined, undefined, other);
+
+      expect([res.statusCode, res.body]).toEqual([401, NOT_AUTHORIZED]);
+      expect(calls).toEqual([]);
+      expect(invoked).toEqual([]);
+    });
+
+    it('for no session, nor for a token that lacks the passkey scope', async () => {
+      const { idp, calls } = cognito();
+      const none = bySession(PASSKEY_COMPLETE_ROUTE, undefined, REGISTRATION);
+
+      const unsigned = await registering(idp, undefined, undefined, none);
+      const federated = await registering(idp, undefined, withLiveSession(GOOGLE_ACCESS));
+
+      expect([unsigned.statusCode, federated.statusCode]).toEqual([401, 403]);
+      expect(calls).toEqual([]);
+      expect(invoked).toEqual([]);
+    });
+
+    it.each([PASSKEY_LIST_ROUTE, PASSKEY_START_ROUTE])(
+      'on %s, which add nothing',
+      async (route) => {
+        const { idp } = cognito();
+
+        const res = await registering(idp, undefined, undefined, asking(route));
+
+        expect(res.statusCode).toBe(200);
+        expect(invoked).toEqual([]);
+      },
+    );
+  });
+
+  // The registration is done and cannot be undone, so no failure to ask is the route's: it costs a
+  // log line that names the notice and the account, and no address or token.
+  describe('an invoke that fails', () => {
+    let watched: ReturnType<typeof watchConsole>;
+    beforeEach(() => {
+      watched = watchConsole();
+    });
+    afterEach(() => watched.restore());
+
+    const answeredAndLogged = async (res: ApiResult) => {
+      expect([res.statusCode, res.body, res.cookies]).toEqual([
+        200,
+        '{"status":"registered"}',
+        undefined,
+      ]);
+      const lines = watched.lines();
+      expect(lines.some((line) => line.includes('passkey-added') && line.includes(ACCOUNT))).toBe(
+        true,
+      );
+      for (const line of lines) {
+        expect(line).not.toMatch(ADDRESS);
+        for (const secret of [ACCESS, ACCESS.split('.')[1], BROWSER_SESSION])
+          expect(line).not.toContain(secret);
+      }
+    };
+
+    it.each([
+      [
+        'rejects',
+        {
+          invoke: async (input) => {
+            invoked.push(input);
+            throw Object.assign(new Error(`Rate exceeded for ${EMAIL}`), {
+              name: 'TooManyRequestsException',
+            });
+          },
+        },
+      ],
+      [
+        'throws',
+        {
+          invoke: (input) => {
+            invoked.push(input);
+            throw new Error(`The client could not be built for ${EMAIL}`);
+          },
+        },
+      ],
+    ] as [string, Notifier][])(
+      'answers registered as it would without it when the invoke %s',
+      async (_how, notifier) => {
+        const { idp, of } = cognito();
+
+        await answeredAndLogged(await registering(idp, notifier));
+
+        expect(invoked).toHaveLength(1);
+        expect(of('completeWebAuthnRegistration')).toHaveLength(1);
+      },
+    );
+
+    it('answers registered as it would without it when the function’s name is not set', async () => {
+      vi.stubEnv('MAIL_FUNCTION_NAME', undefined);
+      const { idp } = cognito();
+
+      await answeredAndLogged(await registering(idp));
+    });
+  });
+});
+
 // THE SERVER-SIDE SESSION (*Auth model*): a completed sign-in opens a row under the hash of an id only
 // the browser holds, and every way a session ends deletes it. These run on PGlite with every
 // migration, reached the way the relay reaches the cluster: one connection per `open`, each ended.
@@ -2531,6 +2754,223 @@ describe('a completed sign-in opens a session in the table', () => {
       [FLOW_CLEARED],
     ]);
     expect(await tableOf(db)).toEqual(before);
+  });
+});
+
+// THE WELCOME GOES ONCE, with the answer that clears `NEW_PASSWORD_REQUIRED`: Cognito asks that
+// challenge once, so no later sign-in can tell a first password from any other.
+describe('the answer that clears NEW_PASSWORD_REQUIRED asks for the welcome', () => {
+  let db: PGlite;
+  beforeEach(async () => {
+    db = await userDb();
+  });
+
+  const welcome = { kind: 'welcome', userId: ACCOUNT, params: {} };
+  const settingPassword = (idp: IdentityClient, notifier?: Notifier, open?: Open) =>
+    environment(idp, after(0), PASSES, open, notifier)(NEW_PASSWORD_ANSWER);
+
+  it('invokes the mail function once, asynchronously, naming the account and no address', async () => {
+    const { idp } = cognito();
+
+    const res = await settingPassword(idp);
+
+    expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
+      200,
+      { status: 'signed_in' },
+      [started],
+    ]);
+    expect(invoked).toEqual([
+      expect.objectContaining({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' }),
+    ]);
+    expect(sent()).toEqual([welcome]);
+    expect(sent()[0]).not.toHaveProperty('to');
+    expect(invoked[0].Payload).not.toMatch(ADDRESS);
+    for (const secret of [ACCESS, ID]) expect(invoked[0].Payload).not.toContain(secret);
+  });
+
+  // The welcome says the password is set, which is false until Cognito has taken it.
+  it('asks for it only once Cognito has taken the new password', async () => {
+    const order: string[] = [];
+    const { idp } = cognito({
+      respondToAuthChallenge: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push('Cognito took the password');
+        return SIGNED_IN;
+      },
+    });
+    const notifier: Notifier = {
+      invoke: async (input) => {
+        invoked.push(input);
+        order.push('the welcome was asked for');
+        return {};
+      },
+    };
+
+    await settingPassword(idp, notifier);
+
+    expect(order).toEqual(['Cognito took the password', 'the welcome was asked for']);
+  });
+
+  // A sign-in is a first password's only by the challenge it answers, so every other completes
+  // without one, a later one on the same relay included.
+  for (const kind of KINDS) {
+    it(`asks for nothing when ${kind.name} completes`, async () => {
+      const res = await environment(kind.pool().idp, after(0))(kind.event());
+
+      expect([res.statusCode, bodyOf(res)]).toEqual([200, { status: 'signed_in' }]);
+      expect(invoked).toEqual([]);
+    });
+
+    it(`asks for nothing more when ${kind.name} follows the first password on the same relay`, async () => {
+      const relay = environment(kind.pool().idp, after(0));
+      await relay(NEW_PASSWORD_ANSWER);
+      expect(sent()).toEqual([welcome]);
+
+      const res = await relay(kind.event());
+
+      expect([res.statusCode, bodyOf(res)]).toEqual([200, { status: 'signed_in' }]);
+      expect(sent()).toEqual([welcome]);
+    });
+  }
+
+  describe('asks for nothing', () => {
+    it.each([
+      ['InvalidPasswordException', 400],
+      ['PasswordHistoryPolicyViolationException', 400],
+      ['NotAuthorizedException', 401],
+      ['TooManyRequestsException', 500],
+    ] as [string, number][])(
+      'when Cognito refuses the new password with %s',
+      async (name, status) => {
+        const { idp, of } = cognito({
+          respondToAuthChallenge: async () => {
+            throw refusal(name);
+          },
+        });
+
+        const res = await settingPassword(idp);
+
+        expect(of('respondToAuthChallenge')).toHaveLength(1);
+        expect([res.statusCode, res.cookies]).toEqual([status, undefined]);
+        expect(invoked).toEqual([]);
+      },
+    );
+
+    it.each(['NEW_PASSWORD_REQUIRED', 'SOFTWARE_TOKEN_MFA'])(
+      'when Cognito answers with the challenge %s instead',
+      async (ChallengeName) => {
+        const { idp } = cognito({
+          respondToAuthChallenge: async () => ({
+            ChallengeName,
+            Session: SESSION,
+            ChallengeParameters: {},
+          }),
+        });
+
+        const res = await settingPassword(idp);
+
+        expect([res.statusCode, bodyOf(res).challenge, res.cookies]).toEqual([
+          200,
+          ChallengeName,
+          undefined,
+        ]);
+        expect(invoked).toEqual([]);
+      },
+    );
+
+    // Cognito has not been asked, so the password is not spent and the same press can be made again.
+    it('while the store cannot be reached, before Cognito is asked', async () => {
+      const store = storing(db);
+      store.down = true;
+      const { idp, of } = cognito();
+
+      const res = await settingPassword(idp, undefined, store.open);
+
+      expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
+      expect(of('respondToAuthChallenge')).toEqual([]);
+      expect(invoked).toEqual([]);
+    });
+  });
+
+  // Cognito keeps the password whether or not a session can be stored after it, and asks that
+  // challenge once, so this is the one chance to say it is set.
+  it('still asks for it once when the session cannot be stored after Cognito took the password', async () => {
+    const store = storing(db);
+    store.refuse = { match: /\bINSERT\b/i, code: '08006' };
+    const { idp, of } = cognito();
+
+    const res = await settingPassword(idp, undefined, store.open);
+
+    expect([res.statusCode, res.body, res.cookies]).toEqual([500, INTERNAL, undefined]);
+    expect(of('respondToAuthChallenge')).toHaveLength(1);
+    expect(await tableOf(db)).toEqual([]);
+    expect(sent()).toEqual([welcome]);
+  });
+
+  // What becomes of the welcome never changes the answer: the password is set and the session is
+  // opened, and a failure to ask costs a log line that names the notice and the account.
+  describe('an invoke that fails', () => {
+    let watched: ReturnType<typeof watchConsole>;
+    beforeEach(() => {
+      watched = watchConsole();
+    });
+    afterEach(() => watched.restore());
+
+    const leavesTheSignInAlone = async (res: ApiResult) => {
+      expect([res.statusCode, bodyOf(res), res.cookies, res.headers['cache-control']]).toEqual([
+        200,
+        { status: 'signed_in' },
+        [started],
+        'no-store',
+      ]);
+      expect(await hashesOf(db)).toEqual(hashed(sessionIn(res)));
+      const lines = watched.lines();
+      expect(lines.some((line) => line.includes('welcome') && line.includes(ACCOUNT))).toBe(true);
+      for (const line of lines) {
+        expect(line).not.toMatch(ADDRESS);
+        for (const secret of [ACCESS, ACCESS.split('.')[1], ID, sessionIn(res)])
+          expect(line).not.toContain(secret);
+      }
+    };
+
+    it.each([
+      [
+        'rejects',
+        {
+          invoke: async (input) => {
+            invoked.push(input);
+            throw Object.assign(new Error(`Rate exceeded for ${EMAIL}`), {
+              name: 'TooManyRequestsException',
+            });
+          },
+        },
+      ],
+      [
+        'throws',
+        {
+          invoke: (input) => {
+            invoked.push(input);
+            throw new Error(`The client could not be built for ${EMAIL}`);
+          },
+        },
+      ],
+    ] as [string, Notifier][])(
+      'answers signed in, with its cookie, as it would without it when the invoke %s',
+      async (_how, notifier) => {
+        const { idp } = cognito();
+
+        await leavesTheSignInAlone(await settingPassword(idp, notifier, storing(db).open));
+
+        expect(invoked).toHaveLength(1);
+      },
+    );
+
+    it('answers signed in, with its cookie, as it would without it when the function’s name is not set', async () => {
+      vi.stubEnv('MAIL_FUNCTION_NAME', undefined);
+      const { idp } = cognito();
+
+      await leavesTheSignInAlone(await settingPassword(idp, undefined, storing(db).open));
+    });
   });
 });
 

@@ -2067,7 +2067,12 @@ stays the one fetch before the OS dialog, the most Safari before 17.4 waits thro
 THE ACCOUNT ITS TAB SHOWS, the one the last session check named, and the relay acts only when the session is that
 account's: the cookie is the browser's, and another tab's sign-in replaces it. The page has that account in hand,
 so the list and Start wait for nothing before their fetch; Complete, after the OS dialog, names the
-account Start was given. A GOOGLE SIGN-IN'S TOKEN MAKES NO PASSKEY CALL: those calls require
+account Start was given. A PASSKEY ADDED IS MAILED TO THE ACCOUNT'S HOLDER, as NIST SP 800-63B-4 §4.1.2.1
+asks, "via a mechanism independent of the transaction": the page that added it may not be the holder's.
+THE FIRST PASSWORD BRINGS A WELCOME: only the answer to `NEW_PASSWORD_REQUIRED` asks for it, and an
+account meets that challenge again only when an operator sets it a temporary password. It goes even when
+no session could be stored after it, since the password is set all the same. The relay asks for each once Cognito has taken the passkey or the password, in the account's
+language, and one that cannot be sent leaves the answer as it is. A GOOGLE SIGN-IN'S TOKEN MAKES NO PASSKEY CALL: those calls require
 `aws.cognito.signin.user.admin`, which every API sign-in's token carries and a Google sign-in's lacks,
 the client allowing only `openid email profile`. So no offer follows a Google sign-in, and a tab whose
 cookie another tab's Google sign-in replaced lists and registers none until it signs in with its

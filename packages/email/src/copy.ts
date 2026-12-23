@@ -81,6 +81,54 @@ export const CODE = {
   },
 } satisfies Record<Lang, unknown>;
 
+export const PASSKEY_ADDED = {
+  uk: {
+    subject: 'Додано новий ключ доступу',
+    preheader: (day: string, time: string) =>
+      `${day} о ${time}. Якщо це були Ви, нічого робити не потрібно.`,
+    added: (day: string, time: string) =>
+      `${day} о ${time} за київським часом до Вашого облікового запису додано ключ доступу. Відтепер ним можна входити замість пароля.`,
+    ifYou: 'Якщо це були Ви, нічого робити не потрібно.',
+    noteLead: 'Це були не Ви?',
+    note: 'Якнайшвидше напишіть на support@quirenote.com — ми тимчасово вимкнемо обліковий запис, щоб захистити Ваші дані.',
+    footer: FOOTER_ACCOUNT.uk,
+  },
+  en: {
+    subject: 'A new passkey was added',
+    preheader: (day: string, time: string) =>
+      `On ${day} at ${time}. If this was you, no action is needed.`,
+    added: (day: string, time: string) =>
+      `On ${day} at ${time} Kyiv time, a passkey was added to your account. You can now use it to sign in instead of a password.`,
+    ifYou: 'If this was you, no action is needed.',
+    noteLead: 'Wasn’t you?',
+    note: 'Write to support@quirenote.com as soon as possible, and we’ll temporarily disable the account to protect your data.',
+    footer: FOOTER_ACCOUNT.en,
+  },
+} satisfies Record<Lang, unknown>;
+
+export const WELCOME = {
+  uk: {
+    subject: 'Ласкаво просимо до Quirenote',
+    preheader: 'Ваш обліковий запис готовий до роботи.',
+    ready:
+      'Пароль встановлено — Ваш обліковий запис готовий до роботи. Дякуємо, що обрали Quirenote.',
+    start:
+      'Почніть з додавання активів і транзакцій: Quirenote розрахує дохідність, виплати й поточну вартість портфеля.',
+    action: 'Відкрити Quirenote',
+    footer: FOOTER_ACCOUNT.uk,
+  },
+  en: {
+    subject: 'Welcome to Quirenote',
+    preheader: 'Your account is ready to use.',
+    ready:
+      'Your password is set, and your account is ready to use. Thank you for choosing Quirenote.',
+    start:
+      'Start by adding your assets and transactions, and Quirenote will calculate your yield, payouts and current portfolio value.',
+    action: 'Open Quirenote',
+    footer: FOOTER_ACCOUNT.en,
+  },
+} satisfies Record<Lang, unknown>;
+
 export const DELETION_SCHEDULED = {
   uk: {
     subject: 'Обліковий запис буде видалено',

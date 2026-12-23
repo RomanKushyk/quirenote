@@ -12,6 +12,8 @@ import {
   DELETION_CANCELLED,
   DELETION_SCHEDULED,
   INVITATION,
+  PASSKEY_ADDED,
+  WELCOME,
 } from './copy';
 import { Action, Credential, Note, Paragraph } from './layout';
 
@@ -24,6 +26,8 @@ export type Params = {
   /** `expiresAt` is the instant the temporary password lapses; it is shown in Kyiv time. */
   invitation: { origin: string; email: string; expiresAt: Date };
   code: { origin: string };
+  'passkey-added': { origin: string; addedAt: string };
+  welcome: { origin: string };
   /** `lastDay` is the last day the deletion can be cancelled, as the account's row stores it. */
   'deletion-scheduled': { origin: string; requestedAt: string; lastDay: string };
   'deletion-cancelled': { origin: string; cancelledAt: string };
@@ -103,6 +107,37 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
           <Paragraph>{copy.intro}</Paragraph>
           <Credential rows={[{ label: copy.code, value: COGNITO_CODE, secret: true }]} />
           <Note lead={copy.noteLead}>{copy.note}</Note>
+        </>
+      ),
+    };
+  },
+  'passkey-added'(language, { addedAt }) {
+    const copy = PASSKEY_ADDED[language];
+    const moment = kyivMoment(addedAt);
+    return {
+      subject: copy.subject,
+      preheader: copy.preheader(...moment),
+      footer: copy.footer,
+      content: (
+        <>
+          <Paragraph>{copy.added(...moment)}</Paragraph>
+          <Paragraph>{copy.ifYou}</Paragraph>
+          <Note lead={copy.noteLead}>{copy.note}</Note>
+        </>
+      ),
+    };
+  },
+  welcome(language, { origin }) {
+    const copy = WELCOME[language];
+    return {
+      subject: copy.subject,
+      preheader: copy.preheader,
+      footer: copy.footer,
+      content: (
+        <>
+          <Paragraph>{copy.ready}</Paragraph>
+          <Paragraph>{copy.start}</Paragraph>
+          <Action language={language} label={copy.action} href={origin} />
         </>
       ),
     };

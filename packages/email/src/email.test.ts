@@ -12,7 +12,7 @@ import { PALETTE } from './palette.ts';
 // so a render can be laid beside the signed frames.
 const ORIGIN = 'https://quirenote.com';
 // The notices' instants and day are strings, as an event is when it crosses Lambda. Kyiv is UTC+2 in
-// November and December: 14:32, 09:10, 00:05, 16:05, 11:20 and 10:40 on the spec's days.
+// November and December: 14:32, 14:41, 09:10, 00:05, 16:05, 11:20 and 10:40 on the spec's days.
 const SAMPLE: { [K in Kind]: Params[K] } = {
   invitation: {
     origin: ORIGIN,
@@ -20,6 +20,8 @@ const SAMPLE: { [K in Kind]: Params[K] } = {
     expiresAt: new Date('2026-11-14T12:32:00Z'),
   },
   code: { origin: ORIGIN },
+  'passkey-added': { origin: ORIGIN, addedAt: '2026-11-07T12:41:00.000Z' },
+  welcome: { origin: ORIGIN },
   'deletion-scheduled': {
     origin: ORIGIN,
     requestedAt: '2026-11-07T12:32:00.000Z',
@@ -36,13 +38,16 @@ const ALL = KINDS.flatMap((kind) => LANGUAGES.map((language) => ({ kind, languag
 const COGNITO = ALL.filter(({ kind }) => kind === 'invitation' || kind === 'code');
 const BY_ADMIN = ['account-disabled', 'account-enabled', 'account-deleted-by-admin'] as const;
 const NOTICE_KINDS = [
+  'passkey-added',
+  'welcome',
   'deletion-scheduled',
   'deletion-cancelled',
   'account-deleted',
   ...BY_ADMIN,
 ] as const;
 const NOTICES = NOTICE_KINDS.flatMap((kind) => LANGUAGES.map((language) => ({ kind, language })));
-const BY_ADMIN_CASES = BY_ADMIN.flatMap((kind) =>
+// The letters whose note tells the reader to write to support, beyond the footer's mention.
+const WRITE_TO_SUPPORT_CASES = ([...BY_ADMIN, 'passkey-added'] as const).flatMap((kind) =>
   LANGUAGES.map((language) => ({ kind, language })),
 );
 const rendered = async (kind: Kind, language: (typeof LANGUAGES)[number]) =>
@@ -75,7 +80,7 @@ describe('every kind renders in both languages, within the limits that drop or c
     expect(text).not.toContain('{####}');
   });
 
-  it('lists the six notices, so the loops over every kind read them', () => {
+  it('lists the eight notices, so the loops over every kind read them', () => {
     expect(KINDS).toEqual(expect.arrayContaining([...NOTICE_KINDS]));
   });
 
@@ -142,8 +147,9 @@ type Signed = {
   body: string[];
   /** The button's label; its URL follows in the text part. */
   action?: string;
-  noteLead: string;
-  note: string;
+  /** Absent where the spec draws no note: the welcome has nothing to say if it was not the reader. */
+  noteLead?: string;
+  note?: string;
   footer: string;
 };
 
@@ -162,6 +168,52 @@ const FOOTER_DELETED = {
 // The spec's tables for the notices, word for word; the admin's delete letter is the later section's,
 // which claims no reason: its route cannot tell a request from a breach.
 const SIGNED: Record<(typeof NOTICE_KINDS)[number], Record<'uk' | 'en', Signed>> = {
+  'passkey-added': {
+    uk: {
+      subject: 'Додано новий ключ доступу',
+      preheader: '07.11.2026 о 14:41. Якщо це були Ви, нічого робити не потрібно.',
+      body: [
+        '07.11.2026 о 14:41 за київським часом до Вашого облікового запису додано ключ доступу. Відтепер ним можна входити замість пароля.',
+        'Якщо це були Ви, нічого робити не потрібно.',
+      ],
+      noteLead: 'Це були не Ви?',
+      note: 'Якнайшвидше напишіть на support@quirenote.com — ми тимчасово вимкнемо обліковий запис, щоб захистити Ваші дані.',
+      footer: FOOTER_ACCOUNT.uk,
+    },
+    en: {
+      subject: 'A new passkey was added',
+      preheader: 'On 07.11.2026 at 14:41. If this was you, no action is needed.',
+      body: [
+        'On 07.11.2026 at 14:41 Kyiv time, a passkey was added to your account. You can now use it to sign in instead of a password.',
+        'If this was you, no action is needed.',
+      ],
+      noteLead: 'Wasn’t you?',
+      note: 'Write to support@quirenote.com as soon as possible, and we’ll temporarily disable the account to protect your data.',
+      footer: FOOTER_ACCOUNT.en,
+    },
+  },
+  welcome: {
+    uk: {
+      subject: 'Ласкаво просимо до Quirenote',
+      preheader: 'Ваш обліковий запис готовий до роботи.',
+      body: [
+        'Пароль встановлено — Ваш обліковий запис готовий до роботи. Дякуємо, що обрали Quirenote.',
+        'Почніть з додавання активів і транзакцій: Quirenote розрахує дохідність, виплати й поточну вартість портфеля.',
+      ],
+      action: 'Відкрити Quirenote',
+      footer: FOOTER_ACCOUNT.uk,
+    },
+    en: {
+      subject: 'Welcome to Quirenote',
+      preheader: 'Your account is ready to use.',
+      body: [
+        'Your password is set, and your account is ready to use. Thank you for choosing Quirenote.',
+        'Start by adding your assets and transactions, and Quirenote will calculate your yield, payouts and current portfolio value.',
+      ],
+      action: 'Open Quirenote',
+      footer: FOOTER_ACCOUNT.en,
+    },
+  },
   'deletion-scheduled': {
     uk: {
       subject: 'Обліковий запис буде видалено',
@@ -319,13 +371,15 @@ const SIGNED_CASES = NOTICES.map((c) => ({ ...c, copy: SIGNED[c.kind][c.language
 
 /** What a reader gets from the text part: its blocks on one line, whatever the 78-column wrap. */
 const reading = (text: string) => text.replace(/\s+/g, ' ').trim();
-const signedText = (copy: Signed, language: 'uk' | 'en') =>
+// The welcome opens the app itself; every other button goes to the sign-in page.
+const actionUrl = (kind: Kind) => (kind === 'welcome' ? ORIGIN : `${ORIGIN}/sign-in`);
+const signedText = (copy: Signed, language: 'uk' | 'en', url: string) =>
   [
     copy.heading ?? copy.subject,
     GREETING[language],
     ...copy.body,
-    ...(copy.action ? [copy.action, `${ORIGIN}/sign-in`] : []),
-    `${copy.noteLead} ${copy.note}`,
+    ...(copy.action ? [copy.action, url] : []),
+    ...(copy.note ? [`${copy.noteLead} ${copy.note}`] : []),
     CLOSING[language],
     '--',
     copy.footer,
@@ -347,7 +401,7 @@ describe('the notices', () => {
       expect(subject).toBe(copy.subject);
       expect(preheader).toBe(copy.preheader);
       expect(html).toContain(copy.preheader);
-      expect(reading(text)).toBe(signedText(copy, language));
+      expect(reading(text)).toBe(signedText(copy, language, actionUrl(kind)));
     },
   );
 
@@ -362,16 +416,27 @@ describe('the notices', () => {
   );
 
   it.each(SIGNED_CASES)(
-    '$kind/$language acts only where the spec draws a button, to the sign-in page',
+    '$kind/$language acts only where the spec draws a button, to the page it names',
     async ({ kind, language, copy }) => {
       const { html, text } = await rendered(kind, language);
-      expect(actionHref(html)).toBe(copy.action ? `${ORIGIN}/sign-in` : undefined);
-      expect(text.split('\n').includes(`${ORIGIN}/sign-in`)).toBe(copy.action !== undefined);
+      expect(actionHref(html)).toBe(copy.action ? actionUrl(kind) : undefined);
+      expect(text.split('\n').includes(actionUrl(kind))).toBe(copy.action !== undefined);
       expect(text.split('\n').every((line) => line.length <= 78)).toBe(true);
     },
   );
 
-  it.each(SIGNED_CASES)(
+  it.each(LANGUAGES)(
+    'the welcome in %s opens the app itself, not the sign-in page',
+    async (language) => {
+      const { html, text } = await rendered('welcome', language);
+      expect(actionHref(html)).toBe(ORIGIN);
+      expect(text.split('\n')).toContain(ORIGIN);
+      expect(`${html}${text}`).not.toContain('/sign-in');
+    },
+  );
+
+  // The welcome names no moment, so it has no date to show.
+  it.each(SIGNED_CASES.filter(({ kind }) => kind !== 'welcome'))(
     '$kind/$language shows every date as dd.MM.yyyy, never as stored',
     async ({ kind, language }) => {
       const { html, text } = await rendered(kind, language);
@@ -380,6 +445,14 @@ describe('the notices', () => {
       expect(text).toMatch(/\b\d{2}\.\d{2}\.\d{4}\b/);
     },
   );
+
+  it.each(LANGUAGES)('the welcome in %s names no date or time, and no note', async (language) => {
+    const { subject, preheader, text } = await rendered('welcome', language);
+    for (const part of [subject, preheader, text])
+      expect(part).not.toMatch(/\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}|\b\d{1,2}:\d{2}\b/);
+    // The footer names the address on every letter, so a note would make a second mention.
+    expect(text.split('support@quirenote.com')).toHaveLength(2);
+  });
 
   // The stored day is `2026-12-07`; the reader gets 07.12.2026, in the heading, the pre-header and
   // the body, and the subject, which the inbox line shows, carries no day at all.
@@ -408,8 +481,25 @@ describe('the notices', () => {
     expect(reading(text)).not.toContain('07.12.2026');
   });
 
+  // The instant is the relay's clock at the registration, not the sample's: 08:15Z is 10:15 in Kyiv.
+  it.each(LANGUAGES)(
+    'the passkey notice follows the instant it is given, in %s',
+    async (language) => {
+      const { preheader, html, text } = await render('passkey-added', language, {
+        origin: ORIGIN,
+        addedAt: '2027-01-05T08:15:00.000Z',
+      });
+      for (const part of [preheader, stripTags(html), reading(text)]) {
+        expect(part).toContain('05.01.2027');
+        expect(part).toContain('10:15');
+        expect(part).not.toContain('07.11.2026');
+        expect(part).not.toContain('14:41');
+      }
+    },
+  );
+
   // The footer names the address on every letter, so a second mention in the text is the note's.
-  it.each(BY_ADMIN_CASES)(
+  it.each(WRITE_TO_SUPPORT_CASES)(
     '$kind/$language names the support address, in its text and in its html',
     async ({ kind, language }) => {
       const { html, text } = await rendered(kind, language);

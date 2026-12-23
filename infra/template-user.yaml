@@ -1040,6 +1040,7 @@ Resources:
           # dev's GitHub secret; production holds none (*Auth model*).
           BOT_CHECK_BYPASS_PARAMETER:
             !If [IsProd, !Ref AWS::NoValue, /quirenote/dev/bot-check-bypass]
+          MAIL_FUNCTION_NAME: !Ref MailFunction
       Policies:
         - Statement:
             # ONE READ, AND IT IS POOL-WIDE — any client in the pool can be described, the accepted
@@ -1072,6 +1073,10 @@ Resources:
               Effect: Allow
               Action: dsql:DbConnectAdmin
               Resource: !GetAtt UserCluster.ResourceArn
+            - Sid: AskForTheNotice
+              Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt MailFunction.Arn
       Events:
         Start:
           Type: HttpApi

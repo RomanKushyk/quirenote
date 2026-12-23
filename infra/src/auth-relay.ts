@@ -52,6 +52,7 @@ import {
 } from './http';
 import { loggable } from './log';
 import type { SqlClient } from './migrate';
+import { type Notifier, notifier, notify } from './notify';
 import {
   SESSION_COOKIE,
   SESSION_SECONDS,
@@ -754,6 +755,7 @@ export const createRelay = (
   idp: IdentityClient,
   verify: Check,
   open: () => Promise<Store>,
+  mailer: Notifier,
   now: () => number = Date.now,
 ) => {
   let client: { value: Promise<Client>; at: number } | undefined;
@@ -938,6 +940,13 @@ export const createRelay = (
     }
   };
 
+  /** Asked for by the challenge that sets the first password and by no other sign-in. */
+  const welcome = async (tokens: Tokens): Promise<void> => {
+    const userId = accountOf(tokens.AccessToken ?? '');
+    if (typeof userId !== 'string') return;
+    await notify(mailer, { kind: 'welcome', userId, params: {} });
+  };
+
   const answer = async (event: ApiEvent): Promise<ApiResult> => {
     const request = respondOf(event);
     if (request === undefined) return INVALID;
@@ -961,8 +970,15 @@ export const createRelay = (
           },
         }),
       );
-      if (answered.AuthenticationResult === undefined) return challenged(answered);
-      return await signIn(event, ids, answered.AuthenticationResult, false);
+      const tokens = answered.AuthenticationResult;
+      if (tokens === undefined) return challenged(answered);
+      // BESIDE THE SESSION, NOT AFTER IT: the password is set whether or not one can be stored, and
+      // the challenge that says so is answered once.
+      const [result] = await Promise.all([
+        signIn(event, ids, tokens, false),
+        challenge === 'NEW_PASSWORD_REQUIRED' ? welcome(tokens) : undefined,
+      ]);
+      return result;
     } catch (err) {
       return refusedBy(RESPOND_ROUTE, err);
     }
@@ -1173,6 +1189,8 @@ export const createRelay = (
     }
     return withToken(event, PASSKEY_COMPLETE_ROUTE, asked.sub, async (token) => {
       await idp.completeWebAuthnRegistration({ AccessToken: token, Credential: credential });
+      const params = { addedAt: new Date(now()).toISOString() };
+      await notify(mailer, { kind: 'passkey-added', userId: asked.sub, params });
       return REGISTERED;
     });
   };
@@ -1389,4 +1407,5 @@ export const handler = createRelay(
     bypassFromEnvironment(),
   ),
   connect,
+  notifier,
 );

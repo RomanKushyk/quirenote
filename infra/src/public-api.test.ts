@@ -293,8 +293,9 @@ describe('the relay: ten public POSTs, reading its two secrets', () => {
   // TWO ACTIONS ON ONE POOL — the secret's read, pool-wide by the accepted cost of storing it nowhere,
   // and sign-out everywhere, which a Google token's scope cannot authorize — and the one bot-check
   // parameter; the passkey calls take the user's access token, which Cognito checks alone. The user
-  // cluster is where its sessions are.
-  it('may read the client secret and end a user’s sessions in this pool, read its bot-check secret, reach the user cluster, and do nothing else', () => {
+  // cluster is where its sessions are, and the mail function is asked for the two notices the relay
+  // is the only producer of.
+  it('may read the client secret and end a user’s sessions in this pool, read its bot-check secret, reach the user cluster, ask for a notice, and do nothing else', () => {
     const policies = props('AuthRelayFunction').Policies as {
       Statement: Record<string, unknown>[];
     }[];
@@ -305,6 +306,7 @@ describe('the relay: ten public POSTs, reading its two secrets', () => {
       'kms:Decrypt',
       'cognito-idp:AdminUserGlobalSignOut',
       'dsql:DbConnectAdmin',
+      'lambda:InvokeFunction',
     ]);
     for (const action of [
       'cognito-idp:DescribeUserPoolClient',
@@ -324,6 +326,14 @@ describe('the relay: ten public POSTs, reading its two secrets', () => {
     expect(JSON.stringify(decrypt.Condition)).toContain('kms:ViaService');
   });
 
+  // It asks for the notices and holds no SES grant: the mail function alone sends.
+  it('may invoke the mail function and no other', () => {
+    expect(grantAt(doc, relay, 'lambda:InvokeFunction')).toEqual({
+      tag: '!GetAtt',
+      value: 'MailFunction.Arn',
+    });
+  });
+
   // THE START'S GATES FIT THE FUNCTION'S DEADLINE, reserving time for the SSM SDK's first load and for
   // the client secret's first read and `InitiateAuth`, none of which carries a deadline of its own.
   it('gives the bot-check secret and siteverify less than its timeout, leaving Cognito its time', () => {
@@ -334,9 +344,9 @@ describe('the relay: ten public POSTs, reading its two secrets', () => {
     );
   });
 
-  // NO SECRET IN ITS CONFIGURATION: the pool, the client, the managed-login domain and the bot-check
-  // parameter are named, and both secrets are read.
-  it('is told the pool, the client, the auth domain, the user cluster, the bot check and its dev bypass, and nothing else', () => {
+  // NO SECRET IN ITS CONFIGURATION: the pool, the client, the managed-login domain, the bot-check
+  // parameter and the mail function are named, and both secrets are read.
+  it('is told the pool, the client, the auth domain, the user cluster, the bot check and its dev bypass, and the mail function, and nothing else', () => {
     const vars = (props('AuthRelayFunction').Environment as { Variables?: Record<string, unknown> })
       ?.Variables;
     expect(Object.keys(vars ?? {}).sort()).toEqual([
@@ -346,6 +356,7 @@ describe('the relay: ten public POSTs, reading its two secrets', () => {
       'BOT_CHECK_HOSTNAMES',
       'BOT_CHECK_PARAMETER',
       'DSQL_ENDPOINT',
+      'MAIL_FUNCTION_NAME',
       'NODE_OPTIONS',
       'USER_POOL_CLIENT_ID',
       'USER_POOL_ID',
@@ -369,6 +380,13 @@ describe('the relay: ten public POSTs, reading its two secrets', () => {
     expect(intrinsicAt(doc, ...envVars('AuthRelayFunction'), 'USER_POOL_CLIENT_ID')).toEqual({
       tag: '!Ref',
       value: 'UserPoolClient',
+    });
+  });
+
+  it('is told the mail function by the stack, not by a literal', () => {
+    expect(intrinsicAt(doc, ...envVars('AuthRelayFunction'), 'MAIL_FUNCTION_NAME')).toEqual({
+      tag: '!Ref',
+      value: 'MailFunction',
     });
   });
 
