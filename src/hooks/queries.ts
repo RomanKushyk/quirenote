@@ -169,9 +169,13 @@ const emptyView = (): ViewBody =>
 const emptyDay = (date: string): DayQuotes => dayQuotes([], { user: [], archive: [] }, date);
 
 /** Whether the view may be read: only once `GET /me` has answered a portfolio's role. A super-admin
- *  holds no portfolio, and a role still unknown is denied by default (*Not found and failures*). */
-function useViewAllowed(): boolean {
-  return useRole() === 'user';
+ *  holds no portfolio, and a role still unknown is denied by default (*Not found and failures*).
+ *  Asked at each send: an account's reset reads again before anything renders. Of the answer
+ *  rendered, not of any user's: TanStack reads for a new render only where the last one's says no. */
+function useViewAllowed(): () => boolean {
+  const client = useQueryClient();
+  const { data: me } = useQuery(meQuery);
+  return () => me?.role === 'user' && client.getQueryData(meQuery.queryKey) === me;
 }
 
 function useViewRead<T>(select: (body: ViewBody) => T) {
@@ -209,8 +213,8 @@ export function useViewGate(): ViewGate {
 /** Whether the view's first read is out, for the shell, which has no boundary to throw to: not
  *  before `/me` has named a user, since until then the view is not asked for. */
 export function useViewPending(): boolean {
-  const allowed = useViewAllowed();
-  return useViewStanding() === 'pending' && allowed;
+  const role = useRole();
+  return useViewStanding() === 'pending' && role === 'user';
 }
 
 function useViewStanding(): ViewGate | Error {
@@ -628,7 +632,7 @@ function isAbove(listed: ArchiveOperation[], i: number, entry: PendingStart): bo
 export function useDayQuotes(date: string, today: DayQuotes): { day: DayQuotes; pending: boolean } {
   const carried = date === today.date;
   const allowed = useViewAllowed();
-  const { data, error } = useQuery({ ...dayQuery(date), enabled: allowed && !carried });
+  const { data, error } = useQuery({ ...dayQuery(date), enabled: () => allowed() && !carried });
   if (!carried) throwFailedFirstRead(data, error);
   const empty = useMemo(() => emptyDay(date), [date]);
   return { day: carried ? today : (data ?? empty), pending: !carried && data === undefined };
@@ -644,7 +648,7 @@ export function useDayPrices(
 ): DayQuotes['prices'] | undefined {
   const carried = date === today.date;
   const allowed = useViewAllowed();
-  const { data } = useQuery({ ...dayQuery(date), enabled: allowed && wanted && !carried });
+  const { data } = useQuery({ ...dayQuery(date), enabled: () => allowed() && wanted && !carried });
   return carried ? today.prices : data?.prices;
 }
 
@@ -657,7 +661,10 @@ export function useArchiveQuotes(linked: boolean): {
   read: () => Promise<QuotesData | undefined>;
 } {
   const allowed = useViewAllowed();
-  const { data, isFetching, refetch } = useQuery({ ...quotesQuery, enabled: allowed && linked });
+  const { data, isFetching, refetch } = useQuery({
+    ...quotesQuery,
+    enabled: () => allowed() && linked,
+  });
   const read = useCallback(async () => {
     const result = await refetch();
     return result.isError ? undefined : result.data;
@@ -673,7 +680,11 @@ export function useArchiveInstruments(wanted: boolean): {
   isError: boolean;
   refetch: () => Promise<unknown>;
 } {
-  const { data, isFetching, isError, refetch } = useQuery({ ...instrumentsQuery, enabled: wanted });
+  const allowed = useViewAllowed();
+  const { data, isFetching, isError, refetch } = useQuery({
+    ...instrumentsQuery,
+    enabled: () => allowed() && wanted,
+  });
   return { data, isFetching, isError, refetch };
 }
 

@@ -28,18 +28,33 @@ vi.mock('../lib/api', () => {
       readSeries: vi.fn(),
       readBalances: vi.fn(),
       readDay: vi.fn(),
+      readQuotes: vi.fn(),
+      readInstruments: vi.fn(),
       deleteTransaction: write(),
       deleteAsset: write(),
     },
   };
 });
 
+// Set before the draft store loads: it reads `localStorage` as it does, and `forgetAccount` clears it.
+const kept = new Map<string, string>();
+vi.stubGlobal('localStorage', {
+  getItem: (k: string) => kept.get(k) ?? null,
+  setItem: (k: string, v: string) => void kept.set(k, v),
+  removeItem: (k: string) => void kept.delete(k),
+});
+
 const { toast } = await import('sonner');
 const { repo } = await import('../lib/api');
 const queries = await import('./queries');
 const {
+  meQuery,
   toastWriteFailure,
+  useAccountRead,
+  useArchiveInstruments,
+  useArchiveQuotes,
   useBalancesPages,
+  useDayPrices,
   useDayQuotes,
   useDeleteTransaction,
   useSeries,
@@ -49,6 +64,7 @@ const {
   viewKey,
 } = queries;
 const { selectCapital } = await import('./slices');
+const { forgetAccount } = await import('../lib/account');
 
 const seed = TEST_LEDGERS.find((l) => l.name === 'seed')!.input;
 const body = () => ({
@@ -392,5 +408,131 @@ describe('a write the API refuses for a stale tag', () => {
     await act(async () => void (await result.current.mutateAsync({ id: 'a' }).catch(() => {})));
 
     expect(toast.error).not.toHaveBeenCalledWith(uk.sync.staleWrite, expect.anything());
+  });
+});
+
+describe('the account changing behind mounted reads', () => {
+  const today = dayQuotes([], { user: [], archive: [] }, '2026-07-28');
+  const day = '2026-07-01';
+  const user = vi.mocked(repo.readMe).getMockImplementation()!;
+  const superAdmin = { userId: 'admin', email: 'admin@example.com', role: 'super_admin' };
+  const secondUser = { userId: 'v', email: 'v@example.com', role: 'user' };
+  const bodyWithTotal = (total: number) => {
+    const first = body();
+    return { ...first, view: { ...first.view, capital: { ...first.view.capital, total } } };
+  };
+
+  // Each of these is read for a portfolio, which only a user holds.
+  const reads: [string, Mock, unknown, () => unknown][] = [
+    ['useSeries', vi.mocked(repo.readSeries), { period: '3m', series: [] }, () => useSeries('3m')],
+    [
+      'useBalancesPages',
+      vi.mocked(repo.readBalances),
+      { assets: [], rows: [], total: 0, next: null, page: 0 },
+      () => useBalancesPages(),
+    ],
+    [
+      'useDayQuotes',
+      vi.mocked(repo.readDay),
+      dayQuotes([], { user: [], archive: [] }, day),
+      () => useDayQuotes(day, today),
+    ],
+    [
+      'useDayPrices',
+      vi.mocked(repo.readDay),
+      dayQuotes([], { user: [], archive: [] }, day),
+      () => useDayPrices(day, today, true),
+    ],
+    [
+      'useArchiveQuotes',
+      vi.mocked(repo.readQuotes),
+      { date: '2026-07-28', entries: [], earlier: [] },
+      () => useArchiveQuotes(true),
+    ],
+    [
+      'useArchiveInstruments',
+      vi.mocked(repo.readInstruments),
+      { date: null, entries: [] },
+      () => useArchiveInstruments(true),
+    ],
+  ];
+
+  beforeEach(() => {
+    for (const [, read] of reads) read.mockReset();
+  });
+  afterEach(() => {
+    vi.mocked(repo.readMe).mockImplementation(user);
+  });
+
+  /** The shell reads `GET /me` beside every screen (`useAccountRead`). */
+  function inShell<T>(use: () => T) {
+    return () => {
+      useAccountRead();
+      return use();
+    };
+  }
+
+  /** Another tab signs the browser in as `account`: this tab's relay answers for it from now on, the
+   *  account is forgotten, and the reads settle. */
+  async function switchTo(client: QueryClient, account: { userId: string }) {
+    vi.mocked(repo.readMe).mockImplementation(async () => account as never);
+    await act(async () => forgetAccount(client, { forget: () => {} }));
+    await waitFor(() => expect(client.getQueryData(meQuery.queryKey)?.userId).toBe(account.userId));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    // A notification reaches a consumer a tick after the read it follows.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+  }
+
+  it('is not read for the super-admin a user’s screen is switched to, who holds no portfolio', async () => {
+    const client = clientOf();
+    renderHook(
+      inShell(() => useView(selectCapital)),
+      { wrapper: providerOf(client) },
+    );
+    await waitFor(() => expect(repo.readView).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(repo.readView).toHaveBeenCalledTimes(1);
+
+    await switchTo(client, superAdmin);
+
+    expect(repo.readView).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(reads)(
+    '%s sends no read for the super-admin its screen is switched to',
+    async (_, read, answer, use) => {
+      read.mockResolvedValue(answer);
+      const client = clientOf();
+      renderHook(inShell(use), { wrapper: providerOf(client) });
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      expect(read).toHaveBeenCalledTimes(1);
+
+      await switchTo(client, superAdmin);
+
+      expect(read).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('drops the first user’s figures and shows the second’s, with the view read once more', async () => {
+    vi.mocked(repo.readView).mockReset();
+    vi.mocked(repo.readView)
+      .mockResolvedValueOnce(bodyWithTotal(111))
+      .mockResolvedValue(bodyWithTotal(222));
+    const client = clientOf();
+    const { result } = renderHook(
+      inShell(() => useView(selectCapital)),
+      {
+        wrapper: providerOf(client),
+      },
+    );
+    await waitFor(() => expect(result.current.total).toBe(111));
+
+    await switchTo(client, secondUser);
+
+    await waitFor(() => expect(result.current.total).toBe(222));
+    expect(repo.readView).toHaveBeenCalledTimes(2);
   });
 });

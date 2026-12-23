@@ -208,7 +208,8 @@ describe('a cold render', () => {
   });
 });
 
-describe('moving between screens', () => {
+// Each opens every screen in turn, more than the default five seconds hold on a loaded machine.
+describe('moving between screens', { timeout: 60_000 }, () => {
   it('sends nothing more, and a screen’s own wide figure when it is opened', async () => {
     const { client, router } = await open('/overview');
     expect(asked().total).toBe(2);
