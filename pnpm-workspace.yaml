@@ -26,3 +26,7 @@ overrides:
   # matches a key against the DECLARED range, hence one per parent; inert once Babel asks `^6.3.2`.
   '@babel/core>semver@<6.3.2': '^6.3.2'
   '@babel/helper-compilation-targets>semver@<6.3.2': '^6.3.2'
+  # GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr and four more: fixed only in domutils 4.1, which
+  # htmlparser2 10 (`^3.2.2`) does not admit and html-to-text, under react-email, still asks for.
+  # Drop it once html-to-text moves to htmlparser2 11 or later, whose `^4` range admits the fix.
+  'htmlparser2>domutils@<4.1.0': '^4.1.0'
