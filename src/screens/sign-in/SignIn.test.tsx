@@ -3,11 +3,12 @@
 // hand, so each case is a step's answer to one of them.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { createMemoryRouter } from 'react-router';
+import { createBrowserRouter, createMemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RouterProvider } from '../../__fixtures__/router';
 import { recordExits } from '../../__fixtures__/exits';
+import { keyThisEntry } from '../../app/scroll-store';
 import { carrySignedOut, signedOutBy } from '../../auth/signed-out';
 
 import type { SignInDeps, SignInOutcome } from '../../auth/sign-in';
@@ -77,17 +78,36 @@ const HELD = { session: 'held-session', userId: 'user-id' };
 const PENDING = 'Перевірка безпеки ще триває. Спробуйте ще раз за мить.';
 const EXPIRED = 'Час на встановлення пароля минув. Введіть тимчасовий пароль ще раз.';
 
-/** `/sign-in` as the page's first location, or, `after` another, as a visit from within the app. */
-function mount(after?: string) {
-  const router = createMemoryRouter(
-    [
-      { path: '/sign-in', element: <SignIn /> },
-      { path: '/', element: <p>home</p> },
-      { path: '/allocation', element: <p>allocation</p> },
-    ],
-    { initialEntries: after === undefined ? ['/sign-in'] : [after, '/sign-in'] },
-  );
+const pages = [
+  { path: '/sign-in', element: <SignIn /> },
+  { path: '/', element: <p>home</p> },
+  { path: '/allocation', element: <p>allocation</p> },
+];
+
+/** `/sign-in` as a memory router's first location. */
+function mount() {
+  const router = createMemoryRouter(pages, { initialEntries: ['/sign-in'] });
   render(<RouterProvider router={router} />);
+}
+
+/** The router the last `boot` made, to be disposed before the next one listens to the history. */
+let booted: ReturnType<typeof createBrowserRouter> | undefined;
+
+/** The page starts as `main.tsx` starts it, over the entry jsdom's history holds: a reload is this
+ *  again, the entry keeping its key and state. */
+function boot() {
+  cleanup();
+  booted?.dispose();
+  keyThisEntry();
+  booted = createBrowserRouter(pages);
+  render(<RouterProvider router={booted} />);
+  return booted;
+}
+
+/** A page load of `path`: a fresh entry, as a browser opens it, with no key and no state yet. */
+function load(path = '/sign-in') {
+  window.history.replaceState(null, '', path);
+  return boot();
 }
 
 const widget = () => {
@@ -127,7 +147,13 @@ beforeEach(() => {
   hold.readPasskeyOffer.mockReset();
   hold.tab = undefined;
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  booted?.dispose();
+  booted = undefined;
+  window.history.replaceState(null, '', '/');
+  window.sessionStorage.clear();
+});
 
 // The fact a sign-out through Cognito's logout carries in this tab is said only by the logout's own
 // landing, a load of the page; «Увійти» on a page the logout left is a plain visit.
@@ -141,16 +167,40 @@ describe("the line a sign-out through Cognito's logout carries", () => {
   const settled = () => act(() => new Promise((settle) => setTimeout(settle, 200)));
 
   it("is said where the logout lands, the page's first location", async () => {
-    mount();
+    load();
     await settled();
     expect(screen.queryByText(uk.auth.signedOut)).not.toBeNull();
   });
 
   it('is not said on a visit from within the app, and is forgotten there', async () => {
-    mount('/allocation');
+    const router = load('/allocation');
+    await act(() => router.navigate('/sign-in'));
     await settled();
     expect(screen.queryByText(uk.auth.signedOut)).toBeNull();
     expect(hold.tab?.length, 'the visit kept the fact').toBe(0);
+  });
+
+  // A reload hands the entry back as it was, so only the forgetting stands between it and a second line.
+  it('is not said again by a reload of the entry it was said on', async () => {
+    load();
+    await settled();
+    expect(screen.queryByText(uk.auth.signedOut)).not.toBeNull();
+
+    boot();
+    await settled();
+    expect(screen.queryByText(uk.auth.signedOut)).toBeNull();
+  });
+
+  it('is not said on a later visit from within the app', async () => {
+    const router = load();
+    await settled();
+    expect(screen.queryByText(uk.auth.signedOut)).not.toBeNull();
+
+    await act(() => router.navigate('/allocation'));
+    await act(() => router.navigate('/sign-in'));
+    await settled();
+    expect(screen.getByRole('heading', { name: uk.auth.signIn.title })).toBeTruthy();
+    expect(screen.queryByText(uk.auth.signedOut)).toBeNull();
   });
 });
 
@@ -212,7 +262,7 @@ describe('the line a deletion’s landing says', () => {
     hold.tab = window.sessionStorage;
     hold.tab.clear();
     carrySignedOut(hold.tab, cause);
-    mount();
+    load();
     await settled();
     expect(screen.queryByText(line)).not.toBeNull();
     expect(hold.tab.length, 'the fact outlived its reading').toBe(0);

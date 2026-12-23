@@ -1,6 +1,12 @@
 import { CircleCheck } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router';
+import {
+  Navigate,
+  NavigationType,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+} from 'react-router';
 
 import { StepBox } from '../../app/ScreenEntry';
 import { SignedOutShell } from '../../app/SignedOutShell';
@@ -130,13 +136,14 @@ export function SignIn() {
   const [changed, setChanged] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+  // A sign-out through Cognito's logout arrives by a load, a pop to the router, carrying the fact in
+  // this tab; a push or a replace is a plain visit. Back is a pop too: a fact still kept is true.
+  const loaded = useNavigationType() === NavigationType.Pop;
   // Read at mount, so the visit keeps what it read after the entry is used up; held once submitted.
-  // A sign-out through Cognito's logout arrives by a load, the page's first location, carrying the
-  // fact in this tab instead; a visit from within the app is a plain one.
   const [note, setNote] = useState<'said' | 'held' | undefined>(() =>
     arrivedSignedOut(location.state) ||
     arrivedEnded(location.state) ||
-    (location.key === 'default' && returnedSignedOut(tabStorage()))
+    (loaded && returnedSignedOut(tabStorage()))
       ? 'said'
       : undefined,
   );
@@ -152,7 +159,7 @@ export function SignIn() {
   const [cause] = useState<SignedOutCause | undefined>(() =>
     arrivedSignedOut(location.state)
       ? causeOf(location.state)
-      : location.key === 'default'
+      : loaded
         ? returnedCause(tabStorage())
         : undefined,
   );
