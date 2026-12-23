@@ -27,23 +27,21 @@ const API = 'https://api.dev.quirenote.com';
 const BUILD = 'derivation-of-this-build';
 const ADDRESS = 'name@example.com';
 
-/** An ID token whose payload carries `claims`, base64url and unpadded as a JWT's is. */
-const jwt = (claims: object) => {
-  const bytes = new TextEncoder().encode(JSON.stringify(claims));
-  const payload = btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-  return `h.${payload}.s`;
-};
-const ID_TOKEN = jwt({ sub: 'u1', email: ADDRESS });
-const TOKENS: RelayAnswer = { kind: 'tokens', tokens: { idToken: ID_TOKEN, expiresIn: 3600 } };
-const noLocks = { request: (_: string, callback: () => unknown) => callback() } as unknown as Locks;
+/** The relay's answer to a session check: who is signed in, and how long ago. */
+const ME = (sub = 'u1', email = ADDRESS): RelayAnswer => ({
+  kind: 'session',
+  account: { sub, email, authAge: 0 },
+});
+const SIGNED_IN: RelayAnswer = { kind: 'signedIn' };
+const noLocks = {
+  request: (_: string, first: unknown, second?: unknown) =>
+    ((typeof first === 'function' ? first : second) as () => unknown)(),
+} as unknown as Locks;
 
-/** A transport over a session the relay signed in, then answers with `later` in order, a promise
+/** A transport over a session the relay confirmed, then answers with `later` in order, a promise
  *  being an answer the relay has not given yet. */
 async function transport(hostname = HOST, ...later: (RelayAnswer | Promise<RelayAnswer>)[]) {
-  const answers = [TOKENS, ...later];
+  const answers = [ME(), ...later];
   const relay = vi.fn<RelayCall>(
     async () => answers.shift() ?? { kind: 'refused', reason: 'failed' },
   );
@@ -71,25 +69,22 @@ const write = {
 const answering = (status: number, body?: unknown, headers?: Record<string, string>) =>
   HttpResponse.json(body ?? null, { status, headers });
 
-const tokensOf = (claims: object): RelayAnswer => ({
-  kind: 'tokens',
-  tokens: { idToken: jwt(claims), expiresIn: 3600 },
-});
 const ENDED: RelayAnswer = { kind: 'refused', reason: 'notAuthorized' };
-const OTHER = tokensOf({ sub: 'u2', email: 'other@example.com' });
+const LOST: RelayAnswer = { kind: 'refused', reason: 'offline' };
+const OTHER = ME('u2', 'other@example.com');
 
 // THE RELAY ENDS THE SESSION, then another sign-in lands on the page: no sign-out began here and no
 // change of account was counted, so only the account itself tells the two pages apart. The relay
-// answers `ENDED` and then the sign-in, in that order, after the load.
+// answers `ENDED`, then the sign-in and then the session it opened, in that order, after the load.
 async function relayEndsThenSignsIn(session: Session) {
-  expect(await session.renew(ID_TOKEN)).toBeUndefined();
+  expect(await session.check()).toBe(true);
   await session.respond({});
   expect(session.signOuts()).toBe(0);
   expect(session.accountChanges()).toBe(0);
 }
 
 describe('a request', () => {
-  it('sends the ID token as a bearer beside the cookie, the CSRF header and the account, and reads the body and the tags', async () => {
+  it('sends the cookie, the CSRF header and the account and no token, and reads the body and the tags', async () => {
     const seen: Request[] = [];
     server.use(
       http.get(`${API}/view`, ({ request }) => {
@@ -112,7 +107,7 @@ describe('a request', () => {
       stale: false,
     });
     expect(seen).toHaveLength(1);
-    expect(seen[0].headers.get('authorization')).toBe(`Bearer ${ID_TOKEN}`);
+    expect(seen[0].headers.has('authorization')).toBe(false);
     expect(seen[0].credentials).toBe('include');
     expect(seen[0].headers.get('x-csrf')).toBe('1');
     expect(seen[0].headers.get('account-id')).toBe('u1');
@@ -124,7 +119,7 @@ describe('a request', () => {
 
   // The cookie is the browser's to attach, so it is asked for on every verb the API takes.
   it.each(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const)(
-    'sends a %s with the cookie, the CSRF header and the account beside the bearer',
+    'sends a %s with the cookie, the CSRF header and the account, and no token',
     async (method) => {
       const seen: Request[] = [];
       server.use(
@@ -142,7 +137,7 @@ describe('a request', () => {
       expect(seen[0].credentials).toBe('include');
       expect(seen[0].headers.get('x-csrf')).toBe('1');
       expect(seen[0].headers.get('account-id')).toBe('u1');
-      expect(seen[0].headers.get('authorization')).toBe(`Bearer ${ID_TOKEN}`);
+      expect(seen[0].headers.has('authorization')).toBe(false);
     },
   );
 
@@ -163,8 +158,8 @@ describe('a request', () => {
     expect(seen[0].headers.get('account-id')).toBe('u1');
   });
 
-  // A call that begins before the load has answered still names the account its first token does.
-  it('names the account of the first token when the call begins before the load has answered', async () => {
+  // A call that begins before the load has answered still names the account the load answers.
+  it('names the account the load answered when the call begins before it has', async () => {
     const seen: Request[] = [];
     server.use(
       http.get(`${API}/view`, ({ request }) => {
@@ -172,7 +167,7 @@ describe('a request', () => {
         return answering(200, {});
       }),
     );
-    const relay = vi.fn<RelayCall>(async () => TOKENS);
+    const relay = vi.fn<RelayCall>(async () => ME());
     const session = createSession({ relay, locks: noLocks });
     const call = createTransport({
       hostname: HOST,
@@ -185,27 +180,6 @@ describe('a request', () => {
     expect(await call(view)).toMatchObject({ kind: 'ok' });
     expect(seen).toHaveLength(1);
     expect(seen[0].headers.get('account-id')).toBe('u1');
-  });
-
-  // The header names the account the call is for: a token that names none leaves nothing to name.
-  it('sends nothing under a token that names no account', async () => {
-    let sent = 0;
-    server.use(
-      http.get(`${API}/view`, () => {
-        sent += 1;
-        return answering(200, {});
-      }),
-    );
-    const { call, session } = await transport(
-      HOST,
-      { kind: 'signedOut' },
-      tokensOf({ email: ADDRESS }),
-    );
-    await session.signOut();
-    await session.respond({});
-
-    expect(await call(view)).toEqual({ kind: 'failed' });
-    expect(sent).toBe(0);
   });
 
   it.each([
@@ -245,7 +219,7 @@ describe('a request', () => {
     expect(await call(view)).toEqual({ kind: 'failed' });
   });
 
-  it('sends nothing while no ID token can be had, and waits for none once signed out', async () => {
+  it('sends nothing once signed out, and waits for nothing', async () => {
     // Under fake timers a wait for a retry never ends, so the call would hang.
     vi.useFakeTimers();
     const { call, session } = await transport(HOST, { kind: 'signedOut' });
@@ -549,21 +523,18 @@ describe('a refusal', () => {
     await leaving;
   });
 
-  it('shows no answer to a request whose token waited on a refresh while a sign-out began', async () => {
+  it('shows no answer to a request whose load was still asking when a sign-out began', async () => {
     server.use(http.get(`${API}/view`, () => answering(403, { error: 'pending' })));
-    let refreshed!: (answer: RelayAnswer) => void;
+    let loaded!: (answer: RelayAnswer) => void;
     let signedOut!: (answer: RelayAnswer) => void;
     const answers = [
-      Promise.resolve(TOKENS),
-      new Promise<RelayAnswer>((resolve) => (refreshed = resolve)),
+      new Promise<RelayAnswer>((resolve) => (loaded = resolve)),
       new Promise<RelayAnswer>((resolve) => (signedOut = resolve)),
     ];
     const relay = vi.fn<RelayCall>(
       () => answers.shift() ?? Promise.resolve({ kind: 'refused', reason: 'failed' }),
     );
-    let clock = 0;
-    const session = createSession({ relay, locks: noLocks, now: () => clock });
-    await session.restore();
+    const session = createSession({ relay, locks: noLocks });
     const showAnswer = vi.fn();
     const call = createTransport({
       hostname: HOST,
@@ -573,75 +544,19 @@ describe('a refusal', () => {
       derivationId: BUILD,
     });
 
-    // The pair has 30 s left, under the minute ahead of which a token is refreshed.
-    clock = 3_600_000 - 30_000;
     const asking = call(view);
+    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
     const leaving = session.signOut();
-    refreshed(TOKENS);
+    loaded(ME());
     await asking;
 
-    expect(session.status()).toBe('signedIn');
     expect(showAnswer).not.toHaveBeenCalled();
     signedOut({ kind: 'signedOut' });
     await leaving;
   });
 
-  // A COOKIE ANOTHER TAB REPLACED: the next refresh answers for another account, and a request typed,
-  // and tagged, against the first one's portfolio must not go out under the other's pair.
-  async function overAnotherAccount() {
-    const other = jwt({ sub: 'u2', email: 'other@example.com' });
-    const answers: RelayAnswer[] = [
-      TOKENS,
-      { kind: 'tokens', tokens: { idToken: other, expiresIn: 3600 } },
-    ];
-    const relay = vi.fn<RelayCall>(
-      async () => answers.shift() ?? { kind: 'refused', reason: 'failed' },
-    );
-    let clock = 0;
-    const session = createSession({ relay, locks: noLocks, now: () => clock });
-    await session.restore();
-    const showAnswer = vi.fn();
-    const call = createTransport({
-      hostname: HOST,
-      fetch: (input, init) => fetch(input, init),
-      session,
-      showAnswer,
-      derivationId: BUILD,
-    });
-    return {
-      other,
-      call,
-      session,
-      showAnswer,
-      // The pair has 30 s left, under the minute ahead of which a token is refreshed.
-      runOut: () => (clock = 3_600_000 - 30_000),
-    };
-  }
-
-  it('ends a request whose token waited on a refresh that answered another account, and sends none', async () => {
-    const bearers: (string | null)[] = [];
-    server.use(
-      http.post(`${API}/mutations`, ({ request }) => {
-        bearers.push(request.headers.get('authorization'));
-        return answering(200, { ok: true });
-      }),
-      http.get(`${API}/view`, ({ request }) => {
-        bearers.push(request.headers.get('authorization'));
-        return answering(200, { ok: true });
-      }),
-    );
-    const { other, call, runOut } = await overAnotherAccount();
-
-    runOut();
-    const reply = await call(write);
-
-    expect(reply).toEqual({ kind: 'unauthorized' });
-    expect(bearers).toEqual([]);
-    // The account is the other's now, and a request that begins after it goes under its pair.
-    expect(await call(view)).toMatchObject({ kind: 'ok' });
-    expect(bearers).toEqual([`Bearer ${other}`]);
-  });
-
+  // A COOKIE ANOTHER TAB REPLACED: the next check answers for another account, and a request typed,
+  // and tagged, against the first one's portfolio must not show its answer under the other's.
   it('shows no answer to a request that began before the account changed', async () => {
     let reached!: () => void;
     const arrived = new Promise<void>((resolve) => (reached = resolve));
@@ -654,12 +569,11 @@ describe('a refusal', () => {
         return answering(403, { error: 'pending' });
       }),
     );
-    const { call, session, showAnswer, runOut } = await overAnotherAccount();
+    const { call, session, showAnswer } = await transport(HOST, OTHER);
 
     const asking = call(view);
     await arrived;
-    runOut();
-    await session.getIdToken();
+    await session.check();
     release();
 
     // The answer is the first account's, and the page shows the other's.
@@ -680,7 +594,7 @@ describe('a refusal', () => {
         return answering(403, { error: 'pending' });
       }),
     );
-    const { call, session, showAnswer } = await transport(HOST, ENDED, OTHER);
+    const { call, session, showAnswer } = await transport(HOST, ENDED, SIGNED_IN, OTHER);
 
     const asking = call(view);
     await arrived;
@@ -693,7 +607,12 @@ describe('a refusal', () => {
 
   it('shows an answer to a request that began after the sign-out, once someone signed in again', async () => {
     server.use(http.get(`${API}/view`, () => answering(403, { error: 'rejected' })));
-    const { call, session, showAnswer } = await transport(HOST, { kind: 'signedOut' }, TOKENS);
+    const { call, session, showAnswer } = await transport(
+      HOST,
+      { kind: 'signedOut' },
+      SIGNED_IN,
+      ME(),
+    );
     await session.signOut();
     await session.respond({});
 
@@ -756,7 +675,7 @@ describe('an answer that is not a success', () => {
   });
 
   // RFC 9470 §3: a sign-in too old for the route, which a fresh one renews; any other 401 is plain,
-  // and one the relay then refuses is a session that ended.
+  // and one the check then finds refused is a session that ended.
   it.each([
     [{ error: 'insufficient_user_authentication' }, { kind: 'unauthorized', reauthenticate: true }],
     [{ error: 'not_authorized' }, { kind: 'unauthorized' }],
@@ -805,31 +724,31 @@ describe('an answer that is not a success', () => {
 });
 
 // The gate gives every plain 401 before a route does anything, so even a call sent once may go again.
+// What the 401 says is only that the cookie did not match: the relay's check says whether the session
+// lives, and for which account, and nothing is sent again unless it is this call's.
 describe('a 401 the gate gave', () => {
-  const RENEWED_TOKEN = jwt({ sub: 'u1', email: ADDRESS, renewed: true });
-  const RENEWED: RelayAnswer = {
-    kind: 'tokens',
-    tokens: { idToken: RENEWED_TOKEN, expiresIn: 3600 },
-  };
-  const REFUSED: RelayAnswer = { kind: 'refused', reason: 'notAuthorized' };
   const refused = () => answering(401, { message: 'Unauthorized' });
+  const routesOf = (relay: { mock: { calls: unknown[][] } }) =>
+    relay.mock.calls.map(([route]) => route);
 
-  it('renews the pair once and sends the read again with it, its answer returned', async () => {
-    const bearers: (string | null)[] = [];
+  it('asks the relay once whether the session lives, and sends the read again when it does, its answer returned', async () => {
+    const seen: Request[] = [];
     server.use(
       http.get(`${API}/view`, ({ request }) => {
-        bearers.push(request.headers.get('authorization'));
-        return bearers.length === 1 ? refused() : answering(200, { view: {} });
+        seen.push(request.clone());
+        return seen.length === 1 ? refused() : answering(200, { view: {} });
       }),
     );
-    const { call, relay } = await transport(HOST, RENEWED);
+    const { call, relay } = await transport(HOST, ME());
 
     expect(await call(view)).toMatchObject({ kind: 'ok', status: 200, body: { view: {} } });
-    expect(bearers).toEqual([`Bearer ${ID_TOKEN}`, `Bearer ${RENEWED_TOKEN}`]);
-    expect(relay).toHaveBeenCalledTimes(2);
+    expect(seen).toHaveLength(2);
+    for (const request of seen) expect(request.headers.has('authorization')).toBe(false);
+    // The load, and the one check.
+    expect(routesOf(relay)).toEqual(['session', 'session']);
   });
 
-  it('names the same account on the call and on the call sent again past the renewal', async () => {
+  it('names the same account on the call and on the call sent again past the check', async () => {
     const accounts: (string | null)[] = [];
     server.use(
       http.get(`${API}/view`, ({ request }) => {
@@ -837,7 +756,7 @@ describe('a 401 the gate gave', () => {
         return accounts.length === 1 ? refused() : answering(200, { view: {} });
       }),
     );
-    const { call } = await transport(HOST, RENEWED);
+    const { call } = await transport(HOST, ME());
 
     expect(await call(view)).toMatchObject({ kind: 'ok' });
     expect(accounts).toEqual(['u1', 'u1']);
@@ -850,29 +769,62 @@ describe('a 401 the gate gave', () => {
       { method: 'POST', path: '/me/deletion', body: '{}', once: true, keyed: true } as const,
       `${API}/me/deletion`,
     ],
-  ])('sends %s again one time, under the same key', async (_, request, url) => {
-    const sent: { key: string | null; bearer: string | null; body: string }[] = [];
+  ])('sends %s again one time, under the same key and account', async (_, request, url) => {
+    const sent: { key: string | null; account: string | null; body: string }[] = [];
     server.use(
       http.post(url, async ({ request: seen }) => {
         sent.push({
           key: seen.headers.get('idempotency-key'),
-          bearer: seen.headers.get('authorization'),
+          account: seen.headers.get('account-id'),
           body: await seen.text(),
         });
         return sent.length === 1 ? refused() : answering(200, {});
       }),
     );
-    const { call } = await transport(HOST, RENEWED);
+    const { call } = await transport(HOST, ME());
 
     expect(await call(request)).toMatchObject({ kind: 'ok' });
     expect(sent).toHaveLength(2);
     expect(sent[0].key).not.toBeNull();
     expect(sent[1].key).toBe(sent[0].key);
+    expect(sent[1].account).toBe(sent[0].account);
     expect(sent[1].body).toBe(sent[0].body);
-    expect(sent[1].bearer).toBe(`Bearer ${RENEWED_TOKEN}`);
   });
 
-  it('fails a call refused again under the renewed pair, sent no third time', async () => {
+  // A RE-AUTHENTICATION IN ANOTHER TAB renews the session under the call in flight: the API refuses
+  // the cookie it carried, the check finds the same account with a younger sign-in, and the write goes
+  // again under its key. The server applies a key once, so the write lands once.
+  it('lands a write once when the first 401 came of a re-authentication that renewed the session', async () => {
+    const stored = new Map<string, Response>();
+    let applied = 0;
+    let sent = 0;
+    server.use(
+      http.post(`${API}/mutations`, ({ request }) => {
+        sent += 1;
+        if (sent === 1) return refused();
+        const key = request.headers.get('idempotency-key') ?? '';
+        const replay = stored.get(key);
+        if (replay) return replay.clone();
+        applied += 1;
+        const answer = answering(200, { etag: '"4"', results: [{ dropped: [] }] }, { etag: '"4"' });
+        stored.set(key, answer.clone());
+        return answer;
+      }),
+    );
+    const renewed: RelayAnswer = {
+      kind: 'session',
+      account: { sub: 'u1', email: ADDRESS, authAge: 2 },
+    };
+    const { call, session } = await transport(HOST, renewed);
+
+    expect(await call(write)).toMatchObject({ kind: 'ok', status: 200, etag: '"4"' });
+    expect(sent).toBe(2);
+    expect(applied).toBe(1);
+    expect(session.status()).toBe('signedIn');
+    expect(session.accountChanges()).toBe(0);
+  });
+
+  it('fails a call refused again once the session was confirmed, sent no third time', async () => {
     let sent = 0;
     server.use(
       http.get(`${API}/view`, () => {
@@ -880,7 +832,7 @@ describe('a 401 the gate gave', () => {
         return answering(401, { message: 'Unauthorized' });
       }),
     );
-    const { call, relay, session } = await transport(HOST, RENEWED, RENEWED);
+    const { call, relay, session } = await transport(HOST, ME(), ME());
 
     expect(await call(view)).toEqual({
       kind: 'failed',
@@ -892,7 +844,9 @@ describe('a 401 the gate gave', () => {
     expect(session.status()).toBe('signedIn');
   });
 
-  it('ends the call as signed out when the relay refuses the renewal, sending nothing more', async () => {
+  // THE SESSION ENDED while the tab was open: the next call finds it out, and the page leaves
+  // sign-in's way: signed out, answered, and flagged as ended, which is what empties the portfolio.
+  it('ends the call as signed out when the check finds the session over, sending nothing more', async () => {
     let sent = 0;
     server.use(
       http.get(`${API}/view`, () => {
@@ -900,34 +854,56 @@ describe('a 401 the gate gave', () => {
         return refused();
       }),
     );
-    const { call, session } = await transport(HOST, REFUSED);
+    const { call, session } = await transport(HOST, ENDED);
 
     expect(await call(view)).toEqual({ kind: 'unauthorized' });
     expect(sent).toBe(1);
     expect(session.status()).toBe('signedOut');
+    expect(session.unanswered()).toBe(false);
     expect(session.ended()).toBe(true);
+    expect(session.account()).toBeUndefined();
   });
 
-  it('asks again for a renewal the relay could not answer, on the same schedule, then sends', async () => {
-    vi.useFakeTimers();
-    const bearers: (string | null)[] = [];
+  it('sends nothing at all from a tab whose session the check found over, asked again', async () => {
+    let sent = 0;
     server.use(
-      http.get(`${API}/view`, ({ request }) => {
-        bearers.push(request.headers.get('authorization'));
-        return bearers.length === 1 ? refused() : answering(200, { view: {} });
+      http.get(`${API}/view`, () => {
+        sent += 1;
+        return refused();
+      }),
+      http.post(`${API}/mutations`, () => {
+        sent += 1;
+        return refused();
       }),
     );
-    const lost: RelayAnswer = { kind: 'refused', reason: 'offline' };
-    const { call, relay } = await transport(HOST, lost, RENEWED);
+    const { call, relay } = await transport(HOST, ENDED);
+
+    expect(await call(view)).toEqual({ kind: 'unauthorized' });
+    expect(await call(write)).toEqual({ kind: 'unauthorized' });
+    expect(sent).toBe(1);
+    // The load and the one check: the next call asks nobody, it knows.
+    expect(relay).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again for a check the relay could not answer, on the same schedule, then sends', async () => {
+    vi.useFakeTimers();
+    const seen: Request[] = [];
+    server.use(
+      http.get(`${API}/view`, ({ request }) => {
+        seen.push(request.clone());
+        return seen.length === 1 ? refused() : answering(200, { view: {} });
+      }),
+    );
+    const { call, relay } = await transport(HOST, LOST, ME());
 
     const reply = call(view);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(await reply).toMatchObject({ kind: 'ok' });
-    expect(bearers).toEqual([`Bearer ${ID_TOKEN}`, `Bearer ${RENEWED_TOKEN}`]);
+    expect(seen).toHaveLength(2);
     expect(relay).toHaveBeenCalledTimes(3);
   });
 
-  it('reads a renewal the relay never answered as a lost connection once the retries are spent', async () => {
+  it('reads a check the relay never answered as a lost connection once the retries are spent', async () => {
     vi.useFakeTimers();
     let sent = 0;
     server.use(
@@ -936,36 +912,47 @@ describe('a 401 the gate gave', () => {
         return refused();
       }),
     );
-    const lost: RelayAnswer = { kind: 'refused', reason: 'offline' };
-    const { call, relay, session } = await transport(HOST, lost, lost, lost, lost, lost, RENEWED);
+    const { call, relay, session } = await transport(HOST, LOST, LOST, LOST, LOST, LOST, ME());
 
     const reply = call(view);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await reply).toEqual({ kind: 'offline' });
     expect(sent).toBe(1);
-    // The restore, the renewal and its four retries.
+    // The load, the check and its four retries.
     expect(relay).toHaveBeenCalledTimes(6);
     expect(session.status()).toBe('signedIn');
   });
 
-  it('renews once for calls refused together, each sent again with the new pair', async () => {
-    const bearers: (string | null)[] = [];
+  // Calls refused together are one question: a check asked while one is out is that one.
+  it('asks once for calls refused together, each sent again', async () => {
+    let refusals = 0;
+    const accounts: (string | null)[] = [];
     server.use(
       http.get(`${API}/view`, ({ request }) => {
-        const bearer = request.headers.get('authorization');
-        bearers.push(bearer);
-        return bearer === `Bearer ${ID_TOKEN}` ? refused() : answering(200, { view: {} });
+        if (refusals < 2) {
+          refusals += 1;
+          return refused();
+        }
+        accounts.push(request.headers.get('account-id'));
+        return answering(200, { view: {} });
       }),
     );
-    const { call, relay } = await transport(HOST, RENEWED, RENEWED);
+    let land: (answer: RelayAnswer) => void = () => {};
+    const check = new Promise<RelayAnswer>((resolve) => (land = resolve));
+    const { call, relay } = await transport(HOST, check);
 
-    const replies = await Promise.all([call(view), call(view)]);
-    expect(replies).toMatchObject([{ kind: 'ok' }, { kind: 'ok' }]);
-    expect(bearers.filter((b) => b === `Bearer ${RENEWED_TOKEN}`)).toHaveLength(2);
+    const replies = Promise.all([call(view), call(view)]);
+    await vi.waitFor(() => expect(refusals).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(relay).toHaveBeenCalledTimes(2);
+    land(ME());
+
+    expect(await replies).toMatchObject([{ kind: 'ok' }, { kind: 'ok' }]);
+    expect(accounts).toEqual(['u1', 'u1']);
     expect(relay).toHaveBeenCalledTimes(2);
   });
 
-  it('asks no renewal for a 401 that lands once a sign-out has begun', async () => {
+  it('asks no check for a 401 that lands once a sign-out has begun', async () => {
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     let sent = 0;
@@ -985,29 +972,72 @@ describe('a 401 the gate gave', () => {
     release();
 
     expect(await reply).toEqual({ kind: 'unauthorized' });
-    // The restore and the sign-out, and no refresh after it.
-    expect(relay).toHaveBeenCalledTimes(2);
+    // The load and the sign-out, and no check after it.
+    expect(routesOf(relay)).toEqual(['session', 'sign-out']);
   });
 
-  it('sends nothing more when the renewal names another account', async () => {
+  // A COOKIE ANOTHER TAB REPLACED: this tab holds the first account's portfolio and its tag, and
+  // writes nothing under the other's. The check brings the other account, and it is counted.
+  it('sends nothing more when the check names another account, and counts the change', async () => {
     let sent = 0;
     server.use(
-      http.get(`${API}/view`, () => {
+      http.post(`${API}/mutations`, () => {
         sent += 1;
         return refused();
       }),
     );
-    const other: RelayAnswer = {
-      kind: 'tokens',
-      tokens: { idToken: jwt({ sub: 'u2', email: 'other@example.com' }), expiresIn: 3600 },
-    };
-    const { call } = await transport(HOST, other);
+    const { call, session } = await transport(HOST, OTHER);
 
-    expect(await call(view)).toEqual({ kind: 'unauthorized' });
+    expect(await call(write)).toEqual({ kind: 'unauthorized' });
     expect(sent).toBe(1);
+    expect(session.accountChanges()).toBe(1);
+    expect(session.account()).toBe('u2');
+    expect(session.status()).toBe('signedIn');
   });
 
-  it('sends nothing more when another account signed in while it waited to ask for the renewal again', async () => {
+  it('names the other account on a request that begins after the change', async () => {
+    const accounts: (string | null)[] = [];
+    server.use(
+      http.get(`${API}/view`, ({ request }) => {
+        accounts.push(request.headers.get('account-id'));
+        return accounts.length === 1 ? refused() : answering(200, {});
+      }),
+    );
+    const { call } = await transport(HOST, OTHER);
+
+    expect(await call(view)).toEqual({ kind: 'unauthorized' });
+    expect(await call(view)).toMatchObject({ kind: 'ok' });
+    expect(accounts).toEqual(['u1', 'u2']);
+  });
+
+  it('asks no check for a 401 that lands once the account has changed', async () => {
+    let reached!: () => void;
+    const arrived = new Promise<void>((resolve) => (reached = resolve));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let sent = 0;
+    server.use(
+      http.get(`${API}/view`, async () => {
+        sent += 1;
+        reached();
+        await held;
+        return refused();
+      }),
+    );
+    const { call, session, relay } = await transport(HOST, OTHER);
+
+    const reply = call(view);
+    await arrived;
+    await session.check();
+    release();
+
+    expect(await reply).toEqual({ kind: 'unauthorized' });
+    expect(sent).toBe(1);
+    // The load and the check that brought the other account, and none for the 401.
+    expect(relay).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends nothing more when another account signed in while it waited to ask for the check again', async () => {
     vi.useFakeTimers();
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
     let sent = 0;
@@ -1017,12 +1047,11 @@ describe('a 401 the gate gave', () => {
         return sent === 1 ? refused() : answering(200, {});
       }),
     );
-    const lost: RelayAnswer = { kind: 'refused', reason: 'offline' };
-    const { call, session, relay } = await transport(HOST, lost, ENDED, OTHER);
+    const { call, session, relay } = await transport(HOST, LOST, ENDED, SIGNED_IN, OTHER);
 
     const reply = call(write);
     await vi.advanceTimersByTimeAsync(0);
-    // The renewal went unanswered, and the call is in the wait before it asks again.
+    // The check went unanswered, and the call is in the wait before it asks again.
     expect(sent).toBe(1);
     expect(relay).toHaveBeenCalledTimes(2);
     await relayEndsThenSignsIn(session);
@@ -1032,7 +1061,7 @@ describe('a 401 the gate gave', () => {
     expect(sent).toBe(1);
   });
 
-  it('ends the call when a sign-out begins while the renewal is out, whatever it answers', async () => {
+  it('ends the call when a sign-out begins while the check is out, whatever it answers', async () => {
     let sent = 0;
     server.use(
       http.get(`${API}/view`, () => {
@@ -1041,19 +1070,19 @@ describe('a 401 the gate gave', () => {
       }),
     );
     let land: (answer: RelayAnswer) => void = () => {};
-    const renewal = new Promise<RelayAnswer>((resolve) => (land = resolve));
-    const { call, session, relay } = await transport(HOST, renewal);
+    const check = new Promise<RelayAnswer>((resolve) => (land = resolve));
+    const { call, session, relay } = await transport(HOST, check);
 
     const reply = call(view);
     await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(2));
     void session.signOut();
-    land({ kind: 'refused', reason: 'offline' });
+    land(ME());
 
     expect(await reply).toEqual({ kind: 'unauthorized' });
     expect(sent).toBe(1);
   });
 
-  it('asks no renewal for a sign-in too old for the route', async () => {
+  it('asks no check for a sign-in too old for the route', async () => {
     let sent = 0;
     server.use(
       http.post(`${API}/me/deletion`, () => {
@@ -1061,7 +1090,7 @@ describe('a 401 the gate gave', () => {
         return answering(401, { error: 'insufficient_user_authentication' });
       }),
     );
-    const { call, relay } = await transport(HOST, RENEWED);
+    const { call, relay } = await transport(HOST, ME());
 
     expect(await call({ method: 'POST', path: '/me/deletion', body: '{}', once: true })).toEqual({
       kind: 'unauthorized',
@@ -1284,10 +1313,10 @@ describe('the retries', () => {
     expect(sent).toBe(2);
   });
 
-  describe('when the relay cannot be reached for a token', () => {
+  describe('when the relay cannot be reached for the load', () => {
     const OFFLINE: RelayAnswer = { kind: 'refused', reason: 'offline' };
-    const over = (relay: RelayCall, now: () => number) => {
-      const session = createSession({ relay, locks: noLocks, now });
+    const over = (relay: RelayCall) => {
+      const session = createSession({ relay, locks: noLocks });
       const call = createTransport({
         hostname: HOST,
         fetch: (input, init) => fetch(input, init),
@@ -1308,60 +1337,50 @@ describe('the retries', () => {
       return sent;
     };
 
-    it('asks again on the same schedule for a pair past its expiry, then surfaces it as offline', async () => {
+    it('asks again on the same schedule for a load the relay did not answer, then surfaces it as offline', async () => {
       vi.useFakeTimers();
       drawHalf();
       const sent = served();
-      const answers = [TOKENS];
-      const relay = vi.fn<RelayCall>(async () => answers.shift() ?? OFFLINE);
-      let clock = 0;
-      const { session, call } = over(relay, () => clock);
-      await session.restore();
-      clock = 3_600_000 + 1;
+      const relay = vi.fn<RelayCall>(async () => OFFLINE);
+      const { session, call } = over(relay);
 
       const reply = call(view);
       await vi.advanceTimersByTimeAsync(3749);
-      // The restore, and a refresh after 0, 250, 750 and 1750 ms.
-      expect(relay).toHaveBeenCalledTimes(5);
+      // A load after 0, 250, 750 and 1750 ms, and the first.
+      expect(relay).toHaveBeenCalledTimes(4);
       await vi.advanceTimersByTimeAsync(1);
-      expect(relay).toHaveBeenCalledTimes(6);
+      expect(relay).toHaveBeenCalledTimes(5);
 
       expect(await reply).toEqual({ kind: 'offline' });
       expect(sent.count).toBe(0);
-      // The relay said nothing about the cookie, so the account is still signed in.
-      expect(session.status()).toBe('signedIn');
+      expect(session.unanswered()).toBe(true);
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(relay).toHaveBeenCalledTimes(6);
+      expect(relay).toHaveBeenCalledTimes(5);
     });
 
-    it('sends the call once a later refresh gives a token', async () => {
+    it('sends the call once a later load gives a session', async () => {
       vi.useFakeTimers();
       drawHalf();
       const sent = served();
-      const answers = [TOKENS, OFFLINE, OFFLINE, TOKENS];
+      const answers = [OFFLINE, OFFLINE, ME()];
       const relay = vi.fn<RelayCall>(async () => answers.shift() ?? OFFLINE);
-      let clock = 0;
-      const { session, call } = over(relay, () => clock);
-      await session.restore();
-      clock = 3_600_000 + 1;
+      const { call } = over(relay);
 
       const reply = call(view);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(await reply).toMatchObject({ kind: 'ok' });
       expect(sent.count).toBe(1);
+      expect(relay).toHaveBeenCalledTimes(3);
     });
 
-    // A pass with no token sends nothing, so a call marked once still waits for one.
-    it('waits for a token for a call marked once too, then sends it one time', async () => {
+    // A pass with no session sends nothing, so a call marked once still waits for one.
+    it('waits for the load for a call marked once too, then sends it one time', async () => {
       vi.useFakeTimers();
       drawHalf();
       const sent = served();
-      const answers = [TOKENS, OFFLINE, OFFLINE, TOKENS];
+      const answers = [OFFLINE, OFFLINE, ME()];
       const relay = vi.fn<RelayCall>(async () => answers.shift() ?? OFFLINE);
-      let clock = 0;
-      const { session, call } = over(relay, () => clock);
-      await session.restore();
-      clock = 3_600_000 + 1;
+      const { call } = over(relay);
 
       const reply = call({ ...view, once: true });
       await vi.advanceTimersByTimeAsync(10_000);
@@ -1369,12 +1388,25 @@ describe('the retries', () => {
       expect(sent.count).toBe(1);
     });
 
-    it('surfaces a load the relay never answered as offline, not as a rejected token', async () => {
+    it('sends nothing for a load the relay answered with no session, and asks no more', async () => {
+      vi.useFakeTimers();
+      const sent = served();
+      const relay = vi.fn<RelayCall>(async () => ENDED);
+      const { session, call } = over(relay);
+
+      expect(await call(view)).toEqual({ kind: 'unauthorized' });
+      expect(await call({ ...view, once: true })).toEqual({ kind: 'unauthorized' });
+      expect(sent.count).toBe(0);
+      expect(relay).toHaveBeenCalledTimes(1);
+      expect(session.status()).toBe('signedOut');
+    });
+
+    it('reads a load the network lost as offline, not as a signed-out caller', async () => {
       vi.useFakeTimers();
       drawHalf();
       const sent = served();
       const relay = vi.fn<RelayCall>(async () => OFFLINE);
-      const { session, call } = over(relay, () => 0);
+      const { session, call } = over(relay);
 
       const reply = call(view);
       await vi.advanceTimersByTimeAsync(10_000);
@@ -1382,59 +1414,65 @@ describe('the retries', () => {
       expect(relay).toHaveBeenCalledTimes(5);
       expect(sent.count).toBe(0);
       expect(session.unanswered()).toBe(true);
+      expect(session.ended()).toBe(false);
+    });
+
+    it('asks nothing of the relay for a load that has answered, however many calls follow', async () => {
+      const sent = served();
+      const relay = vi.fn<RelayCall>(async () => ME());
+      const { call } = over(relay);
+
+      await call(view);
+      await call(view);
+      await Promise.all([call(view), call(view)]);
+
+      expect(sent.count).toBe(4);
+      expect(relay).toHaveBeenCalledTimes(1);
     });
   });
 
   it('does not send again under another account when a sign-out and a sign-in come between', async () => {
     vi.useFakeTimers();
     drawHalf();
-    const bearers: (string | null)[] = [];
+    const accounts: (string | null)[] = [];
     server.use(
       http.get(`${API}/view`, ({ request }) => {
-        bearers.push(request.headers.get('authorization'));
+        accounts.push(request.headers.get('account-id'));
         return answering(429, { message: 'Too Many Requests' });
       }),
     );
-    const other = jwt({ sub: 'u2', email: 'other@example.com' });
-    const { call, session } = await transport(
-      HOST,
-      { kind: 'signedOut' },
-      {
-        kind: 'tokens',
-        tokens: { idToken: other, expiresIn: 3600 },
-      },
-    );
+    const { call, session } = await transport(HOST, { kind: 'signedOut' }, SIGNED_IN, OTHER);
 
     const reply = call(view);
     await vi.advanceTimersByTimeAsync(0);
-    expect(bearers).toEqual([`Bearer ${ID_TOKEN}`]);
+    expect(accounts).toEqual(['u1']);
     await session.signOut();
     await session.respond({});
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(await reply).toEqual({ kind: 'unauthorized' });
-    expect(bearers).toEqual([`Bearer ${ID_TOKEN}`]);
+    expect(accounts).toEqual(['u1']);
   });
 
   it('does not send a write again under another account that signed in once the relay ended the session', async () => {
     vi.useFakeTimers();
     drawHalf();
-    const bearers: (string | null)[] = [];
+    const accounts: (string | null)[] = [];
     server.use(
       http.post(`${API}/mutations`, ({ request }) => {
-        bearers.push(request.headers.get('authorization'));
+        accounts.push(request.headers.get('account-id'));
         return answering(429, { message: 'Too Many Requests' });
       }),
     );
-    const { call, session } = await transport(HOST, ENDED, OTHER);
+    const { call, session } = await transport(HOST, ENDED, SIGNED_IN, OTHER);
 
     const reply = call(write);
     await vi.advanceTimersByTimeAsync(0);
-    expect(bearers).toEqual([`Bearer ${ID_TOKEN}`]);
+    expect(accounts).toEqual(['u1']);
     await relayEndsThenSignsIn(session);
     await vi.advanceTimersByTimeAsync(10_000);
 
-    expect(bearers).toEqual([`Bearer ${ID_TOKEN}`]);
+    expect(accounts).toEqual(['u1']);
     expect(await reply).toEqual({ kind: 'unauthorized' });
   });
 
@@ -1453,7 +1491,7 @@ describe('the retries', () => {
           : answering(200, { etag: '"4"', results: [{ dropped: [] }] }, { etag: '"4"' });
       }),
     );
-    const { call, session } = await transport(HOST, ENDED, tokensOf({ sub: 'u1', email: ADDRESS }));
+    const { call, session } = await transport(HOST, ENDED, SIGNED_IN, ME());
 
     const reply = call(write);
     await vi.advanceTimersByTimeAsync(0);

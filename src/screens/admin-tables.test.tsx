@@ -10,13 +10,7 @@ import { createMemoryRouter } from 'react-router';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RouterProvider } from '../__fixtures__/router';
-import {
-  fakeApi,
-  ME_EMAIL,
-  ME_USER_ID,
-  type FakeApi,
-  type FakeUser,
-} from '../__fixtures__/fake-api';
+import { fakeApi, ME_USER_ID, type FakeApi, type FakeUser } from '../__fixtures__/fake-api';
 import { uk } from '../i18n/messages';
 import type { ArchiveDiagnosis, ArchiveOperation } from '../lib/repository';
 
@@ -103,7 +97,6 @@ const DIAGNOSIS: ArchiveDiagnosis = {
 beforeEach(async () => {
   api = fakeApi({}, { today: '2026-07-28' });
   api.role = 'super_admin';
-  api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
   api.users = [
     applicant(1, 'olena.koval@example.com'),
     applicant(2, 'm.shevchenko@example.net'),

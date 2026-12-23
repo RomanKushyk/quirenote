@@ -1987,15 +1987,17 @@ A RELAY ON A CONFIDENTIAL CLIENT, `/auth/*` on the API, which
 holds the only copy of the client secret, so no sign-in skips it. WITH THE SESSION THE API ITSELF
 READS, THAT IS RFC 10017's BFF: the relay and the data routes are one host's, so no call is proxied. WHERE EACH TOKEN LIVES: the
 refresh token in a `__Host-Http-` cookie on the API host, HttpOnly, Secure and SameSite=Strict,
-which the relay alone sets and reads; the ID token comes back in the relay's body and is held in the
-app's memory, to name the account the tab shows. NO TOKEN OPENS A DATA ROUTE. THE ACCESS TOKEN STAYS WITH THE RELAY: it registers a
+which the relay alone sets and reads. THE PAGE HOLDS NONE AND SENDS NONE: the relay's body still
+brings an ID token at a sign-in, which the page does not read (`no-token.test.ts`). NO TOKEN OPENS A
+DATA ROUTE. THE ACCESS TOKEN STAYS WITH THE RELAY: it registers a
 passkey, and it also authorizes `DeleteUser` and an address change the pool asks no verification
 for, and RFC 10017 §6.2.2.3 says a backend whose token "features a superset of the scopes requested
 by the frontend" "SHOULD NOT return it to the frontend". It is sealed into one more `__Host-Http-`
 cookie, because §6.1.3.2 says a BFF whose cookies hold access tokens "SHOULD encrypt its cookie
 contents": AES-256-GCM under a key HKDF draws from the client secret, as Auth.js draws its own from
-`AUTH_SECRET`, so there is no second secret to store. The cookie lives as long as the token and is
-cleared wherever the refresh cookie is, and revoking a refresh token revokes every access token it
+`AUTH_SECRET`, so there is no second secret to store. The token lasts 24 hours, Cognito's longest and as long as a session can, since the page asks for no
+refresh that would renew it. The cookie lives as long as the token and is cleared wherever the
+refresh cookie is, and revoking a refresh token revokes every access token it
 issued (AWS, *Ending user sessions with token revocation*).
 A COMPLETED SIGN-IN ALSO OPENS A SESSION ON THE SERVER, beside those tokens: a row of `session`
 (*User schema and deletes*) under an id of 256 random bits, which one more `__Host-Http-` cookie
@@ -2016,8 +2018,9 @@ password whatever follows and answers its challenge once. ITS
 TWO LIMITS ARE THE ROW'S: two hours since its last use and 24 since it opened, the cookie kept for
 the longer. A DATA CALL IS A USE, whatever it is answered, and moves the idle limit once the last one
 written is five minutes old, so a page load's calls write once; a write that fails costs a log line,
-never the call, and nothing moves the day. `POST /auth/session` answers the account of a live one, when it signed in and whether
-through Google, and 401 otherwise; asking moves neither limit. IT ENDS WHEREVER THE TOKENS DO: a
+never the call, and nothing moves the day. `POST /auth/session` answers the account of a live one, how many seconds ago
+it signed in and whether through Google, and 401 otherwise, both naming whether Google is on; asking
+moves neither limit, and the 401 clears no cookie, since the browser may hold a newer one by then. IT ENDS WHEREVER THE TOKENS DO: a
 sign-out, a refresh Cognito refuses or finds replayed, and a session found over by sign-out
 everywhere end this browser's row, and sign-out everywhere, a disable, a decline and a deletion end
 every row under the account's `sub`, the last three under its address too, which reaches a Google
@@ -2061,25 +2064,26 @@ OFFERED, and again after every password sign-in while
 give offers nothing. «НЕ ЗАРАЗ» IS REMEMBERED ONLY WITH «БІЛЬШЕ НЕ ПИТАТИ» TICKED, which turns the
 account's setting off for every browser, as Auth0's `doNotShowAgain` "saves the user's preference to
 not be prompted for passkey enrollment again": repeating a declined prompt with no way to stop it is
-nagging (the DSA's Art. 25(3)(b)). Sign-in reads the setting from `GET /me` beside the list, once the
-tokens have landed. A READ THAT FAILS OR IS REFUSED COUNTS AS ON, and a refusal is not shown in place
+nagging (the DSA's Art. 25(3)(b)). Sign-in reads the setting from `GET /me` beside the list, once the session
+check has said who signed in. A READ THAT FAILS OR IS REFUSED COUNTS AS ON, and a refusal is not shown in place
 of the offer: the shell asks again and shows it. The first sign-in always offers. REGISTRATION AND THAT LIST GO THROUGH THE RELAY, `/auth/passkey/list`, `/start` and
 `/complete`, which makes each call with the token it sealed: token-authorized operations, which take
-no secret and no IAM grant. No passkey call writes a cookie, so none takes the lock below, and Start
+no secret and no IAM grant. EACH NEEDS THE ACCOUNT'S LIVE SESSION TOO, moving neither of its limits:
+the token outlasts a session gone idle, and a passkey made then would be a way in that outlasts both. No passkey call writes a cookie, so none takes the lock below, and Start
 stays the one fetch before the OS dialog, the most Safari before 17.4 waits through. EACH CALL NAMES
-THE ACCOUNT ITS TAB SHOWS, the ID token's `sub`, and the relay acts only when the sealed token is that
-account's: the cookie is the browser's, and another tab's sign-in replaces it. The sealed token lives
-as long as the ID token set beside it. The list and Start each first ask for the account, which
-refreshes both when under a minute is left; Complete, after the OS dialog, names the account Start
-was given. A GOOGLE SIGN-IN'S TOKEN MAKES NO PASSKEY CALL: those calls require
+THE ACCOUNT ITS TAB SHOWS, the one the last session check named, and the relay acts only when the sealed token is that
+account's: the cookie is the browser's, and another tab's sign-in replaces it. The page has that account in hand,
+so the list and Start wait for nothing before their fetch; Complete, after the OS dialog, names the
+account Start was given. A GOOGLE SIGN-IN'S TOKEN MAKES NO PASSKEY CALL: those calls require
 `aws.cognito.signin.user.admin`, which every API sign-in's token carries and a Google sign-in's lacks,
 the client allowing only `openid email profile`. So no offer follows a Google sign-in, and a tab whose
 cookie another tab's Google sign-in replaced lists and registers none until it signs in with its
 password again. THE RELAY TELLS THAT TOKEN APART: one whose `scope` lacks the admin scope is answered
 403 `insufficient_scope` before Cognito is asked, as RFC 6750 §3.1 answers a good token short of a
-scope, and never the 401 that a missing, unopenable or another account's cookie gets, or a token
-Cognito no longer takes; only the 403 lets the profile say «Ви увійшли через Google» of the session
-it is in.
+scope, and never the 401 that a missing, unopenable or another account's cookie gets, an account
+with no live session, or a token Cognito no longer takes; only the 403 lets the profile say «Ви увійшли через Google» of the session
+it is in. THAT 401 IS SETTLED AS A DATA CALL'S IS, by one session check, the call then sent once more
+while the same account is signed in; a session that is over takes the tab to sign-in.
 COGNITO'S LOCKOUT ANSWERS
 429, told from a wrong password by its message alone. OWASP's Authentication Cheat Sheet lists a
 locked account among the cases one generic error should cover. What that guards against, a
@@ -2094,16 +2098,26 @@ password, shows it as a sign-in that couldn't finish. The SRP maths is Amplify
 JS's, ported onto `BigInt` and WebCrypto; the WebAuthn JSON is `@simplewebauthn/browser`, because
 the native `parseRequestOptionsFromJSON` arrives in Safari 18.4 and the build targets Safari 16 —
 though sign-in starts at 16.4, the first to send the `Sec-Fetch-Site` the relay admits a caller by. ONE
-WEB LOCK ACROSS TABS covers every relay call that writes the cookies — refresh, the sign-in's
-respond, sign-out — held until the answer lands: two refreshes with one token fork the family and
-the jar keeps whichever answer lands last, and a refresh answering after another tab's sign-in
-writes an ended family's token over the new cookie. The relay and the pool are looked up by the
+WEB LOCK ACROSS TABS covers every relay call that writes the cookies, a sign-in's last and a
+sign-out, held until the answer lands. A SESSION CHECK TAKES IT SHARED, the readers' half of a
+readers-writer lock (W3C Web Locks §2.3): checks never wait for each other, but one waits for another
+tab's sign-in, which ends the session the old cookie names before the new cookie lands, so a check
+asked in between would sign its tab out. A COMPLETED SIGN-IN IS FOLLOWED BY A CHECK UNDER THE SAME
+HOLD, and the page is signed in only once that has said who: RFC 10017 §6.1.1 has the app ask its
+check-session endpoint after a login as at a load, so one answer names the account. A refusal there is
+a sign-in that couldn't finish, never a wrong password, and a check that is lost is asked again on the
+transport's schedule, though not once it has taken as long as one answer may, for the hold keeps every
+other tab waiting: the sign-in stands and its challenge is spent. Cognito refuses a spent challenge as it
+does an expired one, so a new password's 401 asks the session before it says the step expired: when
+it was this page's lost answer that spent it, the temporary password no longer works and the user is
+signed in. The relay and the pool are looked up by the
 page's host, which is what the relay admits a caller by. THE PORTFOLIO SHELL ASKS FOR THE SESSION ON
-EVERY LOAD — the session is the browser's, not the portfolio's — and once the relay has answered, a
-page asks no more; so a sign-out
-is offered only once the relay says someone is signed in. The account's address is the ID token's
-`email`, READ AND NEVER VERIFIED, a label only: the ID token is the client's to read, and the API
-takes none.
+EVERY LOAD — the session is the browser's, not the portfolio's — and once
+the relay has answered, a page asks again only after a sign-in or a call the API refused; so a sign-out is offered only once the relay says someone is signed in. The account's address is the one the
+check names, a label only. WHEN IT SIGNED IN COMES AS AN AGE, counted back from the answer's arrival,
+as Duende's BFF gives a session's remaining seconds: a time would be read against the device's clock,
+which may be wrong. The server rounds it up, so the rounding never adds to the five minutes; the answer's
+own journey does, and a press in that gap is told the sign-in is too old.
 The relay reads the secret from Cognito with `DescribeUserPoolClient` and caches it per execution
 environment, so there is no second copy to drift and no store to pay for; its routes refuse a
 request without the custom header or from another site before anything else. THE TURNSTILE SECRET
@@ -2120,7 +2134,7 @@ other origin, and the generated `execute-api` endpoint is disabled, so every cal
 host the relay's `__Host-` cookies are set on. THE REFRESH TOKEN IS BOUNDED AND ROTATES, which answers the three refresh requirements the browser BCP singles out and no
 more: that section incorporates RFC 9700, whose replay rule Cognito meets only in part — past the
 grace window it refuses a rotated-out token and revokes nothing, and inside the window a replay
-succeeds and forks the family, so the app refreshes once at a time across tabs. THE RELAY KEEPS THE
+succeeds and forks the family, so a client must refresh once at a time across tabs; the app asks for no refresh. THE RELAY KEEPS THE
 FAMILY'S ORIGINAL, to revoke on a replay that arrives with it: only the live token or the sign-in's
 own ends every branch when revoked, and the relay cannot know which branch is live. A second
 `__Host-Http-` cookie holds it, set at sign-in and never re-set; a replay revokes the original sent
@@ -2130,8 +2144,8 @@ the two can belong to two families — a refresh answering after a new sign-in o
 Cognito revokes a family and never the browser, and a token forgotten unrevoked refreshes until its
 family's lifetime ends, while revoking a dead one costs a call (RFC 7009 §2.2). A sign-out that
 cannot revoke one keeps every cookie for its retry; a sign-in completes regardless, the old family
-capped by its own lifetime. Cognito has no inactivity expiry, so the idle timeout is the refresh
-cookie's `Max-Age`, re-set on every refresh — a UX bound and not a security boundary. The original's cookie
+capped by its own lifetime. Cognito has no inactivity expiry, and the session's idle limit is its row's,
+not the refresh cookie's `Max-Age`. The original's cookie
 lives as long as the family can instead — each rotated token is valid "for the remaining
 duration of the original refresh token" it replaced, AWS says — so a live family whose session
 idled out still has its original in the browser, and the next sign-in there revokes it.
@@ -2144,8 +2158,8 @@ BOUND TO THE BROWSER THAT BEGAN IT — PKCE "securely bound to the client and th
 §2.1.1 — a fresh state and S256 verifier per redirect in one more `__Host-Http-` cookie, for the
 fifteen minutes Auth.js keeps its own pair; a code arriving with no verifier or another flow's state
 is refused before it is redeemed and leaves any flow in progress alone, and a code the token
-endpoint refuses spends its own. THE APP LEARNS WHETHER GOOGLE IS ON FROM THE REFRESH ANSWER every
-load already asks for, so knowing costs no call of its own — Supabase publishes the same flag on
+endpoint refuses spends its own. THE APP LEARNS WHETHER GOOGLE IS ON FROM THE SESSION
+CHECK every load already asks for, so knowing costs no call of its own — Supabase publishes the same flag on
 `GET /settings`. The relay reads it from the client's providers, again once five minutes old, since
 a deploy that turns Google on or off changes the client and not the relay. Until the answer lands the
 card holds the pair and the link beneath it, which the pair arriving later would push under a
@@ -2167,9 +2181,8 @@ other session; this browser's is over, its cookies cleared as a refused refresh 
 retry after a lost answer leaves no dead cookie, and while Google is on it names Cognito's logout
 too. A BROWSER NO COOKIE CAN SERVE IS OVER HERE TOO: a request with no refresh cookie and no access
 token that opens is answered the same way, so a Google session leaves through the logout. The refresh
-cookie decides, as it does on the refresh route: it is re-set on every refresh and outlives the access
-cookie, which lives only as long as its token, so an access cookie missing or unopenable beside a
-refresh cookie stays a plain `not_authorized`, which the app settles with one refresh. THE RELAY
+cookie decides, as it does on the refresh route: an access cookie missing or unopenable beside one
+stays a plain `not_authorized`, which the app settles with one session check. THE RELAY
 ENDS THEM, the account's rows first, since a retry after Cognito's part meets a dead token and
 would reach no other row, then with `AdminUserGlobalSignOut` on its own pool by IAM and the token's pool username, because a Google sign-in's token lacks the `aws.cognito.signin.user.admin` scope
 `GlobalSignOut` takes; then it revokes and clears this browser's cookies as a sign-out does, and
@@ -2316,8 +2329,8 @@ The gate admits `user` rather than refusing `super_admin`, OWASP's "deny access 
 added later reads no portfolio until somebody says why it may. The account's own routes stay open to
 it, `/me`, `/me/account`, `/me/settings` and `/me/terms`, and `user-only.test.ts` holds every other
 route on the view and mutations functions to the rule. THE DATA ROUTES HAVE ONE TRANSPORT, `src/lib/transport.ts`, which the
-repository calls. It sends to the API the page's host names what the server's session is checked by,
-beside an ID token as a bearer that no route reads: the session's cookie; `x-csrf`,
+repository calls. It sends to the API the page's host names what the server's session is
+checked by, and no token: the session's cookie; `x-csrf`,
 the static header RFC 10017 §6.1.3.3.2 has a BFF require of every request; and `account-id`, the
 account the tab shows, named as the passkey calls name it, because the cookie is the browser's and
 another tab's sign-in replaces it. The relay's other cookies ride along, being the same host's, and
@@ -2327,29 +2340,28 @@ each answer back as a typed reply: the six refusals apart, `scheduled` only with
 a 422 for an invalid op or for a reused key, a 413, a 428 and a 429 each as a kind of its
 own, a 401 for a sign-in too old (`insufficient_user_authentication`) as a 401's kind marked so; any other answer by its status and body. A body goes as the text it was given, under
 `application/json` unless its caller names a type, as `PATCH /me/settings` must. Nothing is sent where
-the host names no API, nor where the account is signed out or a sign-out is running, the pair held
+the host names no API, nor where the account is signed out or a sign-out is running, the session held
 meanwhile being the account's that is leaving; the reply to the latter two is a 401's kind. It shows
 a refusal only for a route every user may call, which the first segment of its path names, and only
 when no sign-out has begun and the account has not changed since the request did: the session counts
 a sign-out when it begins, because its status changes only once the relay answers, and an account
 change when a signed-in answer names another account than the one held with no sign-out between,
 the cookie another tab replaced. A session the relay ended counts as neither, so a call also keeps
-the account it began under, or its first token's while the load is still asking, and compares it with
+the account it began under, or the one the load answers while it is still asking, and compares it with
 the one the page holds. A sign-out that begins, or an account change, during a call ends it
-before its next send, since the next token may be another account's and a write would carry the
+before its next send, since the browser's session may be another account's and a write would carry the
 first one's tag; the same account signed in again lets it go on. A 412 is never sent again. ANY OTHER 401 IS A SESSION THE API
 FOUND OVER, OR ANOTHER ACCOUNT'S, before the route did anything, so the call may go again: the
-page asks the relay for a pair past the refused one, one refresh shared by every call refused
-together and none where another call has replaced it already, and the call goes again one time
-under the same `Idempotency-Key`, a call marked once included. A relay that refuses ends the
-session, a 401's kind, and the shell lands on `/sign-in` saying so; a renewal the relay could not
-answer is asked again on a token's schedule and then returned as a lost connection; none is asked
-once a sign-out has begun; a renewed pair the API refuses too is a failure by its status, the failed-screen
+page asks who is signed in, one check shared by every call refused together. The same account is a
+session a re-authentication replaced under the call, which goes again one time under the same
+`Idempotency-Key`, a call marked once included. Nobody ends the session, a 401's kind, and the shell
+lands on `/sign-in` saying so; another account is the change above, and nothing more is sent. A check
+the relay could not answer is asked again on the schedule below and then returned as a lost
+connection; none is asked once a sign-out has begun; a call refused again is a failure by its status, the failed-screen
 state with the shell kept, never an empty screen.
 A 429, a lost connection and a 409 for a write still running are sent again after a Full Jitter wait
 drawn from up to half a second and doubled at each retry, at most four times, and are then returned
-as they stand. A token the relay could not be reached for, a refresh the network lost or a load it
-never answered, is asked for again on the same schedule and then returned as a lost connection. An
+as they stand. A load the relay never answered is asked for again on the same schedule and then returned as a lost connection. An
 attempt waits only as long as API Gateway can take to answer, `ANSWER_MS` as the relay's calls do,
 and one it does not answer is a lost connection. A keyed write goes under one `Idempotency-Key` for
 all its attempts, so an answer lost in transit finds the 200 the server stored. A `derivation-id` that differs from the build's is
@@ -2363,11 +2375,11 @@ and the next account's first answer overwrites it (*Persistence today*). The rep
 reads at once and they are the next account's. What it began for the account ends with it: a write
 still waiting its turn, an asset delete between its steps or an import between its parts sends
 nothing more, and an answer to any of its calls, a read's included, that comes after is returned as
-a 401's kind, so no tag, ops or file of the last account go out under the next one's token. Another tab's sign-out or sign-in reaches a page only when its own
-refresh meets the cookie, as a refusal or as the other account's pair; until then it shows what it
+a 401's kind, so no tag, ops or file of the last account go out under the next one's session. Another tab's sign-out or sign-in reaches a page only when the API refuses its next
+call, and the check after it names nobody or the other account; until then it shows what it
 last read. The queries are reset and not removed, since a removed query leaves the screens
 mounted over it on their last figures and a read in flight unsettled; a load the relay never answered says nothing of the account and clears nothing. A
-portfolio route asks the API only with a token, so signed out it sends nothing and shows no
+portfolio route asks the API only for a signed-in account, so signed out it sends nothing and shows no
 portfolio and no placeholder. A SIGN-OUT THAT LANDS ON `/sign-in` SAYS SO THERE, ONCE: the fact rides the navigation
 as router state, and the page replaces its own history entry the moment it arrives, a status line
 above the title that submit empties and holds. Through Cognito's logout the page arrives by a load
@@ -2378,7 +2390,7 @@ whole warning in plain text.
 **Why.** Nothing decided at token-issue time can revoke anything, at any lifetime, so authorization
 belongs to the API, read from that row on every request. A refresh token script can read outlives
 the page that stole it; one in an HttpOnly cookie, exchangeable only with a secret the browser never
-holds, leaves injected script the ID token, which opens nothing. It can still call the API from the
+holds, leaves injected script no token. It can still call the API from the
 page while the page is open, which no cookie prevents. The access token is kept off the
 page because nothing in Cognito narrows what its holder may do: `DeleteUser` evaluates no IAM, an
 API sign-in's token carries `aws.cognito.signin.user.admin` and no other scope, and the pool offers
@@ -2433,7 +2445,7 @@ login alone. · A post-confirmation trigger creating the row: AWS does not invok
 admin-created or a federated user, the two routes into the pool that matter. ·
 Cognito groups as the role: status and role are application state, decided and stored by the
 approval this system performs, so a group is a second place for them to live and the two can
-disagree; freshness is the lesser argument, a group riding on tokens that last an hour. · Letting an
+disagree; freshness is the lesser argument, a group riding on tokens that last a day. · Letting an
 open-registration sign-in approve its own earlier application: convenience, and a way to overturn a
 rejection by signing up again. · A public client, the app signing in with Cognito itself: `InitiateAuth` hands
 the refresh token to whoever calls it, and injected script could run a sign-in of its own. · A proxy
@@ -2478,7 +2490,11 @@ would leave the button standing. · Leaving through Cognito's logout only after 
 more cookie to remember one, and the relay guessing at a session only Cognito can see. ·
 `prompt` left out, or `login`, for a sign-in: without it a live Google session signs the last
 account straight back in; `login` asks for a fresh sign-in every time, which only a
-re-authentication wants. · The session confirmed by a refresh: it rotates the family, and with the
+re-authentication wants. · The account named in
+each sign-in's own answer, saving the check after it: two sources for who is signed in, and one that
+says so where the browser kept no cookie. · A check outside the lock, or one that holds it alone: the
+first signs a tab out during another's re-authentication, the second makes every tab's load wait its
+turn. · The session confirmed by a refresh: it rotates the family, and with the
 grace window a sign-out everywhere that then failed would leave the browser on a rotated-out token.
 · The sealed token's claims alone: they pass for a session a sign-out already ended. · Sign-out everywhere as an API route: this device's cookies are the
 relay's, and would wait on a second call. · `GlobalSignOut` with the user's own token: a Google

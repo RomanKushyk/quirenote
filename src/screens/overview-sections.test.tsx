@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { buildSeedBackup } from '@quirenote/core/seed';
 import type { Asset, Transaction } from '@quirenote/core/types';
 import { RouterProvider } from '../__fixtures__/router';
-import { fakeApi, ME_EMAIL, ME_USER_ID, type FakeApi } from '../__fixtures__/fake-api';
+import { fakeApi, type FakeApi } from '../__fixtures__/fake-api';
 import { en, uk } from '../i18n/messages';
 
 const SEED = buildSeedBackup('2026-07-28T12:00:00');
@@ -55,7 +55,6 @@ const { OverviewPlaceholder } = await import('./placeholders');
 
 beforeEach(async () => {
   api = fakeApi({}, { today: '2026-07-28' });
-  api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
   await session.respond({});
 });
 afterEach(() => {
@@ -128,7 +127,6 @@ it("the «Активи» rows fold by the card's width, as below md", async () =
     },
     { today: '2026-07-28' },
   );
-  api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
   const router = createMemoryRouter(routes, { initialEntries: ['/overview'] });
   render(
     <QueryClientProvider client={new QueryClient()}>

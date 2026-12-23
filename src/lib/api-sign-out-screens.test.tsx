@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // A session that ends reaches the screens that are mounted, not only the cache (*Auth model*): the
 // app's own client, session and fake of the API, with the screens that read through them. A figure
-// held on screen goes with the account's, and a read that was waiting for a token when the relay
-// said nobody is signed in does not leave its placeholder up for ever.
+// held on screen goes with the account's, and a read refused because the session is over does not leave
+// its placeholder up for ever.
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,27 +38,21 @@ const rowsOf = () => ({
   prices: SEED.prices,
 });
 const api = fakeApi(rowsOf(), { today: '2026-07-28' });
-// The relay answers for whichever account its cookie holds, which another tab's sign-in replaces.
-let account = 'account-a';
-const base64url = (text: string) =>
-  btoa(text).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
-const idToken = (sub: string) =>
-  `h.${base64url(JSON.stringify({ sub, email: `${sub}@example.com` }))}.s`;
+// The browser's session, which another tab replaces: the API takes no call that names another account
+// than its own, and none at all once it is over.
+const A = { sub: 'account-a', email: 'a@example.com', authAge: 0 };
+const B = { sub: 'account-b', email: 'b@example.com', authAge: 0 };
 vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-  const reply = await api.fetch(input, init);
   const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
-  if (!reply.ok || !/\/auth\/(refresh|respond)$/.test(pathname)) return reply;
-  return new Response(JSON.stringify({ idToken: idToken(account), expiresIn: 3600 }), {
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-  });
+  const names = new Headers(init?.headers).get('account-id');
+  if (!pathname.includes('/auth/') && (!api.signedIn || names !== api.account.sub)) {
+    return new Response(JSON.stringify({ error: 'not_authorized' }), {
+      status: 401,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+  return api.fetch(input, init);
 });
-// The session keeps the clock it finds when it is made, so the clock is set before it is: moving
-// `skew` on makes the pair it holds one that has gone stale, and a read then asks the relay for
-// another.
-let skew = 0;
-const realNow = Date.now.bind(Date);
-vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
 afterAll(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -80,8 +74,7 @@ beforeEach(async () => {
   api.version = 0;
   api.signedIn = true;
   api.seen.length = 0;
-  skew = 0;
-  account = 'account-a';
+  api.account = A;
   queryClient.clear();
   repo.forget();
   await session.respond({});
@@ -113,11 +106,8 @@ const wait = (ms: number) =>
 const status = () => screen.getByRole('status');
 
 describe('a session that ends under a screen', () => {
-  it('leaves no placeholder up when the relay refuses the token a waiting read asked for', async () => {
-    // The pair held has gone stale and the relay holds no cookie: the read waits for a refresh, and
-    // the answer is that nobody is signed in.
+  it('leaves no placeholder up when the read finds the session over', async () => {
     api.signedIn = false;
-    skew = 2 * 3_600_000;
     const { container } = render(<Screens />);
 
     await waitFor(() => expect(session.status()).toBe('signedOut'));
@@ -150,12 +140,11 @@ describe('a session that ends under a screen', () => {
     await screen.findByTestId('content');
     const held = Number(screen.getByTestId('capital').textContent);
 
-    // Another tab signs in as someone else, whose dataset is another, and the pair this tab holds
-    // has gone stale: its next read asks the relay, which answers for them.
-    account = 'account-b';
+    // Another tab signs in as someone else, whose dataset is another: this tab's next read names the
+    // account it shows, is refused, and one check says whose the browser is now.
+    api.account = B;
     api.rows = { ...rowsOf(), transactions: rowsOf().transactions.slice(0, 1) };
     api.version = 7;
-    skew = 2 * 3_600_000;
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: viewKey });
     });
@@ -167,5 +156,27 @@ describe('a session that ends under a screen', () => {
       expect(shown).not.toBe(held);
     });
     expect(session.accountChanges()).toBe(1);
+  });
+
+  // THE WRITE NAMES THE ACCOUNT ITS TAB SHOWS, so the other's dataset takes nothing from it.
+  it('writes nothing to the account another tab signed in as, and holds nothing of the first', async () => {
+    render(<Screens />);
+    await screen.findByTestId('content');
+    useDraft.getState().setDate('2026-07-27');
+    useDraft.getState().setQuote(SEED.assets[0].id, '68702,1');
+
+    api.account = B;
+    api.rows = { assets: [], transactions: [], prices: [] };
+    api.version = 7;
+    await act(async () => {
+      await expect(repo.clearAll()).rejects.toMatchObject({ signedOut: true });
+    });
+
+    expect(api.version).toBe(7);
+    expect(api.seen.filter((r) => r.method === 'POST')).toEqual([]);
+    expect(session.account()).toBe(B.sub);
+    expect(session.address()).toBe(B.email);
+    expect(useDraft.getState()).toMatchObject({ date: '', quotes: {} });
+    await waitFor(() => expect(Number(screen.getByTestId('capital').textContent)).toBe(0));
   });
 });

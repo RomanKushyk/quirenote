@@ -85,7 +85,7 @@ describe('back from Google, while the relay redeems the code', () => {
 describe('once the relay has answered', () => {
   it('lands on / signed in, the callback entry replaced', async () => {
     const router = mount();
-    await act(async () => answer({ kind: 'tokens', tokens: {} } as RelayAnswer));
+    await act(async () => answer({ kind: 'signedIn' }));
     expect(router.state.location.pathname).toBe('/');
     expect(router.state.historyAction).toBe('REPLACE');
   });
@@ -118,7 +118,7 @@ describe('a sign-in that set out from a shell route', () => {
 
   it('lands on the carried place, the callback entry replaced, and forgets it', async () => {
     const router = mount();
-    await act(async () => answer({ kind: 'tokens', tokens: {} } as RelayAnswer));
+    await act(async () => answer({ kind: 'signedIn' }));
     const { pathname, search, hash } = router.state.location;
     expect(`${pathname}${search}${hash}`).toBe('/yield?period=1y#chart');
     expect(router.state.historyAction).toBe('REPLACE');

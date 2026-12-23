@@ -136,7 +136,6 @@ beforeEach(async () => {
   api = fakeApi({}, { today: '2026-11-05' });
   api.role = 'super_admin';
   api.users = SEEDED();
-  api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
   await session.respond({});
   wide = true;
 });

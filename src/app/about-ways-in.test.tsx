@@ -7,7 +7,7 @@ import { createMemoryRouter } from 'react-router';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RouterProvider } from '../__fixtures__/router';
-import { fakeApi, ME_EMAIL, ME_USER_ID, type FakeApi } from '../__fixtures__/fake-api';
+import { fakeApi, ME_EMAIL, type FakeApi } from '../__fixtures__/fake-api';
 import { en, uk } from '../i18n/messages';
 import { LEGAL_LINKS } from './legal-links';
 import { NAV_TRIGGER_ID, SIDEBAR_COLLAPSE_ID } from './nav-ids';
@@ -61,7 +61,6 @@ const LINE = ['/about', '/privacy', '/terms'];
 
 beforeEach(async () => {
   api = fakeApi({}, { today: '2026-07-28' });
-  api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
   await session.respond({});
 });
 afterEach(() => {

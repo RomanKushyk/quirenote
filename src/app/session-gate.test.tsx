@@ -13,7 +13,7 @@ import { buildSeedBackup } from '@quirenote/core/seed';
 import type { Asset, Transaction } from '@quirenote/core/types';
 
 import { RouterProvider } from '../__fixtures__/router';
-import { fakeApi, ME_EMAIL, ME_USER_ID, type FakeApi } from '../__fixtures__/fake-api';
+import { fakeApi, ME_EMAIL, type FakeApi } from '../__fixtures__/fake-api';
 import type { SignInDeps, SignInOutcome } from '../auth/sign-in';
 import { uk } from '../i18n/messages';
 import type { BotCheckProps } from '../screens/sign-in/BotCheck';
@@ -44,7 +44,7 @@ vi.mock('../auth/sign-in', () => ({
 vi.mock('../screens/sign-in/useSelfXssWarning', () => ({ useSelfXssWarning: () => {} }));
 
 let api: FakeApi;
-/** The relay unreachable: every refresh is lost on the network. */
+/** The relay unreachable: every check is lost on the network. */
 let unreachable = false;
 vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
   const url = input instanceof Request ? input.url : String(input);
@@ -77,10 +77,6 @@ vi.stubGlobal(
       disconnect() {}
     },
 );
-// The session keeps the clock it finds when it is made: `skew` ages the pair it holds.
-let skew = 0;
-const realNow = Date.now.bind(Date);
-vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
 afterAll(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -152,9 +148,7 @@ const settled = () => act(() => new Promise((settle) => setTimeout(settle, 200))
 
 beforeEach(() => {
   api = fakeApi({}, { today: '2026-07-28' });
-  api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
   unreachable = false;
-  skew = 0;
   hold.props = undefined;
   hold.password.offerPasskey = false;
   kept.clear();
@@ -208,7 +202,7 @@ describe('a shell route opened signed out', { timeout: 60_000 }, () => {
     const held = new Promise<void>((land) => (answer = land));
     const reach = api.fetch;
     api.fetch = async (input, init) => {
-      if (String(input instanceof Request ? input.url : input).includes('/auth/refresh'))
+      if (String(input instanceof Request ? input.url : input).includes('/auth/session'))
         await held;
       return reach(input, init);
     };
@@ -220,15 +214,79 @@ describe('a shell route opened signed out', { timeout: 60_000 }, () => {
   });
 });
 
+// ONE CHECK SAYS WHO IS SIGNED IN, and nothing asks again while the API takes the session.
+describe('a load', { timeout: 60_000 }, () => {
+  it('with a live session opens signed in after one check, the routes after it asking none', async () => {
+    const { routes, session } = await load();
+    const router = open(routes, '/yield');
+    await waitFor(() => expect(document.getElementById('app-sidebar')).not.toBeNull());
+    await waitFor(() => expect(api.seen.some((r) => r.path === '/view')).toBe(true));
+    await act(async () => void (await router.navigate('/overview')));
+    await settled();
+    expect(session.status()).toBe('signedIn');
+    expect(api.sessionChecks).toBe(1);
+  });
+
+  it('with none opens /sign-in after one check, and sends no data request', async () => {
+    const { routes } = await load();
+    api.signedIn = false;
+    const router = open(routes, '/yield');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'));
+    await settled();
+    expect(api.sessionChecks).toBe(1);
+    expect(api.seen).toEqual([]);
+  });
+
+  // The reads' own retries come first, each asking again.
+  it('whose check cannot be answered shows the failed screen, the shell kept', async () => {
+    const { routes } = await load();
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    unreachable = true;
+    const router = open(routes, '/balances');
+    await waitFor(() =>
+      expect(document.querySelector('main')?.textContent).toContain(uk.boundary.failed.title),
+    );
+    random.mockRestore();
+    expect(document.getElementById('app-sidebar')).not.toBeNull();
+    expect(router.state.location.pathname).toBe('/balances');
+    expect(api.seen).toEqual([]);
+  });
+});
+
 describe('a session that ends while the tab is open', { timeout: 60_000 }, () => {
+  it('moves the tab to /sign-in on its next call, the portfolio gone from its memory', async () => {
+    const { routes, session } = await load();
+    const { queryClient } = await import('../lib/api');
+    const { viewKey } = await import('../hooks/queries');
+    const router = open(routes, '/balances', queryClient);
+    await waitFor(() => expect(queryClient.getQueryData(viewKey)).toBeDefined());
+    await settled();
+    // Ended on the server, by another device's sign-out everywhere: the API refuses the session,
+    // and so does the relay.
+    api.signedIn = false;
+    const reach = api.fetch;
+    api.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url.includes('/auth/')
+        ? reach(input, init)
+        : new Response(JSON.stringify({ error: 'not_authorized' }), { status: 401 });
+    };
+    await act(async () => void (await queryClient.invalidateQueries({ queryKey: viewKey })));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'));
+    expect(session.ended()).toBe(true);
+    const held = queryClient.getQueryCache().getAll();
+    expect(held.filter((q) => q.state.data !== undefined)).toEqual([]);
+    await settled();
+    expect(screen.queryByText(ENDED)).not.toBeNull();
+  });
+
   it('moves the tab to /sign-in, saying the session ended, the place carried', async () => {
     const { routes, session } = await load();
     const router = open(routes, '/yield?period=1y#chart');
     await waitFor(() => expect(document.getElementById('app-sidebar')).not.toBeNull());
-    // The relay refuses the next refresh: the cookie gone, as a sign-out in another tab leaves it.
+    // Nobody is signed in any more: the cookie gone, as a sign-out in another tab leaves it.
     api.signedIn = false;
-    skew = 3_600_000;
-    await act(async () => void (await session.getIdToken()));
+    await act(async () => void (await session.check()));
     await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'));
     expect(router.state.historyAction).toBe('REPLACE');
     await settled();
@@ -253,10 +311,9 @@ describe('a session that ends under unsaved work', { timeout: 60_000 }, () => {
     const router = open(routes, path, queryClient);
     fireEvent.click(await screen.findByRole('button', { name: uk.edit.edit }));
     await edit();
-    // The relay refuses the next refresh: the cookie gone, as a sign-out in another tab leaves it.
+    // Nobody is signed in any more: the cookie gone, as a sign-out in another tab leaves it.
     api.signedIn = false;
-    skew = 3_600_000;
-    await act(async () => void (await session.getIdToken()));
+    await act(async () => void (await session.check()));
     await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'));
     await settled();
     return router;
@@ -344,7 +401,6 @@ describe('a session that ends with unsaved quotes', { timeout: 60_000 }, () => {
 
   async function openQuotes() {
     api = fakeApi({}, { today: '2026-07-25' });
-    api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
     const { routes, session } = await load();
     const { queryClient } = await import('../lib/api');
     const { useDraft } = await import('../state/draft');
@@ -361,12 +417,11 @@ describe('a session that ends with unsaved quotes', { timeout: 60_000 }, () => {
 
   async function end(
     router: ReturnType<typeof createMemoryRouter>,
-    session: { getIdToken(): Promise<unknown> },
+    session: { check(): Promise<unknown> },
   ) {
-    // The relay refuses the next refresh: the cookie gone, as a sign-out in another tab leaves it.
+    // Nobody is signed in any more: the cookie gone, as a sign-out in another tab leaves it.
     api.signedIn = false;
-    skew = 3_600_000;
-    await act(async () => void (await session.getIdToken()));
+    await act(async () => void (await session.check()));
     await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'));
     await settled();
   }
@@ -539,7 +594,6 @@ describe('a session that ends with unsaved quotes', { timeout: 60_000 }, () => {
     cleanup();
     // The next load is a later day, so the kept draft's day is read, and that read is held.
     api = fakeApi({}, { today: '2026-07-28' });
-    api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
     api.rows = structuredClone({
       assets: SEED.assets as Asset[],
       transactions: SEED.transactions as Transaction[],
@@ -614,25 +668,24 @@ describe('a session that ends with unsaved quotes', { timeout: 60_000 }, () => {
   });
 });
 
-// A TOKEN THE API REFUSED WHILE THE RELAY STILL HONOURS THE SESSION: the clock jumped back, or a pair
-// was held past its expiry. One renewal and one resend, never an empty `main`.
+// A SESSION THE API FOUND OVER WHILE THE RELAY SAYS IT IS LIVE: another tab's re-authentication replaced
+// it as the call went out. One check and one resend, never an empty `main`.
 describe('a 401 from the API while the relay honours the session', { timeout: 60_000 }, () => {
-  /** The API refuses the pair the load's refresh gave, on every route; each refresh after it
-   *  gives another pair, or none once `relayEnds`. `meRefusesAll` refuses every pair at `GET /me`. */
-  function refuseLoadPair({ relayEnds = false, meRefusesAll = false } = {}) {
-    const stale = `Bearer h.${Buffer.from(JSON.stringify(api.claims)).toString('base64url')}.s`;
+  /** The API refuses every data call until the check after the load's own. From then it serves
+   *  them, or the relay says nobody is signed in once `relayEnds`; `GET /me` is refused for good
+   *  under `meRefusesAll`. */
+  function refuseUntilChecked({ relayEnds = false, meRefusesAll = false } = {}) {
     const reach = api.fetch;
+    let checks = 0;
     api.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
       if (url.pathname.startsWith('/relay/auth/')) {
-        const response = await reach(input, init);
-        api.claims = { ...api.claims, renewed: 1 };
-        if (relayEnds) api.signedIn = false;
-        return response;
+        if (url.pathname === '/relay/auth/session') checks += 1;
+        if (relayEnds && checks > 1) api.signedIn = false;
+        return reach(input, init);
       }
-      const bearer = new Headers(init?.headers).get('authorization');
-      if (bearer === stale || (meRefusesAll && url.pathname === '/relay/me')) {
-        return new Response(JSON.stringify({ message: 'Unauthorized' }), {
+      if (checks < 2 || (meRefusesAll && url.pathname === '/relay/me')) {
+        return new Response(JSON.stringify({ error: 'not_authorized' }), {
           status: 401,
           headers: { 'content-type': 'application/json' },
         });
@@ -642,18 +695,18 @@ describe('a 401 from the API while the relay honours the session', { timeout: 60
   }
   const main = () => document.querySelector('main');
 
-  it('shows the screen once the renewed pair is sent again', async () => {
+  it('shows the screen once the check has settled it and the call is sent again', async () => {
     const { routes } = await load();
-    refuseLoadPair();
+    refuseUntilChecked();
     // A screen behind the view, which a read taken as signed out leaves empty.
     open(routes, '/balances');
     await waitFor(() => expect(main()?.textContent).toContain(uk.screen.balances.subtitle));
     expect(document.getElementById('app-sidebar')).not.toBeNull();
   });
 
-  it('moves the tab to /sign-in, saying the session ended, when the relay refuses the renewal', async () => {
+  it('moves the tab to /sign-in, saying the session ended, when the relay says it is over', async () => {
     const { routes, session } = await load();
-    refuseLoadPair({ relayEnds: true });
+    refuseUntilChecked({ relayEnds: true });
     const router = open(routes, '/yield?period=1y#chart');
     await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'));
     expect(router.state.historyAction).toBe('REPLACE');
@@ -663,9 +716,9 @@ describe('a 401 from the API while the relay honours the session', { timeout: 60
     expect(router.state.location.state).toMatchObject({ from: '/yield?period=1y#chart' });
   });
 
-  it('shows the failed screen with the shell kept when the renewed pair is refused too', async () => {
+  it('shows the failed screen with the shell kept when the call is refused again', async () => {
     const { routes } = await load();
-    refuseLoadPair({ meRefusesAll: true });
+    refuseUntilChecked({ meRefusesAll: true });
     const router = open(routes, '/balances');
     await waitFor(() => expect(main()?.textContent).toContain(uk.boundary.failed.title));
     expect(document.getElementById('app-sidebar')).not.toBeNull();
@@ -736,10 +789,14 @@ describe('a sign-in from that /sign-in', { timeout: 60_000 }, () => {
 });
 
 describe('no redirect', { timeout: 60_000 }, () => {
-  // The shell asks once per load and once per route; a read's own retries, on a random backoff, are
-  // the transport's, so the asks are counted at `restore`, not on the network.
+  // The shell asks once per load and once per route. A read asks as well, and again on each of its
+  // retries, so the reads are held here and what is counted at `restore` is the shell's alone.
   it('while the relay is unreachable: the shell stays, asked once until the next route', async () => {
     const { routes, session } = await load();
+    const { repo } = await import('../lib/api');
+    for (const read of ['readView', 'readMe'] as const) {
+      vi.spyOn(repo, read).mockReturnValue(new Promise<never>(() => {}));
+    }
     const asks = vi.spyOn(session, 'restore');
     unreachable = true;
     const router = open(routes, '/yield');

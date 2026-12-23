@@ -23,15 +23,18 @@ export const hasAuthEnvironment = environment !== undefined;
 
 // Only an insecure context lacks Web Locks, and no environment is keyed to one, so every call there
 // is refused before it is sent: no cookie is written, and there is nothing for a lock to order.
-const unlocked = { request: (_: string, call: () => unknown) => call() } as unknown as LockManager;
+const unlocked = {
+  request: (...asked: unknown[]) => (asked.at(-1) as () => unknown)(),
+} as unknown as LockManager;
 
-/** This tab's session, tokens in memory only; the portfolio shell and `/sign-in` restore it. */
+/** This tab's session, which holds no token (*Auth model*); the portfolio shell and `/sign-in` restore it. */
 export const session = createSession({ relay, locks: navigator.locks ?? unlocked });
 
 /** The account's own passkeys, through the relay, which holds the access token they take. */
 export const passkeyDeps: PasskeyDeps = {
   relay,
-  account: () => session.getAccount(),
+  account: () => session.account(),
+  check: () => session.check(),
   register: (optionsJSON) => startRegistration({ optionsJSON }),
 };
 
@@ -64,7 +67,7 @@ export function useSessionSigningOut() {
   return useSyncExternalStore(session.subscribe, session.signingOut);
 }
 
-/** Whether Google is on, once a refresh has said; until then the card shows the form alone. */
+/** Whether Google is on, once a check has said; until then the card shows the form alone. */
 export function useGoogle() {
   return useSyncExternalStore(session.subscribe, session.google);
 }

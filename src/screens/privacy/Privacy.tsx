@@ -8,7 +8,7 @@ import { DRAFT_KEY, SETTINGS_KEY } from '../../lib/storage-keys';
 import { LegalDocument } from '../legal/LegalDocument';
 
 /** The day the notice's text last changed; it reads at the top (*Legal documents*). */
-const UPDATED = '2026-12-22';
+const UPDATED = '2026-12-23';
 
 type Rows = Dict['privacy']['sections']['cookies']['rows'];
 

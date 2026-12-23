@@ -115,7 +115,7 @@ export function completeGoogle(
   if (params.has('error') || !code || !state) return Promise.resolve(false);
   let done = completing.get(code);
   if (done === undefined) {
-    done = session.complete({ code, state }).then((answer) => answer.kind === 'tokens');
+    done = session.complete({ code, state }).then((answer) => answer.kind === 'signedIn');
     completing.set(code, done);
   }
   return done;

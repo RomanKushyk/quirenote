@@ -326,7 +326,7 @@ export function Reauthentication({
     setExpired(0);
     const current = begin();
     setBound(true);
-    const sub = await session.getAccount();
+    const sub = session.account();
     const begun = sub === undefined ? ({ refused: 'failed' } as const) : await startGoogle(sub);
     if (!current()) return setBound(false);
     if ('url' in begun) {

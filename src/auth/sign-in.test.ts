@@ -1,5 +1,5 @@
 import { createStore } from 'zustand/vanilla';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SETTINGS_DEFAULTS, type AccountSettings } from '@quirenote/core/settings';
 import { createRepository } from '../lib/repository';
@@ -16,17 +16,19 @@ import {
 import { type Locks, createSession } from './session';
 import { type SignInDeps, setNewPassword, signInWithAddress, signInWithPassword } from './sign-in';
 
+afterEach(() => void vi.restoreAllMocks());
+
 const EMAIL = 'someone@example.com';
 /** The widget's token, which every start carries. */
 const TOKEN = 'the-turnstile-token';
 const PASSWORD = 'Correct-Horse-9!';
 const v = vectors[0]!;
 
-/** Its payload names the account, which every data call carries. */
-const ID_TOKEN = `h.${btoa('{"sub":"u1"}')}.s`;
-const TOKENS: RelayAnswer = {
-  kind: 'tokens',
-  tokens: { idToken: ID_TOKEN, expiresIn: 3600 },
+/** A completed sign-in, then the session's answer, which names the account every data call carries. */
+const SIGNED_IN: RelayAnswer = { kind: 'signedIn' };
+const WHO: RelayAnswer = {
+  kind: 'session',
+  account: { sub: 'u1', email: EMAIL, authAge: 0 },
 };
 const challenge = (name: string, parameters: Record<string, string> = {}, available?: string[]) =>
   ({
@@ -65,7 +67,11 @@ const PASSKEY = challenge(
 function heldLocks() {
   let held = false;
   const locks = {
-    request: async (_: string, callback: () => Promise<unknown>) => {
+    request: async (
+      _: string,
+      ...rest: [() => Promise<unknown>] | [unknown, () => Promise<unknown>]
+    ) => {
+      const callback = rest.at(-1) as () => Promise<unknown>;
       held = true;
       try {
         return await callback();
@@ -87,7 +93,7 @@ function world(
   const calls: { route: RelayRoute; body: unknown; locked: boolean }[] = [];
   const relay: RelayCall = async (route, body) => {
     calls.push({ route, body, locked: held() });
-    return answers[route]?.shift() ?? refused('failed');
+    return answers[route]?.shift() ?? (route === 'session' ? WHO : refused('failed'));
   };
   const deps: SignInDeps = {
     relay,
@@ -180,7 +186,7 @@ describe('the passkey step', () => {
       });
       return { id: 'credential' };
     });
-    const { deps, calls } = world({ start: [PASSKEY], respond: [TOKENS] }, authenticate);
+    const { deps, calls } = world({ start: [PASSKEY], respond: [SIGNED_IN] }, authenticate);
 
     const onPasskey = vi.fn(() => void order.push('step'));
     const outcome = await signInWithAddress(EMAIL, TOKEN, deps, onPasskey);
@@ -194,7 +200,8 @@ describe('the passkey step', () => {
     expect(outcome).toEqual({ kind: 'signedIn', offerPasskey: false });
     expect(deps.hasPasskey).not.toHaveBeenCalled();
     expect(order).toEqual(['step', 'sheet']);
-    expect(calls.map((c) => c.route)).toEqual(['start', 'respond']);
+    // The sign-in is followed by the session's answer, which says who it is.
+    expect(calls.map((c) => c.route)).toEqual(['start', 'respond', 'session']);
     expect(calls[1]?.body).toEqual({
       challenge: 'WEB_AUTHN',
       session: 'session-WEB_AUTHN',
@@ -237,7 +244,7 @@ describe('the passkey step', () => {
       USERNAME: v.userId,
       CREDENTIAL_REQUEST_OPTIONS: '{"challenge":"abc"}',
     });
-    const { deps, calls } = world({ start: [named], respond: [TOKENS] });
+    const { deps, calls } = world({ start: [named], respond: [SIGNED_IN] });
     await signInWithAddress(EMAIL, TOKEN, deps, vi.fn());
     expect((calls[1]?.body as { responses: { USERNAME: string } }).responses.USERNAME).toBe(
       v.userId,
@@ -266,7 +273,7 @@ describe('the passkey step', () => {
 
 describe('the password step', () => {
   it('starts afresh over SRP and answers the verifier as USER_ID_FOR_SRP', async () => {
-    const { deps, calls } = world({ start: [VERIFIER], respond: [TOKENS] });
+    const { deps, calls } = world({ start: [VERIFIER], respond: [SIGNED_IN] });
 
     expect(await signInWithPassword(EMAIL, PASSWORD, TOKEN, deps)).toEqual({
       kind: 'signedIn',
@@ -292,28 +299,27 @@ describe('the password step', () => {
     });
   });
 
-  it('runs only the calls that write the cookies inside the lock', async () => {
-    const { deps, calls } = world({ start: [VERIFIER], respond: [TOKENS] });
+  // The session's answer follows the sign-in in the same hold, so no other tab's check runs between.
+  it('runs only the calls that write the cookies, and the session read after them, inside the lock', async () => {
+    const { deps, calls } = world({ start: [VERIFIER], respond: [SIGNED_IN] });
     await signInWithPassword(EMAIL, PASSWORD, TOKEN, deps);
     expect(calls.map(({ route, locked }) => [route, locked])).toEqual([
       ['start', false],
       ['respond', true],
+      ['session', true],
     ]);
   });
 
   it('never sends the password, in any encoding, in any part of any request', async () => {
     const sent: string[] = [];
-    const answers = [VERIFIER, TOKENS];
+    const bodies = [
+      VERIFIER.kind === 'challenge' ? VERIFIER.challenge : {},
+      {},
+      WHO.kind === 'session' ? WHO.account : {},
+    ];
     const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       sent.push(JSON.stringify([String(url), init]));
-      const answer = answers.shift();
-      const body =
-        answer?.kind === 'challenge'
-          ? answer.challenge
-          : answer?.kind === 'tokens'
-            ? answer.tokens
-            : {};
-      return new Response(JSON.stringify(body), { status: 200 });
+      return new Response(JSON.stringify(bodies.shift() ?? {}), { status: 200 });
     });
     const relay = createRelay({ base: 'https://api.test', fetch });
     const { locks } = heldLocks();
@@ -340,7 +346,7 @@ describe('the password step', () => {
       base64,
       base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
     ];
-    expect(sent).toHaveLength(2);
+    expect(sent).toHaveLength(3);
     for (const request of sent) for (const form of forms) expect(request).not.toContain(form);
   });
 
@@ -415,7 +421,7 @@ describe('the password step', () => {
 
   // Amplify UI's Authenticator asks the same after a sign-in: `listWebAuthnCredentials`, and a
   // prompt only when it is empty.
-  it('offers a passkey only when Cognito lists none, asked once the tokens have landed', async () => {
+  it('offers a passkey only when Cognito lists none, asked once the session has landed', async () => {
     for (const [listed, offerPasskey] of [
       [false, true],
       [true, false],
@@ -425,7 +431,7 @@ describe('the password step', () => {
         expect(deps.session.status()).toBe('signedIn');
         return listed;
       });
-      const { deps } = world({ start: [VERIFIER], respond: [TOKENS] }, undefined, hasPasskey);
+      const { deps } = world({ start: [VERIFIER], respond: [SIGNED_IN] }, undefined, hasPasskey);
       expect(await signInWithPassword(EMAIL, PASSWORD, TOKEN, deps)).toEqual({
         kind: 'signedIn',
         offerPasskey,
@@ -454,7 +460,7 @@ describe('the password step', () => {
         return setting === 'on';
       });
       const { deps } = world(
-        { start: [VERIFIER], respond: [TOKENS] },
+        { start: [VERIFIER], respond: [SIGNED_IN] },
         undefined,
         vi.fn(async () => listed),
         takesPasskeyOffer,
@@ -468,8 +474,8 @@ describe('the password step', () => {
     },
   );
 
-  // The read needs the access token the answer sealed, and it runs beside the list, not after it.
-  it('asks for the setting once the tokens have landed, beside the list and not after it', async () => {
+  // The read goes under the session the answer opened, and it runs beside the list, not after it.
+  it('asks for the setting once the session has landed, beside the list and not after it', async () => {
     let list!: (listed: boolean) => void;
     const hasPasskey = vi.fn(() => new Promise<boolean>((resolve) => (list = resolve)));
     const statuses: string[] = [];
@@ -478,7 +484,7 @@ describe('the password step', () => {
       return true;
     });
     const { deps } = world(
-      { start: [VERIFIER], respond: [TOKENS] },
+      { start: [VERIFIER], respond: [SIGNED_IN] },
       undefined,
       hasPasskey,
       takesPasskeyOffer,
@@ -498,7 +504,7 @@ describe('the password step', () => {
     let answer!: (on: boolean) => void;
     const takesPasskeyOffer = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
     const { deps } = world(
-      { start: [VERIFIER], respond: [TOKENS] },
+      { start: [VERIFIER], respond: [SIGNED_IN] },
       undefined,
       vi.fn(async () => false),
       takesPasskeyOffer,
@@ -521,7 +527,7 @@ describe('the password step', () => {
     async (listed) => {
       const takesPasskeyOffer = vi.fn(() => new Promise<boolean>(() => {}));
       const { deps } = world(
-        { start: [VERIFIER], respond: [TOKENS] },
+        { start: [VERIFIER], respond: [SIGNED_IN] },
         undefined,
         vi.fn(async () => listed),
         takesPasskeyOffer,
@@ -549,7 +555,7 @@ describe('the password step', () => {
           return new Promise<boolean>((_, reject) => (fail = reject));
         };
         const { deps } = world(
-          { start: [VERIFIER], respond: [TOKENS] },
+          { start: [VERIFIER], respond: [SIGNED_IN] },
           undefined,
           vi.fn(async () => listed),
           takesPasskeyOffer,
@@ -571,7 +577,7 @@ describe('the password step', () => {
   // sign-in until a passkey exists or the setting is turned off.
   it('offers again on the next password sign-in of an account that still has none', async () => {
     const { deps } = world(
-      { start: [VERIFIER, VERIFIER], respond: [TOKENS, TOKENS] },
+      { start: [VERIFIER, VERIFIER], respond: [SIGNED_IN, SIGNED_IN] },
       undefined,
       vi.fn(async () => false),
     );
@@ -623,7 +629,7 @@ describe('the passkey offer, asked of the account', () => {
     listed: boolean | undefined,
   ) {
     const { deps } = world(
-      { start: [VERIFIER], respond: [TOKENS] },
+      { start: [VERIFIER], respond: [SIGNED_IN] },
       undefined,
       vi.fn(async () => listed),
     );
@@ -654,13 +660,15 @@ describe('the passkey offer, asked of the account', () => {
     };
   }
   const signIn = (deps: SignInDeps) => signInWithPassword(EMAIL, PASSWORD, TOKEN, deps);
-  /** One `GET /me`, and no other request, under the ID token the sign-in landed. */
+  /** One `GET /me`, and no other request, under the account the session named and no token. */
   const askedOnce = (fetch: ReturnType<typeof overTheApi>['fetch']) => {
     expect(fetch).toHaveBeenCalledOnce();
     const [url, init] = fetch.mock.calls[0]!;
     expect(String(url)).toBe('https://api.dev.quirenote.com/me');
     expect(init?.method).toBe('GET');
-    expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${ID_TOKEN}`);
+    const headers = new Headers(init?.headers);
+    expect(headers.has('authorization')).toBe(false);
+    expect(headers.get('account-id')).toBe('u1');
   };
 
   it('offers nothing to an account whose setting is off, though the device’s copy says on', async () => {
@@ -722,7 +730,7 @@ describe('the password step on a held session', () => {
   const SESSION = { session: 'session-SELECT_CHALLENGE', username: EMAIL };
 
   it('selects the password over SRP on the held session, then answers the verifier', async () => {
-    const { deps, calls } = world({ respond: [VERIFIER, TOKENS] });
+    const { deps, calls } = world({ respond: [VERIFIER, SIGNED_IN] });
 
     expect(await signInWithPassword(EMAIL, PASSWORD, SESSION, deps)).toEqual({
       kind: 'signedIn',
@@ -732,6 +740,7 @@ describe('the password step on a held session', () => {
     expect(calls.map(({ route, locked }) => [route, locked])).toEqual([
       ['respond', true],
       ['respond', true],
+      ['session', true],
     ]);
     const [select, verify] = calls;
     expect(select?.body).toEqual({
@@ -804,14 +813,17 @@ describe('the first sign-in', () => {
   // THE PASSWORD STEP'S CHALLENGE, answered as it stands: no start, so no token is spent, and a
   // refused answer leaves the session usable for the next.
   it('answers the held NEW_PASSWORD_REQUIRED, starting nothing', async () => {
-    const { deps, calls } = world({ respond: [TOKENS] });
+    const { deps, calls } = world({ respond: [SIGNED_IN] });
 
     expect(await setNewPassword(HELD, CHOSEN, deps)).toEqual({
       kind: 'signedIn',
       offerPasskey: true,
     });
 
-    expect(calls.map(({ route, locked }) => [route, locked])).toEqual([['respond', true]]);
+    expect(calls.map(({ route, locked }) => [route, locked])).toEqual([
+      ['respond', true],
+      ['session', true],
+    ]);
     expect(calls[0]?.body).toEqual({
       challenge: 'NEW_PASSWORD_REQUIRED',
       session: HELD.session,
@@ -835,8 +847,108 @@ describe('the first sign-in', () => {
     ['invalid', 'failed'],
     ['failed', 'failed'],
   ] as const)('reads a %s answer to the new password as %s', async (reason, expected) => {
-    const { deps } = world({ respond: [refused(reason)] });
+    const { deps } = world({ respond: [refused(reason)], session: [refused('notAuthorized')] });
     expect(await setNewPassword(HELD, CHOSEN, deps)).toEqual({ kind: 'refused', reason: expected });
-    expect(deps.session.status()).toBe('unknown');
+    expect(deps.session.status()).not.toBe('signedIn');
   });
+
+  // A SPENT CHALLENGE IS ANSWERED AS AN EXPIRED ONE. When it was this page's own press that spent it,
+  // its answer or every check after it lost, the password is set and the temporary one is dead.
+  const AS = (sub: string): RelayAnswer => ({
+    kind: 'session',
+    account: { sub, email: EMAIL, authAge: 0 },
+  });
+
+  it('is signed in on a second press, when the first set the password and its checks were lost', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const lost = Array.from({ length: 5 }, () => refused('offline'));
+    const { deps, calls } = world({
+      respond: [SIGNED_IN, refused('notAuthorized')],
+      session: [...lost, AS(v.userId)],
+    });
+    expect(await setNewPassword(HELD, CHOSEN, deps)).toEqual({
+      kind: 'refused',
+      reason: 'offline',
+    });
+
+    expect(await setNewPassword(HELD, CHOSEN, deps)).toEqual({
+      kind: 'signedIn',
+      offerPasskey: true,
+    });
+    expect(calls.slice(-2).map(({ route }) => route)).toEqual(['respond', 'session']);
+    expect(deps.session.account()).toBe(v.userId);
+  });
+
+  it('has expired when the session is another account’s, or cannot be asked', async () => {
+    for (const session of [AS('someone-else'), refused('offline')]) {
+      const { deps } = world({ respond: [refused('notAuthorized')], session: [session] });
+      expect(await setNewPassword(HELD, CHOSEN, deps)).toEqual({
+        kind: 'refused',
+        reason: 'expired',
+      });
+    }
+  });
+});
+
+// THE SESSION'S ANSWER CLOSES EVERY SIGN-IN, and a refusal there is no refusal of what the user typed:
+// a 401 is not a wrong password, nor a spent step, so none of the screens' sentences for those may
+// say it.
+describe('a sign-in the session does not confirm', () => {
+  const HELD = { session: 'session-NEW_PASSWORD_REQUIRED', userId: v.userId };
+  const SESSION_HELD = { session: 'session-SELECT_CHALLENGE', username: EMAIL };
+  const ENDED = refused('notAuthorized');
+
+  /** Each way in, with the answer the session gives after it. */
+  const ways: [
+    string,
+    (session: RelayAnswer[]) => Promise<{ outcome: unknown; deps: SignInDeps }>,
+  ][] = [
+    [
+      'a password',
+      async (session) => {
+        const { deps } = world({ start: [VERIFIER], respond: [SIGNED_IN], session });
+        return { outcome: await signInWithPassword(EMAIL, PASSWORD, TOKEN, deps), deps };
+      },
+    ],
+    [
+      'a password on the held session',
+      async (session) => {
+        const { deps } = world({ respond: [VERIFIER, SIGNED_IN], session });
+        return { outcome: await signInWithPassword(EMAIL, PASSWORD, SESSION_HELD, deps), deps };
+      },
+    ],
+    [
+      'a passkey',
+      async (session) => {
+        const { deps } = world({ start: [PASSKEY], respond: [SIGNED_IN], session });
+        return { outcome: await signInWithAddress(EMAIL, TOKEN, deps, vi.fn()), deps };
+      },
+    ],
+    [
+      'a new password',
+      async (session) => {
+        const { deps } = world({ respond: [SIGNED_IN], session });
+        return { outcome: await setNewPassword(HELD, 'My-Own-Pass-8!', deps), deps };
+      },
+    ],
+  ];
+
+  it.each(ways)('reads a session that says no after %s as a failure', async (_, signIn) => {
+    const { outcome, deps } = await signIn([ENDED]);
+    expect(outcome).toEqual({ kind: 'refused', reason: 'failed' });
+    expect(deps.session.status()).toBe('signedOut');
+    expect(deps.hasPasskey).not.toHaveBeenCalled();
+    expect(deps.takesPasskeyOffer).not.toHaveBeenCalled();
+  });
+
+  it.each(ways)(
+    'reads a session that could not be asked after %s as offline',
+    async (_, signIn) => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      const { outcome, deps } = await signIn(Array.from({ length: 5 }, () => refused('offline')));
+      expect(outcome).toEqual({ kind: 'refused', reason: 'offline' });
+      expect(deps.session.status()).not.toBe('signedIn');
+      expect(deps.hasPasskey).not.toHaveBeenCalled();
+    },
+  );
 });

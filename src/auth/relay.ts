@@ -1,7 +1,7 @@
 export type RelayRoute =
   | 'start'
   | 'respond'
-  | 'refresh'
+  | 'session'
   | 'sign-out'
   | 'sign-out/global'
   | 'google/begin'
@@ -10,12 +10,12 @@ export type RelayRoute =
   | 'passkey/start'
   | 'passkey/complete';
 
-/** THE ID TOKEN ALONE: the relay keeps the access token, which also authorizes `DeleteUser`, and
- *  makes the passkey calls with it (*Auth model*). */
-export interface Tokens {
-  idToken: string;
-  /** Seconds. */
-  expiresIn: number;
+/** Who the relay says is signed in. */
+export interface SignedInAs {
+  sub: string;
+  email: string;
+  /** Whole seconds since the sign-in, by the server's clock. */
+  authAge: number;
 }
 
 export interface Challenge {
@@ -41,12 +41,14 @@ export type Refusal =
   | 'offline'
   | 'failed';
 
-/** `google` is a refresh's word on whether Google is on; `logout`, Cognito's logout endpoint, which
- *  a sign-out names while it is, and so does a sign-out everywhere that finds this browser's session
- *  already over. The passkey calls answer the account's passkeys, the OS dialog's options, and a
+/** `signedIn` is a sign-in done, which says nothing of whose: the session check does. `google` is that
+ *  check's word on whether Google is on; `logout`, Cognito's logout endpoint, which a sign-out names
+ *  while it is, and so does a sign-out everywhere that finds this browser's session already over. The
+ *  passkey calls answer the account's passkeys, the OS dialog's options, and a
  *  registration done. */
 export type RelayAnswer =
-  | { kind: 'tokens'; tokens: Tokens; google?: boolean }
+  | { kind: 'signedIn' }
+  | { kind: 'session'; account: SignedInAs; google?: boolean }
   | { kind: 'challenge'; challenge: Challenge }
   | { kind: 'signedOut'; logout?: string }
   | { kind: 'authorize'; url: string }
@@ -99,6 +101,13 @@ const errorOf = async (response: Response): Promise<unknown> => {
 // held until one does.
 export const ANSWER_MS = 30_000;
 
+// Full jitter over a window that doubles, from the half second in which the API's two requests
+// per second refill one token (*Auth model*).
+export const RETRIES = 4;
+const BASE_MS = 500;
+export const backoff = (retry: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, Math.random() * BASE_MS * 2 ** retry));
+
 /** The flag where a body carries one as a boolean, and nothing otherwise. */
 function googleIn(body: unknown): { google?: boolean } {
   const google = (body as { google?: unknown } | null | undefined)?.google;
@@ -111,16 +120,20 @@ function logoutIn(body: unknown): { logout?: string } {
   return typeof logout === 'string' ? { logout } : {};
 }
 
-function read(body: unknown): RelayAnswer {
+/** The account whole, its three fields and no other, or a failure. */
+function readSession(b: Record<string, unknown>): RelayAnswer {
+  const { sub, email, authAge } = b;
+  if (typeof sub !== 'string' || sub === '') return { kind: 'refused', reason: 'failed' };
+  if (typeof email !== 'string' || typeof authAge !== 'number') {
+    return { kind: 'refused', reason: 'failed' };
+  }
+  return { kind: 'session', account: { sub, email, authAge }, ...googleIn(b) };
+}
+
+function read(route: RelayRoute, body: unknown): RelayAnswer {
   if (typeof body !== 'object' || body === null) return { kind: 'refused', reason: 'failed' };
   const b = body as Record<string, unknown>;
-  if (typeof b.idToken === 'string' && typeof b.expiresIn === 'number' && b.expiresIn > 0) {
-    return {
-      kind: 'tokens',
-      tokens: { idToken: b.idToken, expiresIn: b.expiresIn },
-      ...googleIn(b),
-    };
-  }
+  if (route === 'session') return readSession(b);
   if (
     typeof b.challenge === 'string' &&
     typeof b.session === 'string' &&
@@ -129,6 +142,8 @@ function read(body: unknown): RelayAnswer {
   ) {
     return { kind: 'challenge', challenge: b as unknown as Challenge };
   }
+  // Nothing of the body is copied: the tokens it may carry are not the page's.
+  if (route === 'respond' || route === 'google/complete') return { kind: 'signedIn' };
   if (b.status === 'signed_out') {
     return typeof b.logout === 'string'
       ? { kind: 'signedOut', logout: b.logout }
@@ -158,9 +173,9 @@ export function createRelay({
   fetch: typeof globalThis.fetch;
 }): RelayCall {
   return async (route, body) => {
-    // No relay here, so no refresh cookie either: a refresh is answered, everything else fails.
+    // No relay here, so nobody is signed in: the check is answered, everything else fails.
     if (base === undefined) {
-      return { kind: 'refused', reason: route === 'refresh' ? 'notAuthorized' : 'failed' };
+      return { kind: 'refused', reason: route === 'session' ? 'notAuthorized' : 'failed' };
     }
     const init: RequestInit =
       body === undefined
@@ -178,7 +193,7 @@ export function createRelay({
       if (response.status === 400) {
         return { kind: 'refused', reason: NAMED.get(await errorOf(response)) ?? 'invalid' };
       }
-      // A refresh's refusal is what a signed-out page reads whether Google is on from.
+      // The check's refusal is what a signed-out page reads whether Google is on from.
       if (response.status === 401) {
         const body: unknown = await response.json().catch(() => undefined);
         if ((body as { error?: unknown } | null | undefined)?.error === STALE) {
@@ -192,7 +207,7 @@ export function createRelay({
       if (response.status !== 200) {
         return { kind: 'refused', reason: REFUSED[response.status] ?? 'failed' };
       }
-      return read(await response.json().catch(() => undefined));
+      return read(route, await response.json().catch(() => undefined));
     } catch {
       return { kind: 'refused', reason: 'offline' };
     } finally {

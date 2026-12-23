@@ -39,14 +39,16 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
 const API = 'https://api.dev.quirenote.com';
-const TOKENS: RelayAnswer = {
-  kind: 'tokens',
-  tokens: { idToken: `h.${btoa('{"sub":"u1"}')}.s`, expiresIn: 3600 },
+const SESSION: RelayAnswer = {
+  kind: 'session',
+  account: { sub: 'u1', email: 'u1@example.com', authAge: 0 },
 };
-const noLocks = { request: (_: string, callback: () => unknown) => callback() } as unknown as Locks;
+const noLocks = {
+  request: (...args: unknown[]) => (args.at(-1) as () => unknown)(),
+} as unknown as Locks;
 
 async function transport(): Promise<Transport> {
-  const session = createSession({ relay: vi.fn<RelayCall>(async () => TOKENS), locks: noLocks });
+  const session = createSession({ relay: vi.fn<RelayCall>(async () => SESSION), locks: noLocks });
   await session.restore();
   return createTransport({
     hostname: 'dev.quirenote.com',

@@ -400,11 +400,12 @@ const holding = async (relay: (event: ApiEvent) => Promise<ApiResult>) => {
   if (access === undefined) throw new Error('the sign-in sealed no access token');
   return access;
 };
-/** A passkey call, naming the account its tab shows, with the cookies a browser holds. */
+/** A passkey call, naming the account its tab shows, with the cookies a browser holds: the live
+ *  session's among them, as a refresh carries it, unless the jar says otherwise. */
 const ASKED = { sub: ACCOUNT };
 const asking = (route: string, jar: Jar, body: unknown = ASKED): ApiEvent => ({
   ...post(route, body),
-  cookies: cookiesOf(jar),
+  cookies: cookiesOf(route.includes('/auth/passkey/') ? { session: BROWSER_SESSION, ...jar } : jar),
 });
 
 beforeEach(() => {
@@ -3592,17 +3593,100 @@ describe('a completed sign-in opens a session in the table', () => {
   });
 });
 
+// THE SEALED TOKEN OUTLIVES AN IDLE SESSION, so it opens nothing alone: a browser left past the limit
+// would otherwise still take a new passkey, a way in that outlasts the session.
+describe('a passkey call needs the live session of the account it names', () => {
+  let db: PGlite;
+  beforeEach(async () => {
+    db = await userDb();
+  });
+  const signedIn = async () => {
+    const store = storing(db);
+    const clock = { now: T0 };
+    const { idp, calls } = cognito();
+    const relay = environment(idp, () => clock.now, PASSES, store.open);
+    const res = await settingUpWith(() => relay(SIGN_IN));
+    const made = calls.length;
+    return {
+      store,
+      clock,
+      relay,
+      access: accessIn(res),
+      session: sessionIn(res),
+      asked: () => calls.slice(made).filter(({ op }) => /WebAuthn/.test(op)),
+    };
+  };
+  const refused = [401, '{"error":"not_authorized"}', undefined];
+
+  describe.each([
+    [PASSKEY_LIST_ROUTE, {}],
+    [PASSKEY_START_ROUTE, {}],
+    [PASSKEY_COMPLETE_ROUTE, { credential: CREDENTIAL }],
+  ] as const)('%s', (route, extra) => {
+    const body = { sub: ACCOUNT, ...extra };
+
+    it('is made under a live one, whose limits it does not move', async () => {
+      const { relay, access, session, clock, asked } = await signedIn();
+      const before = await tableOf(db);
+      clock.now = T0 + 2 * HOUR - 1;
+      const res = await relay(asking(route, { access, session }, body));
+      expect([res.statusCode, res.cookies]).toEqual([200, undefined]);
+      expect(asked()).toHaveLength(1);
+      expect(await tableOf(db)).toEqual(before);
+    });
+
+    it('is refused once the session has gone two hours unused, its token still good', async () => {
+      const { relay, access, session, clock, asked } = await signedIn();
+      clock.now = T0 + 2 * HOUR;
+      const res = await relay(asking(route, { access, session }, body));
+      expect([res.statusCode, res.body, res.cookies]).toEqual(refused);
+      expect(asked()).toEqual([]);
+    });
+
+    it('is refused with no session cookie, and with one whose row was ended', async () => {
+      const { relay, access, session, asked } = await signedIn();
+      const none = await relay(asking(route, { access, session: undefined }, body));
+      expect([none.statusCode, none.body, none.cookies]).toEqual(refused);
+      await db.query('DELETE FROM "session"');
+      const ended = await relay(asking(route, { access, session }, body));
+      expect([ended.statusCode, ended.body, ended.cookies]).toEqual(refused);
+      expect(asked()).toEqual([]);
+    });
+
+    it('is refused under another account’s session', async () => {
+      const { relay, access, asked } = await signedIn();
+      const other = await plant(db, '5a1b2c3d-0000-4000-8000-0000000000b2');
+      const res = await relay(asking(route, { access, session: other }, body));
+      expect([res.statusCode, res.body, res.cookies]).toEqual(refused);
+      expect(asked()).toEqual([]);
+    });
+
+    it('is a failure, logged, while the table cannot be read', async () => {
+      const { relay, access, session, store, asked } = await signedIn();
+      store.down = true;
+      const res = await relay(asking(route, { access, session }, body));
+      expect([res.statusCode, res.body, res.cookies]).toEqual([
+        500,
+        '{"error":"internal"}',
+        undefined,
+      ]);
+      expect(console.error).toHaveBeenCalled();
+      expect(asked()).toEqual([]);
+    });
+  });
+});
+
 describe('the session route answers the account of a live session', () => {
   let db: PGlite;
   beforeEach(async () => {
     db = await userDb();
   });
 
-  /** A relay over the table, its clock one the test moves. */
-  const over = () => {
+  /** A relay over the table, its clock one the test moves, over a client that offers `providers`. */
+  const over = (providers: string[] = WITH_GOOGLE, secrets: (string | Error)[] = [SECRET]) => {
     const store = storing(db);
     const clock = { now: T0 };
-    const { idp, calls } = cognito({}, [SECRET], WITH_GOOGLE);
+    const { idp, calls } = cognito({}, secrets, providers);
     const relay = environment(idp, () => clock.now, PASSES, store.open);
     return { store, clock, relay, calls };
   };
@@ -3614,7 +3698,7 @@ describe('the session route answers the account of a live session', () => {
   const signedIn = async (relay: Relay, kind: Kind = PASSKEY) =>
     sessionIn(await relay(kind.event()));
 
-  it('answers who signed in and when, writing nothing and setting no cookie', async () => {
+  it('answers who signed in and how long ago, writing nothing and setting no cookie', async () => {
     const { relay, calls } = over();
     const id = await signedIn(relay);
     const before = await tableOf(db);
@@ -3622,7 +3706,7 @@ describe('the session route answers the account of a live session', () => {
     const res = await relay(asked(id));
     expect([res.statusCode, bodyOf(res), res.headers['cache-control'], res.cookies]).toEqual([
       200,
-      { sub: ACCOUNT, email: EMAIL, authTime: AUTH_TIME, viaGoogle: false },
+      { sub: ACCOUNT, email: EMAIL, authAge: 0, viaGoogle: false, google: true },
       'no-store',
       undefined,
     ]);
@@ -3630,19 +3714,108 @@ describe('the session route answers the account of a live session', () => {
     expect(calls.filter((c) => c.op !== 'describeUserPoolClient')).toEqual([]);
   });
 
+  // THE AGE IS THE RELAY'S TO COUNT, from the sign-in to its own clock, so a browser's clock, which
+  // may be anywhere, never enters it. A part of a second counts as the whole of it.
+  it.each([
+    [0, 0],
+    [1, 1],
+    [999, 1],
+    [1_000, 1],
+    [1_001, 2],
+    [1_500, 2],
+    [90_000, 90],
+    [90_001, 91],
+    [2 * HOUR - 1, 7_200],
+  ])('counts the age %i ms after the sign-in as %i seconds', async (ms, seconds) => {
+    const { relay, clock } = over();
+    const id = await signedIn(relay);
+    clock.now = T0 + ms;
+    const body = bodyOf(await relay(asked(id)));
+    expect(body).toEqual(expect.objectContaining({ authAge: seconds }));
+    expect(Number.isInteger(body.authAge)).toBe(true);
+  });
+
+  it('counts the age of a sign-in a day old, whatever the idle limit says of the last use', async () => {
+    const { relay, clock } = over();
+    const id = await signedIn(relay);
+    await db.query('UPDATE "session" SET last_used_at = $1::timestamptz', [
+      new Date(T0 + 23 * HOUR).toISOString(),
+    ]);
+    clock.now = T0 + 24 * HOUR - 1;
+    expect(bodyOf(await relay(asked(id)))).toEqual(expect.objectContaining({ authAge: 86_400 }));
+  });
+
+  it('answers no sign-in time of its own, only the age', async () => {
+    const { relay } = over();
+    const body = bodyOf(await relay(asked(await signedIn(relay))));
+    expect(Object.keys(body).sort()).toEqual(['authAge', 'email', 'google', 'sub', 'viaGoogle']);
+  });
+
   it('says whether the sign-in came through Google', async () => {
     const { relay } = over();
     const res = await relay(asked(await signedIn(relay, GOOGLE)));
-    expect(bodyOf(res)).toEqual(expect.objectContaining({ sub: ACCOUNT, viaGoogle: true }));
+    expect(bodyOf(res)).toEqual(
+      expect.objectContaining({ sub: ACCOUNT, viaGoogle: true, google: true }),
+    );
   });
 
-  const refused = [401, NOT_AUTHORIZED, undefined];
+  // WHETHER GOOGLE IS ON is the client's, and not the sign-in's: a password session of a client that
+  // offers Google says so, and one of a client that does not, says not.
+  it.each([
+    ['offers Google', WITH_GOOGLE, true],
+    ['offers no Google', WITHOUT_GOOGLE, false],
+  ])('says whether the client %s', async (_, providers, google) => {
+    const { relay } = over(providers);
+    const res = await relay(asked(await signedIn(relay)));
+    expect(bodyOf(res)).toEqual(expect.objectContaining({ viaGoogle: false, google }));
+  });
+
+  it('says Google is off when the client cannot be read', async () => {
+    const { relay } = over(WITH_GOOGLE, [new Error('the pool cannot be read')]);
+    const res = await relay(asked(await plant(db, ACCOUNT)));
+    expect([res.statusCode, bodyOf(res)]).toEqual([
+      200,
+      { sub: ACCOUNT, email: EMAIL, authAge: 0, viaGoogle: false, google: false },
+    ]);
+  });
+
+  // EVERY REFUSAL SAYS WHETHER GOOGLE IS ON, as a refused refresh does, so the page that finds its
+  // session over words its sign-in the same, and no refusal sets or clears a cookie.
+  const refusedFor = (google: boolean) => [
+    401,
+    JSON.stringify({ error: 'not_authorized', google }),
+    undefined,
+  ];
+  const refused = refusedFor(true);
 
   it('answers 401 for a request with no session cookie, never opening the store', async () => {
     const { relay, store } = over();
     const res = await relay(asked());
     expect([res.statusCode, res.body, res.cookies]).toEqual(refused);
     expect(store.opened).toBe(0);
+  });
+
+  it.each(['no session cookie', 'an id the table does not hold', 'a session that was ended'])(
+    'answers that Google is off, for %s, of a client that offers none',
+    async (what) => {
+      const { relay } = over(WITHOUT_GOOGLE);
+      const id = await signedIn(relay);
+      if (what === 'a session that was ended') await db.query('DELETE FROM "session"');
+      const named =
+        what === 'no session cookie'
+          ? undefined
+          : what === 'a session that was ended'
+            ? id
+            : randomBytes(32).toString('base64url');
+      const res = await relay(asked(named));
+      expect([res.statusCode, res.body, res.cookies]).toEqual(refusedFor(false));
+    },
+  );
+
+  it('answers that Google is off when the client cannot be read', async () => {
+    const { relay } = over(WITH_GOOGLE, [new Error('the pool cannot be read')]);
+    const res = await relay(asked());
+    expect([res.statusCode, res.body, res.cookies]).toEqual(refusedFor(false));
   });
 
   it('answers 401 for an id the table does not hold', async () => {

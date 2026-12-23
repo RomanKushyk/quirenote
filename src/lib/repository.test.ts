@@ -36,14 +36,16 @@ import {
 import { createTransport } from './transport';
 
 const TODAY = '2026-07-28';
-const TOKENS: RelayAnswer = {
-  kind: 'tokens',
-  tokens: { idToken: `h.${btoa('{"sub":"u1"}')}.s`, expiresIn: 3600 },
+const SESSION: RelayAnswer = {
+  kind: 'session',
+  account: { sub: 'u1', email: 'u1@example.com', authAge: 0 },
 };
-const noLocks = { request: (_: string, callback: () => unknown) => callback() } as unknown as Locks;
+const noLocks = {
+  request: (...args: unknown[]) => (args.at(-1) as () => unknown)(),
+} as unknown as Locks;
 
 async function signedIn(): Promise<Session> {
-  const session = createSession({ relay: vi.fn<RelayCall>(async () => TOKENS), locks: noLocks });
+  const session = createSession({ relay: vi.fn<RelayCall>(async () => SESSION), locks: noLocks });
   await session.restore();
   return session;
 }

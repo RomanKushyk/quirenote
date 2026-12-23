@@ -1,84 +1,137 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { RelayAnswer, RelayCall, RelayRoute } from './relay';
+import { ANSWER_MS, type RelayAnswer, type RelayCall, type RelayRoute } from './relay';
 import { createSession, type Locks } from './session';
 
-const TOKENS = (id: string): RelayAnswer => ({
-  kind: 'tokens',
-  tokens: { idToken: `id.${id}`, expiresIn: 3600 },
+/** The relay's answer to a session check: who is signed in, how long ago, and whether Google is on. */
+const ME = (
+  sub: string,
+  {
+    email = `${sub}@example.com`,
+    authAge = 0,
+    google,
+  }: { email?: string; authAge?: number; google?: boolean } = {},
+): RelayAnswer => ({
+  kind: 'session',
+  account: { sub, email, authAge },
+  ...(google === undefined ? {} : { google }),
 });
-const REFUSED = (reason: 'notAuthorized' | 'failed' | 'offline'): RelayAnswer => ({
+const SIGNED_IN: RelayAnswer = { kind: 'signedIn' };
+const SIGNED_OUT: RelayAnswer = { kind: 'signedOut' };
+const REFUSED = (reason: 'notAuthorized' | 'failed' | 'offline' | 'throttled'): RelayAnswer => ({
   kind: 'refused',
   reason,
 });
-/** An ID token whose payload carries `claims`, base64url and unpadded as a JWT's is. */
-const jwt = (claims: object) => {
-  const bytes = new TextEncoder().encode(JSON.stringify(claims));
-  const payload = btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-  return `h.${payload}.s`;
-};
-const ID_TOKEN = (idToken: string): RelayAnswer => ({
-  kind: 'tokens',
-  tokens: { idToken, expiresIn: 3600 },
-});
 
-// ONE JAR EVERY TAB SHARES and families that rotate, fork in the grace window and end when revoked
-// (COGNITO-POOL-PARAMS.md, "What rotation does…"); a request reads the jar sent, writes it landed.
+afterEach(() => void vi.restoreAllMocks());
+
+const LOCK = 'quirenote-auth';
+type Mode = 'exclusive' | 'shared';
+type Asked = { name: string; mode: Mode };
+
+/** Web Locks as the spec has them, one queue per name, first come first served: an exclusive request
+ *  waits for every lock held or asked for before it, a shared one for an exclusive such, and shared
+ *  ones run together. `asked` records every request, as the callers name its mode. */
+function webLocks(asked: Asked[] = []): Locks {
+  type Waiting = { mode: Mode; grant: () => void };
+  const names = new Map<string, { shared: number; exclusive: boolean; queue: Waiting[] }>();
+  const stateOf = (name: string) => {
+    let state = names.get(name);
+    if (state === undefined) names.set(name, (state = { shared: 0, exclusive: false, queue: [] }));
+    return state;
+  };
+  const pump = (name: string) => {
+    const state = stateOf(name);
+    for (let next = state.queue[0]; next; next = state.queue[0]) {
+      if (next.mode === 'exclusive' ? state.exclusive || state.shared > 0 : state.exclusive) return;
+      state.queue.shift();
+      next.grant();
+    }
+  };
+  const request = (name: string, first: unknown, second?: unknown) => {
+    const mode: Mode =
+      typeof first === 'function' ? 'exclusive' : ((first as { mode?: Mode }).mode ?? 'exclusive');
+    const callback = (typeof first === 'function' ? first : second) as () => Promise<unknown>;
+    asked.push({ name, mode });
+    const state = stateOf(name);
+    return new Promise((resolve, reject) => {
+      state.queue.push({
+        mode,
+        grant: () => {
+          if (mode === 'exclusive') state.exclusive = true;
+          else state.shared += 1;
+          void Promise.resolve()
+            .then(callback)
+            .then(resolve, reject)
+            .finally(() => {
+              if (mode === 'exclusive') state.exclusive = false;
+              else state.shared -= 1;
+              pump(name);
+            });
+        },
+      });
+      pump(name);
+    });
+  };
+  return { request } as unknown as Locks;
+}
+
+/** The states a subscriber saw, one for each change: a repeat of the last is no new state. */
+const distinct = <T>(told: T[]) =>
+  told.filter((state, i) => i === 0 || JSON.stringify(state) !== JSON.stringify(told[i - 1]));
+
+/** What the browser would do with no lock at all: run at once. */
+const noLocks = {
+  request: (_: string, first: unknown, second?: unknown) =>
+    ((typeof first === 'function' ? first : second) as () => unknown)(),
+} as unknown as Locks;
+
+// ONE JAR EVERY TAB SHARES, and a session the relay holds for the cookie in it: a sign-in ends the
+// session the request carried and opens another, in the relay, before the cookie lands in the jar. A
+// request reads the jar sent and writes it landed.
 function browser(latencies: number[]) {
-  const jar: { refresh?: string; origin?: string } = {};
-  const familyOf = new Map<string, string>();
-  const live = new Map<string, string>();
-  const graced = new Map<string, string>();
-  const ended = new Set<string>();
+  const jar: { session?: string } = {};
+  const live = new Set<string>();
   let serial = 0;
   let inFlight = 0;
+  let writing = 0;
   let peak = 0;
+  let clash = false;
 
-  const issue = (family: string) => {
-    const token = `${family}.${++serial}`;
-    familyOf.set(token, family);
-    live.set(family, token);
-    return token;
-  };
-  const end = (...tokens: (string | undefined)[]) => {
-    for (const token of tokens) if (token) ended.add(familyOf.get(token) ?? '');
+  const open = () => {
+    const id = `session-${++serial}`;
+    live.add(id);
+    return id;
   };
 
   function reach(route: RelayRoute, sent: typeof jar): [RelayAnswer, () => void] {
-    if (route === 'respond') {
-      const token = issue(`f${++serial}`);
-      end(sent.refresh, sent.origin);
-      return [TOKENS(token), () => Object.assign(jar, { refresh: token, origin: token })];
+    if (route === 'respond' || route === 'google/complete') {
+      live.delete(sent.session ?? '');
+      const id = open();
+      return [SIGNED_IN, () => (jar.session = id)];
     }
     if (route === 'sign-out') {
-      end(sent.refresh, sent.origin);
-      return [
-        { kind: 'signedOut' },
-        () => Object.assign(jar, { refresh: undefined, origin: undefined }),
-      ];
+      live.delete(sent.session ?? '');
+      return [SIGNED_OUT, () => (jar.session = undefined)];
     }
-    const presented = sent.refresh;
-    const family = presented ? familyOf.get(presented) : undefined;
-    const usable =
-      presented &&
-      family &&
-      !ended.has(family) &&
-      (live.get(family) === presented || graced.get(family) === presented);
-    if (!usable) return [REFUSED('notAuthorized'), () => (jar.refresh = undefined)];
-    if (live.get(family) === presented) graced.set(family, presented);
-    const token = issue(family);
-    return [TOKENS(token), () => (jar.refresh = token)];
+    // A check writes nothing, whichever way it is answered.
+    return sent.session !== undefined && live.has(sent.session)
+      ? [ME('u-1'), () => undefined]
+      : [REFUSED('notAuthorized'), () => undefined];
   }
 
   const relay: RelayCall = async (route) => {
     const [answer, land] = reach(route, { ...jar });
-    peak = Math.max(peak, ++inFlight);
+    const writes = route !== 'session';
+    // A call that writes the cookies beside any other, or any other beside one.
+    if (writing > 0 || (writes && inFlight > 0)) clash = true;
+    inFlight += 1;
+    if (writes) writing += 1;
+    peak = Math.max(peak, inFlight);
     await new Promise((resolve) => setTimeout(resolve, latencies.shift() ?? 0));
     land();
-    inFlight--;
+    inFlight -= 1;
+    if (writes) writing -= 1;
     return answer;
   };
 
@@ -87,32 +140,18 @@ function browser(latencies: number[]) {
     get peak() {
       return peak;
     },
+    get clash() {
+      return clash;
+    },
     signedInEarlier() {
-      const token = issue(`f${++serial}`);
-      Object.assign(jar, { refresh: token, origin: token });
+      jar.session = open();
     },
   };
 }
 
-/** Web Locks' exclusive mode, one queue per name, first come first served. */
-function webLocks(): Locks {
-  const tails = new Map<string, Promise<unknown>>();
-  return {
-    request: (name: string, callback: () => Promise<unknown>) => {
-      const run = (tails.get(name) ?? Promise.resolve()).then(() => callback());
-      tails.set(
-        name,
-        run.catch(() => undefined),
-      );
-      return run;
-    },
-  } as unknown as Locks;
-}
-
-/** What the browser would do with no lock at all: run at once. */
-const noLocks = { request: (_: string, callback: () => unknown) => callback() } as unknown as Locks;
-
 const verifier = { challenge: 'PASSWORD_VERIFIER', session: 's', responses: {} };
+const routesOf = (relay: { mock: { calls: unknown[][] } }) =>
+  relay.mock.calls.map(([route]) => route);
 
 async function reloadIsSignedIn(relay: RelayCall, locks: Locks) {
   const reload = createSession({ relay, locks });
@@ -121,12 +160,9 @@ async function reloadIsSignedIn(relay: RelayCall, locks: Locks) {
 }
 
 describe('two tabs loading together', () => {
-  // The second request carries the cookie the first rotated out; inside the grace window it forks
-  // the family, and the cookie keeps whichever answer lands last — here the dead child.
-  const race = () => browser([20, 5, 0]);
-
-  it('are both signed in, and the browser still is on the next load', async () => {
-    const world = race();
+  // A check writes nothing, so the second needs no turn: both read the one cookie.
+  it('are both signed in, asking at the same time, and the browser still is on the next load', async () => {
+    const world = browser([20, 5]);
     world.signedInEarlier();
     const locks = webLocks();
     const [a, b] = [
@@ -138,67 +174,54 @@ describe('two tabs loading together', () => {
 
     expect([a.status(), b.status()]).toEqual(['signedIn', 'signedIn']);
     expect(await reloadIsSignedIn(world.relay, locks)).toBe('signedIn');
-    expect(world.peak).toBe(1);
-  });
-
-  it('lose the session when nothing serialises them, which is why the lock exists', async () => {
-    const world = race();
-    world.signedInEarlier();
-    const [a, b] = [
-      createSession({ relay: world.relay, locks: noLocks }),
-      createSession({ relay: world.relay, locks: noLocks }),
-    ];
-
-    await Promise.all([a.restore(), b.restore()]);
-
-    expect(await reloadIsSignedIn(world.relay, noLocks)).toBe('signedOut');
+    expect(world.peak).toBe(2);
+    expect(world.clash).toBe(false);
   });
 });
 
-describe('a sign-in finishing while another tab refreshes', () => {
-  // Either order at Cognito loses the new session unless the calls take turns: the refresh writes
-  // an ended family's token over the new cookie, or its 401 clears it.
+// A SIGN-IN ENDS THE SESSION THE COOKIE NAMES before the new cookie reaches the browser, so a check
+// made in between is refused for a session the browser has left: the tab would read itself signed out.
+describe('a sign-in finishing while another tab checks', () => {
   const orders = [
-    { order: 'the refresh reached Cognito first', refreshFirst: true, latencies: [20, 5, 0] },
-    { order: 'the revocation reached Cognito first', refreshFirst: false, latencies: [5, 20, 0] },
+    { order: 'the check reached the relay first', checkFirst: true, latencies: [20, 5, 0] },
+    { order: 'the sign-in reached the relay first', checkFirst: false, latencies: [20, 0, 0] },
   ];
 
-  it.each(orders)('stays signed in when $order', async ({ refreshFirst, latencies }) => {
+  it.each(orders)('is signed in in both tabs when $order', async ({ checkFirst, latencies }) => {
     const world = browser([...latencies]);
     world.signedInEarlier();
     const locks = webLocks();
     const [x, y] = [
       createSession({ relay: world.relay, locks }),
       createSession({ relay: world.relay, locks }),
-    ];
-
-    const both = refreshFirst
-      ? [x.restore(), y.respond(verifier)]
-      : [y.respond(verifier), x.restore()];
-    await Promise.all(both);
-
-    expect(y.status()).toBe('signedIn');
-    expect(await reloadIsSignedIn(world.relay, locks)).toBe('signedIn');
-    expect(world.peak).toBe(1);
-  });
-
-  it.each(orders)('loses it with no lock when $order', async ({ refreshFirst, latencies }) => {
-    const world = browser([...latencies]);
-    world.signedInEarlier();
-    const [x, y] = [
-      createSession({ relay: world.relay, locks: noLocks }),
-      createSession({ relay: world.relay, locks: noLocks }),
     ];
 
     await Promise.all(
-      refreshFirst ? [x.restore(), y.respond(verifier)] : [y.respond(verifier), x.restore()],
+      checkFirst ? [x.restore(), y.respond(verifier)] : [y.respond(verifier), x.restore()],
     );
 
-    expect(await reloadIsSignedIn(world.relay, noLocks)).toBe('signedOut');
+    expect([x.status(), y.status()]).toEqual(['signedIn', 'signedIn']);
+    expect(await reloadIsSignedIn(world.relay, locks)).toBe('signedIn');
+    expect(world.clash).toBe(false);
   });
 
-  it('takes a turn for sign-out too', async () => {
-    const world = browser([20, 5]);
+  it('reads the tab signed out with no lock, when the sign-in reached the relay first, which is why the check takes one', async () => {
+    const world = browser([20, 0, 0]);
+    world.signedInEarlier();
+    const [x, y] = [
+      createSession({ relay: world.relay, locks: noLocks }),
+      createSession({ relay: world.relay, locks: noLocks }),
+    ];
+
+    await Promise.all([y.respond(verifier), x.restore()]);
+
+    expect(y.status()).toBe('signedIn');
+    expect(x.status()).toBe('signedOut');
+    expect(await reloadIsSignedIn(world.relay, noLocks)).toBe('signedIn');
+  });
+
+  it('takes a turn for a Google sign-in too', async () => {
+    const world = browser([20, 0, 0]);
     world.signedInEarlier();
     const locks = webLocks();
     const [x, y] = [
@@ -206,119 +229,140 @@ describe('a sign-in finishing while another tab refreshes', () => {
       createSession({ relay: world.relay, locks }),
     ];
 
-    await Promise.all([x.restore(), y.signOut()]);
+    await Promise.all([y.complete({ code: 'c', state: 's' }), x.restore()]);
 
-    expect(world.peak).toBe(1);
+    expect([x.status(), y.status()]).toEqual(['signedIn', 'signedIn']);
+    expect(world.clash).toBe(false);
+  });
+
+  it('takes a turn for sign-out too, in either order', async () => {
+    for (const checkFirst of [true, false]) {
+      const world = browser([20, 5]);
+      world.signedInEarlier();
+      const locks = webLocks();
+      const [x, y] = [
+        createSession({ relay: world.relay, locks }),
+        createSession({ relay: world.relay, locks }),
+      ];
+
+      await Promise.all(checkFirst ? [x.restore(), y.signOut()] : [y.signOut(), x.restore()]);
+
+      const order = checkFirst ? 'check first' : 'sign-out first';
+      expect(world.clash, order).toBe(false);
+      // The check that waited reads the browser after the sign-out, and says so.
+      expect([x.status(), x.unanswered()], order).toEqual([
+        checkFirst ? 'signedIn' : 'signedOut',
+        false,
+      ]);
+    }
+  });
+
+  // The turn is the whole of the sign-in: its session read is inside the hold, so a tab that checks
+  // next finds the new cookie and the session the cookie names.
+  it('holds the lock through the session read that follows it, so no other tab checks between', async () => {
+    const reads: ((answer: RelayAnswer) => void)[] = [];
+    const relay = vi.fn<RelayCall>((route) =>
+      route === 'respond'
+        ? Promise.resolve(SIGNED_IN)
+        : new Promise<RelayAnswer>((resolve) => reads.push(resolve)),
+    );
+    const locks = webLocks();
+    const [x, y] = [createSession({ relay, locks }), createSession({ relay, locks })];
+
+    const signing = y.respond(verifier);
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    const checking = x.check();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The sign-in and its own read, and the other tab's check waiting for them.
+    expect(routesOf(relay)).toEqual(['respond', 'session']);
+
+    reads[0](ME('u-1'));
+    await signing;
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    reads[1](ME('u-1'));
+    expect(await checking).toBe(true);
+    expect(routesOf(relay)).toEqual(['respond', 'session', 'session']);
   });
 });
 
 describe('one tab', () => {
-  const scripted = (...answers: RelayAnswer[]) => {
-    const relay = vi.fn<RelayCall>(async () => answers.shift() ?? REFUSED('failed'));
-    return relay;
-  };
+  const scripted = (...answers: RelayAnswer[]) =>
+    vi.fn<RelayCall>(async () => answers.shift() ?? REFUSED('failed'));
 
-  it('reads a refused refresh as signed out, and a failed one as unknown turned out', async () => {
-    for (const [answer, status] of [
-      [TOKENS('1'), 'signedIn'],
-      [REFUSED('notAuthorized'), 'signedOut'],
-      [REFUSED('offline'), 'signedOut'],
-      [REFUSED('failed'), 'signedOut'],
+  it('reads a session as signed in, a refused check as signed out, and one never answered as neither', async () => {
+    for (const [answer, status, unanswered] of [
+      [ME('u-1'), 'signedIn', false],
+      [REFUSED('notAuthorized'), 'signedOut', false],
+      [REFUSED('offline'), 'signedOut', true],
+      [REFUSED('failed'), 'signedOut', true],
+      [REFUSED('throttled'), 'signedOut', true],
     ] as const) {
       const session = createSession({ relay: scripted(answer), locks: webLocks() });
       expect(session.status()).toBe('unknown');
       await session.restore();
-      expect(session.status()).toBe(status);
+      expect([session.status(), session.unanswered()], JSON.stringify(answer)).toEqual([
+        status,
+        unanswered,
+      ]);
     }
   });
 
-  it('signs in on a respond that carries tokens, and not on one that carries a challenge', async () => {
+  it('signs in on a respond that carries a sign-in, and not on one that carries a challenge', async () => {
     const challenge: RelayAnswer = {
       kind: 'challenge',
       challenge: { challenge: 'NEW_PASSWORD_REQUIRED', session: 's', parameters: {} },
     };
-    const session = createSession({ relay: scripted(challenge, TOKENS('1')), locks: webLocks() });
+    const relay = scripted(challenge, SIGNED_IN, ME('u-1'));
+    const session = createSession({ relay, locks: webLocks() });
+
+    // A step still to answer asks nothing of the session.
     expect(await session.respond(verifier)).toEqual(challenge);
     expect(session.status()).toBe('unknown');
-    await session.respond(verifier);
+    expect(routesOf(relay)).toEqual(['respond']);
+
+    expect(await session.respond(verifier)).toEqual({ kind: 'signedIn' });
     expect(session.status()).toBe('signedIn');
-    expect(await session.getIdToken()).toBe('id.1');
+    expect(session.account()).toBe('u-1');
+    expect(routesOf(relay)).toEqual(['respond', 'respond', 'session']);
   });
 
   it('tells its subscribers when the status moves', async () => {
-    const session = createSession({ relay: scripted(TOKENS('1')), locks: webLocks() });
-    const heard = vi.fn();
-    session.subscribe(heard);
+    const session = createSession({ relay: scripted(ME('u-1')), locks: webLocks() });
+    const heard: string[] = [];
+    session.subscribe(() => heard.push(session.status()));
     await session.restore();
-    expect(heard).toHaveBeenCalled();
+    expect(distinct(heard)).toEqual(['signedIn']);
   });
 
-  it('keeps the tokens when the relay cannot confirm a sign-out', async () => {
+  it('keeps the session when the relay cannot confirm a sign-out', async () => {
     const session = createSession({
-      relay: scripted(TOKENS('1'), REFUSED('failed'), { kind: 'signedOut' }),
+      relay: scripted(ME('u-1'), REFUSED('failed'), SIGNED_OUT),
       locks: webLocks(),
     });
     await session.restore();
     expect(await session.signOut()).toBe(false);
     expect(session.status()).toBe('signedIn');
+    expect(session.account()).toBe('u-1');
     expect(await session.signOut()).toEqual({});
     expect(session.status()).toBe('signedOut');
-    expect(await session.getIdToken()).toBeUndefined();
+    expect(session.account()).toBeUndefined();
   });
 
-  it('refreshes once for every caller when the ID token has under a minute left', async () => {
-    let now = 0;
-    const relay = scripted(TOKENS('1'), TOKENS('2'));
-    const session = createSession({ relay, locks: webLocks(), now: () => now });
-    await session.restore();
-
-    now = 3_540_000;
-    expect(await session.getIdToken()).toBe('id.1');
-    expect(relay).toHaveBeenCalledTimes(1);
-
-    now = 3_541_000;
-    expect(await Promise.all([session.getIdToken(), session.getIdToken()])).toEqual([
-      'id.2',
-      'id.2',
-    ]);
-    expect(relay).toHaveBeenCalledTimes(2);
-  });
-
-  // THE ACCOUNT THE TAB SHOWS, which each passkey call names: read from the same pair, never verified.
-  it('names the account of the pair it holds, refreshed on the same schedule', async () => {
-    let now = 0;
-    const relay = scripted(ID_TOKEN(jwt({ sub: 'user-1' })), ID_TOKEN(jwt({ sub: 'user-2' })));
-    const session = createSession({ relay, locks: webLocks(), now: () => now });
-    await session.restore();
-    expect(await session.getAccount()).toBe('user-1');
-    now = 3_541_000;
-    expect(await session.getAccount()).toBe('user-2');
-    expect(relay).toHaveBeenCalledTimes(2);
-  });
-
-  it('names no account for a token that carries none', async () => {
-    const session = createSession({ relay: scripted(ID_TOKEN(jwt({}))), locks: webLocks() });
-    await session.restore();
-    expect(await session.getAccount()).toBeUndefined();
-  });
-
-  // THE ACCOUNT A CALL BEGINS UNDER: read at once, where `getAccount` may refresh first and so
-  // answer for a later pair than the one the call began with.
-  it('names the account held from the load to a sign-out, and none before or after', async () => {
-    const session = createSession({
-      relay: scripted(ID_TOKEN(jwt({ sub: 'user-1' })), { kind: 'signedOut' }),
-      locks: webLocks(),
-    });
+  // THE ACCOUNT A CALL BEGINS UNDER: read at once, with no relay call, from the last session answer.
+  it('names the account the load answered, from then to a sign-out, and none before or after', async () => {
+    const relay = scripted(ME('user-1'), SIGNED_OUT);
+    const session = createSession({ relay, locks: webLocks() });
     expect(session.account()).toBeUndefined();
     await session.restore();
     expect(session.account()).toBe('user-1');
+    expect(relay).toHaveBeenCalledTimes(1);
     await session.signOut();
     expect(session.account()).toBeUndefined();
   });
 
   it('names the account a sign-in landed', async () => {
     const session = createSession({
-      relay: scripted(ID_TOKEN(jwt({ sub: 'user-3' }))),
+      relay: scripted(SIGNED_IN, ME('user-3')),
       locks: webLocks(),
     });
     expect(session.account()).toBeUndefined();
@@ -326,140 +370,101 @@ describe('one tab', () => {
     expect(session.account()).toBe('user-3');
   });
 
-  it('holds no account for a pair whose token carries none', async () => {
-    const session = createSession({ relay: scripted(TOKENS('opaque')), locks: webLocks() });
-    await session.restore();
-    expect(session.status()).toBe('signedIn');
-    expect(session.account()).toBeUndefined();
-  });
-
-  it('names the other account after a refresh that answered for it', async () => {
-    let now = 0;
+  it('names the other account after a check that answered for it', async () => {
     const session = createSession({
-      relay: scripted(ID_TOKEN(jwt({ sub: 'user-1' })), ID_TOKEN(jwt({ sub: 'user-2' }))),
+      relay: scripted(ME('user-1'), ME('user-2')),
       locks: webLocks(),
-      now: () => now,
     });
     await session.restore();
     expect(session.account()).toBe('user-1');
 
-    now = 3_541_000;
-    await session.getIdToken();
+    await session.check();
     expect(session.account()).toBe('user-2');
+    expect(session.status()).toBe('signedIn');
   });
 
-  it('names none after a refresh the relay refused', async () => {
-    let now = 0;
+  it('names none after a check the relay refused', async () => {
     const session = createSession({
-      relay: scripted(ID_TOKEN(jwt({ sub: 'user-1' })), REFUSED('notAuthorized')),
+      relay: scripted(ME('user-1'), REFUSED('notAuthorized')),
       locks: webLocks(),
-      now: () => now,
     });
     await session.restore();
 
-    now = 3_541_000;
-    await session.getIdToken();
+    await session.check();
     expect(session.status()).toBe('signedOut');
     expect(session.account()).toBeUndefined();
   });
 
-  it('answers at once, with the pair held, however near its end, and asks the relay nothing', async () => {
-    let now = 0;
-    const relay = scripted(ID_TOKEN(jwt({ sub: 'user-1' })), ID_TOKEN(jwt({ sub: 'user-2' })));
-    const session = createSession({ relay, locks: webLocks(), now: () => now });
-    await session.restore();
-
-    now = 3_541_000;
-    expect(session.account()).toBe('user-1');
-    expect(relay).toHaveBeenCalledTimes(1);
-  });
-
-  // A COOKIE ANOTHER TAB REPLACED: this tab learns of it only when its own pair runs out and the
-  // refresh answers for the other account. No sign-out happened here, so the count of them is no tell.
-  it('counts an account change: a refresh that answers another account than the one held', async () => {
-    let now = 0;
-    const relay = scripted(
-      ID_TOKEN(jwt({ sub: 'user-1' })),
-      ID_TOKEN(jwt({ sub: 'user-2' })),
-      ID_TOKEN(jwt({ sub: 'user-2' })),
-    );
-    const session = createSession({ relay, locks: webLocks(), now: () => now });
+  // A COOKIE ANOTHER TAB REPLACED: this tab learns of it only when its next check answers for the
+  // other account. No sign-out happened here, so the count of them is no tell.
+  it('counts an account change: a check that answers another account than the one held', async () => {
+    const session = createSession({
+      relay: scripted(ME('user-1'), ME('user-2'), ME('user-2')),
+      locks: webLocks(),
+    });
     await session.restore();
     expect(session.accountChanges()).toBe(0);
 
-    now = 3_541_000;
-    await session.getIdToken();
+    await session.check();
     expect(session.accountChanges()).toBe(1);
 
-    now = 2 * 3_541_000;
-    await session.getIdToken();
+    await session.check();
     expect(session.accountChanges()).toBe(1);
   });
 
-  it('counts no change for the same account refreshed, or for a pair that names none', async () => {
-    let now = 0;
-    const relay = scripted(
-      ID_TOKEN(jwt({ sub: 'user-1' })),
-      ID_TOKEN(jwt({ sub: 'user-1' })),
-      TOKENS('opaque'),
-    );
-    const session = createSession({ relay, locks: webLocks(), now: () => now });
+  it('counts the change as the answer lands, before its subscribers are told', async () => {
+    const session = createSession({
+      relay: scripted(ME('user-1'), ME('user-2')),
+      locks: webLocks(),
+    });
     await session.restore();
+    const seen: [number, string | undefined][] = [];
+    session.subscribe(() => seen.push([session.accountChanges(), session.account()]));
 
-    now = 3_541_000;
-    await session.getIdToken();
-    now = 2 * 3_541_000;
-    await session.getIdToken();
+    await session.check();
+
+    expect(seen.at(-1)).toEqual([1, 'user-2']);
+  });
+
+  it('counts no change for the same account checked again', async () => {
+    const relay = scripted(ME('user-1'), ME('user-1'), ME('user-1', { email: 'new@example.com' }));
+    const session = createSession({ relay, locks: webLocks() });
+    await session.restore();
+    await session.check();
+    await session.check();
 
     expect(relay).toHaveBeenCalledTimes(3);
     expect(session.accountChanges()).toBe(0);
   });
 
   it('counts no change when someone signs in after a sign-out: that one emptied the page', async () => {
-    const relay = scripted(
-      ID_TOKEN(jwt({ sub: 'user-1' })),
-      { kind: 'signedOut' },
-      ID_TOKEN(jwt({ sub: 'user-2' })),
-    );
+    const relay = scripted(ME('user-1'), SIGNED_OUT, SIGNED_IN, ME('user-2'));
     const session = createSession({ relay, locks: webLocks() });
     await session.restore();
     await session.signOut();
     await session.respond({});
 
     expect(session.status()).toBe('signedIn');
+    expect(session.account()).toBe('user-2');
     expect(session.accountChanges()).toBe(0);
   });
 
-  it('hands out no token once it has expired and the refresh could not run', async () => {
-    let now = 0;
-    const session = createSession({
-      relay: scripted(TOKENS('1'), REFUSED('offline')),
-      locks: webLocks(),
-      now: () => now,
-    });
-    await session.restore();
-
-    now = 3_600_000;
-    expect(await session.getIdToken()).toBeUndefined();
-    expect(session.status()).toBe('signedIn');
-  });
-
   it('asks the relay once however often the page restores it', async () => {
-    const relay = scripted(TOKENS('1'));
+    const relay = scripted(ME('u-1'));
     const session = createSession({ relay, locks: webLocks() });
     await Promise.all([session.restore(), session.restore()]);
     await session.restore();
     expect(relay).toHaveBeenCalledTimes(1);
   });
 
-  it('asks nothing more once a sign-in, a sign-out or a refused refresh has settled it', async () => {
-    const relay = scripted(TOKENS('1'), { kind: 'signedOut' });
+  it('asks nothing more once a sign-in, a sign-out or a refused check has settled it', async () => {
+    const relay = scripted(SIGNED_IN, ME('u-1'), SIGNED_OUT);
     const session = createSession({ relay, locks: webLocks() });
     await session.respond(verifier);
     await session.restore();
     await session.signOut();
     await session.restore();
-    expect(relay.mock.calls.map(([route]) => route)).toEqual(['respond', 'sign-out']);
+    expect(routesOf(relay)).toEqual(['respond', 'session', 'sign-out']);
 
     const refused = scripted(REFUSED('notAuthorized'));
     const signedOut = createSession({ relay: refused, locks: webLocks() });
@@ -468,10 +473,10 @@ describe('one tab', () => {
     expect(refused).toHaveBeenCalledTimes(1);
   });
 
-  // Offline says nothing about the cookie, so the load reads signed out and the next reader —
-  // the shell on the next route, or `/sign-in` — asks again and can still find the session.
+  // Offline says nothing about the session, so the load reads signed out and the next reader —
+  // the shell on the next route, or `/sign-in` — asks again and can still find it.
   it('asks again after a load the relay never answered', async () => {
-    const relay = scripted(REFUSED('offline'), TOKENS('1'));
+    const relay = scripted(REFUSED('offline'), ME('u-1'));
     const session = createSession({ relay, locks: webLocks() });
     await session.restore();
     expect([session.status(), session.unanswered()]).toEqual(['signedOut', true]);
@@ -479,88 +484,68 @@ describe('one tab', () => {
     expect([session.status(), session.unanswered()]).toEqual(['signedIn', false]);
     await session.restore();
     expect(relay).toHaveBeenCalledTimes(2);
-
-    // A token asked for is a reader too.
-    const asked = createSession({
-      relay: scripted(REFUSED('failed'), TOKENS('2')),
-      locks: webLocks(),
-    });
-    await asked.restore();
-    expect(await asked.getIdToken()).toBe('id.2');
   });
 
-  it('reads the address from the ID token and forgets it on sign-out', async () => {
-    const session = createSession({
-      relay: scripted(ID_TOKEN(jwt({ sub: 's', email: 'name@example.com' })), {
-        kind: 'signedOut',
-      }),
-      locks: webLocks(),
-    });
-    expect(session.address()).toBeUndefined();
-    await session.restore();
-    expect(session.address()).toBe('name@example.com');
-    await session.signOut();
-    expect(session.address()).toBeUndefined();
-  });
-
-  it('names no address it cannot read, and reads one past ASCII', async () => {
-    for (const [idToken, address] of [
-      ['id.1', undefined],
-      ['h.%%%.s', undefined],
-      [jwt({ sub: 's' }), undefined],
-      [jwt({ email: 42 }), undefined],
-      [jwt({ email: '' }), undefined],
-      [jwt({ email: 'ôwner@приклад.укр' }), 'ôwner@приклад.укр'],
-    ] as const) {
-      const session = createSession({ relay: scripted(ID_TOKEN(idToken)), locks: webLocks() });
+  it('reads the address the session names, past ASCII too, and forgets it on sign-out', async () => {
+    for (const email of ['name@example.com', 'ôwner@приклад.укр']) {
+      const session = createSession({
+        relay: scripted(ME('s', { email }), SIGNED_OUT),
+        locks: webLocks(),
+      });
+      expect(session.address()).toBeUndefined();
       await session.restore();
-      expect(session.status()).toBe('signedIn');
-      expect(session.address()).toBe(address);
+      expect(session.address()).toBe(email);
+      await session.signOut();
+      expect(session.address()).toBeUndefined();
     }
   });
 
-  // Where re-authentication's window starts: a refreshed ID token keeps the original (OIDC §12.2).
-  // Told in this device's clock: the token's age when issued, counted back from its arrival.
-  it('reads the sign-in time the ID token names, none it cannot read, and forgets it on sign-out', async () => {
-    const NOW = 1_000_000_000_000;
-    for (const [idToken, at] of [
-      [jwt({ sub: 's', auth_time: 1_790_000_000, iat: 1_790_000_100 }), NOW / 1000 - 100],
-      [jwt({ sub: 's', auth_time: 1_790_000_000 }), 1_790_000_000],
-      [jwt({ sub: 's' }), undefined],
-      [jwt({ sub: 's', auth_time: '1790000000' }), undefined],
-      ['h.%%%.s', undefined],
-    ] as const) {
+  // Where re-authentication's window starts: the sign-in's age as the relay counts it, set back from
+  // when the answer arrived on THIS DEVICE'S CLOCK, so no skew between the two moves the window.
+  it('names the sign-in time by the age, on this device’s clock, whatever it says', async () => {
+    for (const [now, authAge] of [
+      [1_000_000_000_000, 100],
+      [1_000_000_000_000, 0],
+      [2_000_000_000_000, 86_399],
+      // A device whose clock is a year slow, or a day fast, is no different.
+      [1_000_000_000_000 - 365 * 86_400_000, 100],
+      [1_000_000_000_000 + 86_400_000, 100],
+    ]) {
       const session = createSession({
-        relay: scripted(ID_TOKEN(idToken), { kind: 'signedOut' }),
+        relay: scripted(ME('s', { authAge }), SIGNED_OUT),
         locks: webLocks(),
-        now: () => NOW,
+        now: () => now,
       });
       expect(session.authTime()).toBeUndefined();
       await session.restore();
-      expect(session.authTime()).toBe(at);
+      expect(session.authTime()).toBe(now / 1000 - authAge);
       await session.signOut();
       expect(session.authTime()).toBeUndefined();
     }
   });
 
-  // A CODE GOOGLE HANDED BACK proves Google is on: a page loaded by its return asks no refresh.
-  it('knows Google is on once a Google code is redeemed', async () => {
+  it('fixes the sign-in time where the answer arrived, and moves it with the next answer', async () => {
+    let now = 1_000_000_000_000;
     const session = createSession({
-      relay: scripted(ID_TOKEN(jwt({ sub: 's' }))),
+      relay: scripted(ME('s', { authAge: 100 }), ME('s', { authAge: 3_800 })),
       locks: webLocks(),
+      now: () => now,
     });
-    expect(session.google()).toBeUndefined();
-    await session.complete({ code: 'c', state: 's' });
-    expect(session.status()).toBe('signedIn');
-    expect(session.google()).toBe(true);
+    await session.restore();
+    expect(session.authTime()).toBe(1_000_000_000 - 100);
+
+    now += 3_600_000;
+    expect(session.authTime()).toBe(1_000_000_000 - 100);
+    await session.check();
+    expect(session.authTime()).toBe(1_000_000_000 + 3_600 - 3_800);
   });
 
   it('sends one sign-out however often it is asked while one runs', async () => {
-    const relay = scripted(TOKENS('1'), { kind: 'signedOut' });
+    const relay = scripted(ME('u-1'), SIGNED_OUT);
     const session = createSession({ relay, locks: webLocks() });
     await session.restore();
     expect(await Promise.all([session.signOut(), session.signOut()])).toEqual([{}, {}]);
-    expect(relay.mock.calls.map(([route]) => route)).toEqual(['refresh', 'sign-out']);
+    expect(routesOf(relay)).toEqual(['session', 'sign-out']);
   });
 
   it('counts a sign-out from the moment it begins, not from the relay answering', async () => {
@@ -568,7 +553,7 @@ describe('one tab', () => {
     const relay = vi.fn<RelayCall>((route) =>
       route === 'sign-out'
         ? new Promise<RelayAnswer>((resolve) => (answer = resolve))
-        : Promise.resolve(TOKENS('1')),
+        : Promise.resolve(ME('u-1')),
     );
     const session = createSession({ relay, locks: noLocks });
     await session.restore();
@@ -578,7 +563,7 @@ describe('one tab', () => {
     expect(session.signOuts()).toBe(1);
     expect(session.status()).toBe('signedIn');
 
-    answer({ kind: 'signedOut' });
+    answer(SIGNED_OUT);
     await leaving;
     expect(session.signOuts()).toBe(1);
   });
@@ -588,7 +573,7 @@ describe('one tab', () => {
     const relay = vi.fn<RelayCall>((route) =>
       route === 'sign-out'
         ? new Promise<RelayAnswer>((resolve) => (answer = resolve))
-        : Promise.resolve(TOKENS('1')),
+        : Promise.resolve(ME('u-1')),
     );
     const session = createSession({ relay, locks: noLocks });
     await session.restore();
@@ -598,14 +583,14 @@ describe('one tab', () => {
     expect(session.signingOut()).toBe(true);
     expect(session.status()).toBe('signedIn');
 
-    answer({ kind: 'signedOut' });
+    answer(SIGNED_OUT);
     await leaving;
     expect(session.signingOut()).toBe(false);
   });
 
   it('is signing out no longer once a sign-out the relay could not complete has answered', async () => {
     const session = createSession({
-      relay: scripted(TOKENS('1'), REFUSED('failed')),
+      relay: scripted(ME('u-1'), REFUSED('failed')),
       locks: webLocks(),
     });
     await session.restore();
@@ -620,7 +605,7 @@ describe('one tab', () => {
     const relay = vi.fn<RelayCall>((route) =>
       route === 'sign-out'
         ? new Promise<RelayAnswer>((resolve) => (answer = resolve))
-        : Promise.resolve(TOKENS('1')),
+        : Promise.resolve(ME('u-1')),
     );
     const session = createSession({ relay, locks: noLocks });
     await session.restore();
@@ -637,7 +622,7 @@ describe('one tab', () => {
 
   it('counts one sign-out however often it is asked while one runs, and a failed one too', async () => {
     const session = createSession({
-      relay: scripted(TOKENS('1'), REFUSED('failed'), { kind: 'signedOut' }),
+      relay: scripted(ME('u-1'), REFUSED('failed'), SIGNED_OUT),
       locks: webLocks(),
     });
     await session.restore();
@@ -648,32 +633,161 @@ describe('one tab', () => {
   });
 });
 
+// THE CHECK IS THE ONE QUESTION THE PAGE ASKS ABOUT THE SESSION: at the load, and again after a call
+// the API refused. It says whether the relay answered, and what it answered it takes in.
+describe('a check', () => {
+  const scripted = (...answers: RelayAnswer[]) =>
+    vi.fn<RelayCall>(async () => answers.shift() ?? REFUSED('failed'));
+
+  it.each([
+    ['a session', ME('u-1'), true],
+    ['a refusal of the session', REFUSED('notAuthorized'), true],
+    ['no connection', REFUSED('offline'), false],
+    ['a fault', REFUSED('failed'), false],
+    ['a throttle', REFUSED('throttled'), false],
+  ])('resolves to whether the relay answered: %s', async (_, answer, answered) => {
+    const relay = scripted(ME('u-0'), answer);
+    const session = createSession({ relay, locks: webLocks() });
+    await session.restore();
+    expect(await session.check()).toBe(answered);
+    expect(routesOf(relay)).toEqual(['session', 'session']);
+  });
+
+  it('is one question for the callers that ask while it is out', async () => {
+    let land: (answer: RelayAnswer) => void = () => undefined;
+    const relay = vi.fn<RelayCall>(() => new Promise<RelayAnswer>((resolve) => (land = resolve)));
+    const session = createSession({ relay, locks: webLocks() });
+
+    const asking = Promise.all([session.check(), session.check(), session.restore()]);
+    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
+    land(ME('u-1'));
+
+    expect(await asking).toEqual([true, true, undefined]);
+    expect(relay).toHaveBeenCalledTimes(1);
+    expect(session.status()).toBe('signedIn');
+  });
+
+  it('asks again each time it is asked once the last answer is in', async () => {
+    const relay = scripted(ME('u-1'), ME('u-1'), ME('u-1'));
+    const session = createSession({ relay, locks: webLocks() });
+    await session.restore();
+    await session.check();
+    await session.check();
+    expect(relay).toHaveBeenCalledTimes(3);
+  });
+
+  // THE LOCK, SHARED: a check waits for a sign-in in another tab, which writes the cookies, and for
+  // nothing else; every call that writes them keeps the exclusive lock.
+  it('holds the lock in shared mode, and every call that writes the cookies in the exclusive one', async () => {
+    const asked: Asked[] = [];
+    const relay = scripted(
+      ME('u-1'),
+      ME('u-1'),
+      SIGNED_IN,
+      ME('u-1'),
+      SIGNED_OUT,
+      SIGNED_IN,
+      ME('u-1'),
+    );
+    const session = createSession({ relay, locks: webLocks(asked) });
+
+    await session.restore();
+    await session.check();
+    await session.respond(verifier);
+    await session.signOut();
+    await session.complete({ code: 'c', state: 's' });
+
+    expect(asked).toEqual([
+      { name: LOCK, mode: 'shared' },
+      { name: LOCK, mode: 'shared' },
+      { name: LOCK, mode: 'exclusive' },
+      { name: LOCK, mode: 'exclusive' },
+      { name: LOCK, mode: 'exclusive' },
+    ]);
+  });
+
+  it('leaves a signed-in page signed in, with its account, when it cannot be answered', async () => {
+    const session = createSession({
+      relay: scripted(ME('u-1', { email: 'a@b.cd' }), REFUSED('offline')),
+      locks: webLocks(),
+    });
+    await session.restore();
+
+    expect(await session.check()).toBe(false);
+
+    expect(session.status()).toBe('signedIn');
+    expect(session.unanswered()).toBe(false);
+    expect(session.ended()).toBe(false);
+    expect(session.account()).toBe('u-1');
+    expect(session.address()).toBe('a@b.cd');
+  });
+
+  it('turns a page that held a session signed out when the relay refuses it, and forgets what it held', async () => {
+    const session = createSession({
+      relay: scripted(ME('u-1', { email: 'a@b.cd', authAge: 5 }), REFUSED('notAuthorized')),
+      locks: webLocks(),
+    });
+    await session.restore();
+    expect(session.ended()).toBe(false);
+
+    expect(await session.check()).toBe(true);
+
+    expect(session.status()).toBe('signedOut');
+    expect(session.unanswered()).toBe(false);
+    expect(session.ended()).toBe(true);
+    expect(session.account()).toBeUndefined();
+    expect(session.address()).toBeUndefined();
+    expect(session.authTime()).toBeUndefined();
+  });
+
+  // ANSWERED BEFORE ANYONE IS TOLD: a subscriber reads the flags along with the status.
+  it('tells its subscribers the status with its flags already set', async () => {
+    const session = createSession({
+      relay: scripted(ME('u-1', { google: true }), {
+        kind: 'refused',
+        reason: 'notAuthorized',
+        google: false,
+      }),
+      locks: webLocks(),
+    });
+    const told: [string, boolean, boolean, boolean | undefined][] = [];
+    session.subscribe(() =>
+      told.push([session.status(), session.unanswered(), session.ended(), session.google()]),
+    );
+
+    await session.restore();
+    await session.check();
+
+    expect(distinct(told)).toEqual([
+      ['signedIn', false, false, true],
+      ['signedOut', false, true, false],
+    ]);
+  });
+
+  it('tells its subscribers a load the relay never answered as unanswered', async () => {
+    const session = createSession({ relay: scripted(REFUSED('offline')), locks: webLocks() });
+    const told: [string, boolean][] = [];
+    session.subscribe(() => told.push([session.status(), session.unanswered()]));
+
+    await session.restore();
+
+    expect(distinct(told)).toEqual([['signedOut', true]]);
+  });
+});
+
 describe('Google', () => {
   const scripted = (...answers: RelayAnswer[]) =>
     vi.fn<RelayCall>(async () => answers.shift() ?? REFUSED('failed'));
-  /** Records every lock asked for, and runs its call at once. */
-  const recordingLocks = (names: string[]) =>
-    ({
-      request: (name: string, call: () => unknown) => {
-        names.push(name);
-        return call();
-      },
-    }) as unknown as Locks;
 
   // THE ANSWER EVERY LOAD ALREADY ASKS FOR SAYS IT; an answer that does not say leaves it unknown.
-  it('knows whether Google is on from the refresh answer that says so, and from nothing else', async () => {
+  it('knows whether Google is on from the session answer that says so, and from nothing else', async () => {
     const cases: [RelayAnswer, boolean | undefined][] = [
-      [
-        {
-          kind: 'tokens',
-          tokens: { idToken: 'id.1', expiresIn: 3600 },
-          google: true,
-        },
-        true,
-      ],
+      [ME('u-1', { google: true }), true],
+      [ME('u-1', { google: false }), false],
       [{ kind: 'refused', reason: 'notAuthorized', google: false }, false],
       [{ kind: 'refused', reason: 'notAuthorized', google: true }, true],
-      [TOKENS('1'), undefined],
+      [ME('u-1'), undefined],
+      [REFUSED('notAuthorized'), undefined],
       [REFUSED('offline'), undefined],
     ];
     for (const [answer, google] of cases) {
@@ -684,32 +798,63 @@ describe('Google', () => {
     }
   });
 
-  it('completes a Google sign-in inside the lock, signed in by its tokens', async () => {
-    const relay = scripted(REFUSED('notAuthorized'), TOKENS('g'));
-    const names: string[] = [];
-    const session = createSession({ relay, locks: recordingLocks(names) });
-    await session.restore();
-    expect(await session.complete({ code: 'c', state: 's' })).toEqual(TOKENS('g'));
-    expect(relay.mock.calls.at(-1)).toEqual(['google/complete', { code: 'c', state: 's' }]);
-    expect(names).toEqual(['quirenote-auth', 'quirenote-auth']);
-    expect(session.status()).toBe('signedIn');
-    expect(await session.getIdToken()).toBe('id.g');
-  });
-
-  it('stays signed out when the relay refuses the code', async () => {
+  it('takes the flag from a later check as well', async () => {
     const session = createSession({
-      relay: scripted(REFUSED('notAuthorized'), REFUSED('notAuthorized')),
+      relay: scripted(ME('u-1', { google: false }), ME('u-1', { google: true })),
       locks: webLocks(),
     });
     await session.restore();
+    expect(session.google()).toBe(false);
+    await session.check();
+    expect(session.google()).toBe(true);
+  });
+
+  // THE SESSION ANSWER SAYS IT, never the code: a sign-in's own answer says nothing of Google.
+  it('completes a Google sign-in inside the lock, and is signed in once the session has said so', async () => {
+    const relay = scripted(REFUSED('notAuthorized'), SIGNED_IN, ME('u-1', { google: true }));
+    const asked: Asked[] = [];
+    const session = createSession({ relay, locks: webLocks(asked) });
+    await session.restore();
+    expect(await session.complete({ code: 'c', state: 's' })).toEqual({ kind: 'signedIn' });
+    expect(relay.mock.calls.at(-2)).toEqual(['google/complete', { code: 'c', state: 's' }]);
+    expect(routesOf(relay)).toEqual(['session', 'google/complete', 'session']);
+    expect(asked).toEqual([
+      { name: LOCK, mode: 'shared' },
+      { name: LOCK, mode: 'exclusive' },
+    ]);
+    expect(session.status()).toBe('signedIn');
+    expect(session.account()).toBe('u-1');
+    expect(session.google()).toBe(true);
+  });
+
+  it('does not take a redeemed code for Google being on: the session answer says it', async () => {
+    for (const [google, expected] of [
+      [undefined, undefined],
+      [false, false],
+    ] as const) {
+      const session = createSession({
+        relay: scripted(SIGNED_IN, ME('u-1', { google })),
+        locks: webLocks(),
+      });
+      await session.complete({ code: 'c', state: 's' });
+      expect(session.status()).toBe('signedIn');
+      expect(session.google()).toBe(expected);
+    }
+  });
+
+  it('stays signed out when the relay refuses the code, and asks the session nothing', async () => {
+    const relay = scripted(REFUSED('notAuthorized'), REFUSED('notAuthorized'));
+    const session = createSession({ relay, locks: webLocks() });
+    await session.restore();
     expect(await session.complete({ code: 'c', state: 's' })).toEqual(REFUSED('notAuthorized'));
     expect(session.status()).toBe('signedOut');
+    expect(routesOf(relay)).toEqual(['session', 'google/complete']);
   });
 
   it('hands a sign-out’s logout endpoint back to whoever signed out', async () => {
     const logout = 'https://auth.test/logout?client_id=c';
     const session = createSession({
-      relay: scripted(TOKENS('1'), { kind: 'signedOut', logout }),
+      relay: scripted(ME('u-1'), { kind: 'signedOut', logout }),
       locks: webLocks(),
     });
     await session.restore();
@@ -718,35 +863,182 @@ describe('Google', () => {
   });
 });
 
-describe('signing out everywhere', () => {
-  const logout = 'https://auth.test/logout?client_id=c';
-  const signedIn = ID_TOKEN(jwt({ sub: 'u-1', email: 'a@b.cd' }));
+// A SIGN-IN IS DONE WHEN THE SESSION SAYS WHO SIGNED IN, and not before: the call that answers it
+// holds one lock from the sign-in to that answer, so the page learns the account from one place.
+describe('a sign-in', () => {
   const scripted = (...answers: RelayAnswer[]) =>
     vi.fn<RelayCall>(async () => answers.shift() ?? REFUSED('failed'));
 
-  // THE RELAY ACTS ONLY FOR THE ACCOUNT THIS TAB SHOWS, as every passkey call names it; it writes
-  // the cookies, so it takes the lock.
-  it('names the account it holds, inside the lock, and is signed out by the answer', async () => {
+  it.each(['respond', 'complete'] as const)(
+    'by %s is answered once the session has landed, in one exclusive hold',
+    async (way) => {
+      let land: (answer: RelayAnswer) => void = () => undefined;
+      const asked: Asked[] = [];
+      const relay = vi.fn<RelayCall>((route) =>
+        route === 'session'
+          ? new Promise<RelayAnswer>((resolve) => (land = resolve))
+          : Promise.resolve(SIGNED_IN),
+      );
+      const session = createSession({ relay, locks: webLocks(asked) });
+      const settled = vi.fn();
+
+      const signing = (
+        way === 'respond' ? session.respond(verifier) : session.complete({ code: 'c' })
+      ).then(settled);
+      await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(2));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(settled).not.toHaveBeenCalled();
+      expect(session.status()).not.toBe('signedIn');
+
+      land(ME('u-1'));
+      await signing;
+      expect(settled).toHaveBeenCalledWith({ kind: 'signedIn' });
+      expect(session.status()).toBe('signedIn');
+      expect(session.account()).toBe('u-1');
+      expect(asked).toEqual([{ name: LOCK, mode: 'exclusive' }]);
+    },
+  );
+
+  it.each(['respond', 'complete'] as const)(
+    'by %s is no wrong password when the session refuses it: it failed',
+    async (way) => {
+      const session = createSession({
+        relay: scripted(SIGNED_IN, REFUSED('notAuthorized')),
+        locks: webLocks(),
+      });
+      const answer = await (way === 'respond'
+        ? session.respond(verifier)
+        : session.complete({ code: 'c' }));
+
+      expect(answer).toEqual({ kind: 'refused', reason: 'failed' });
+      expect(session.status()).toBe('signedOut');
+      expect(session.unanswered()).toBe(false);
+      expect(session.account()).toBeUndefined();
+    },
+  );
+
+  // THE SIGN-IN STANDS ALREADY and its challenge is spent, so a lost check is asked again: read as a
+  // refusal, it would send a first sign-in back to a temporary password that no longer works.
+  it.each(['respond', 'complete'] as const)(
+    'by %s asks again for a check that was lost, under the same hold, and is signed in',
+    async (way) => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      const asked: Asked[] = [];
+      const relay = scripted(SIGNED_IN, REFUSED('offline'), REFUSED('throttled'), ME('u-1'));
+      const session = createSession({ relay, locks: webLocks(asked) });
+
+      const answer = await (way === 'respond'
+        ? session.respond(verifier)
+        : session.complete({ code: 'c' }));
+
+      expect(answer).toEqual({ kind: 'signedIn' });
+      expect([session.status(), session.unanswered()]).toEqual(['signedIn', false]);
+      expect(routesOf(relay).slice(1)).toEqual(['session', 'session', 'session']);
+      expect(asked).toEqual([{ name: LOCK, mode: 'exclusive' }]);
+    },
+  );
+
+  it.each(['offline', 'throttled', 'failed'] as const)(
+    'is refused for its own reason, %s, when the session still cannot be asked, and the page is then unanswered',
+    async (reason) => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      const relay = vi.fn<RelayCall>(async (route) =>
+        route === 'session' ? REFUSED(reason) : SIGNED_IN,
+      );
+      const session = createSession({ relay, locks: webLocks() });
+
+      expect(await session.respond(verifier)).toEqual({ kind: 'refused', reason });
+      expect(session.status()).toBe('signedOut');
+      expect(session.unanswered()).toBe(true);
+      // The sign-in, the check and its four retries.
+      expect(relay).toHaveBeenCalledTimes(6);
+    },
+  );
+
+  // The hold keeps every other tab's check waiting, so one that hung is not asked again.
+  it('asks no more once a check has taken as long as an answer may', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    let now = 1_000_000;
+    const relay = vi.fn<RelayCall>(async (route) => {
+      if (route !== 'session') return SIGNED_IN;
+      now += ANSWER_MS;
+      return REFUSED('offline');
+    });
+    const session = createSession({ relay, locks: webLocks(), now: () => now });
+
+    expect(await session.respond(verifier)).toEqual({ kind: 'refused', reason: 'offline' });
+    expect(routesOf(relay)).toEqual(['respond', 'session']);
+  });
+
+  it('leaves a page that held a session signed in, when the session cannot be asked', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    let signedIn = false;
+    const relay = vi.fn<RelayCall>(async (route) => {
+      if (route === 'session') return signedIn ? REFUSED('offline') : ME('u-1');
+      signedIn = true;
+      return SIGNED_IN;
+    });
+    const session = createSession({ relay, locks: webLocks() });
+    await session.restore();
+
+    expect(await session.respond(verifier)).toEqual({ kind: 'refused', reason: 'offline' });
+    expect(session.status()).toBe('signedIn');
+    expect(session.account()).toBe('u-1');
+  });
+
+  it('asks the session nothing for a challenge or a refusal', async () => {
+    const relay = scripted(
+      { kind: 'challenge', challenge: { challenge: 'WEB_AUTHN', session: 's', parameters: {} } },
+      REFUSED('notAuthorized'),
+      { kind: 'refused', reason: 'invalidPassword' },
+      { kind: 'refused', reason: 'throttled' },
+    );
+    const session = createSession({ relay, locks: webLocks() });
+    for (let i = 0; i < 4; i += 1) await session.respond(verifier);
+    expect(routesOf(relay)).toEqual(['respond', 'respond', 'respond', 'respond']);
+    expect(session.status()).toBe('unknown');
+  });
+
+  it('returns a refusal as the relay gave it', async () => {
+    for (const answer of [
+      REFUSED('notAuthorized'),
+      { kind: 'refused', reason: 'invalidPassword' },
+      { kind: 'refused', reason: 'botCheck' },
+    ] as RelayAnswer[]) {
+      const session = createSession({ relay: scripted(answer), locks: webLocks() });
+      expect(await session.respond(verifier)).toEqual(answer);
+      expect(session.status()).toBe('unknown');
+    }
+  });
+});
+
+describe('signing out everywhere', () => {
+  const logout = 'https://auth.test/logout?client_id=c';
+  const signedIn = ME('u-1', { email: 'a@b.cd' });
+  const scripted = (...answers: RelayAnswer[]) =>
+    vi.fn<RelayCall>(async () => answers.shift() ?? REFUSED('failed'));
+
+  // THE RELAY ACTS ONLY FOR THE ACCOUNT THIS TAB SHOWS, as every passkey call names it, read at the
+  // press from the last session answer; it writes the cookies, so it takes the lock.
+  it('names the account it holds, with no call before it, inside the lock, and is signed out by the answer', async () => {
     const relay = scripted(signedIn, { kind: 'signedOut', logout });
-    const names: string[] = [];
-    const locks = {
-      request: (name: string, call: () => unknown) => {
-        names.push(name);
-        return call();
-      },
-    } as unknown as Locks;
-    const session = createSession({ relay, locks });
+    const asked: Asked[] = [];
+    const session = createSession({ relay, locks: webLocks(asked) });
     await session.restore();
 
     expect(await session.signOutEverywhere()).toEqual({ kind: 'signedOut', logout });
     expect(relay.mock.calls.at(-1)).toEqual(['sign-out/global', { sub: 'u-1' }]);
-    expect(names).toEqual(['quirenote-auth', 'quirenote-auth']);
+    expect(routesOf(relay)).toEqual(['session', 'sign-out/global']);
+    expect(asked).toEqual([
+      { name: LOCK, mode: 'shared' },
+      { name: LOCK, mode: 'exclusive' },
+    ]);
     expect(session.status()).toBe('signedOut');
-    expect(await session.getIdToken()).toBeUndefined();
+    expect(session.account()).toBeUndefined();
   });
 
   // A SESSION ALREADY OVER HERE is a 401 that says whether Google is on, its cookies cleared: an
-  // answer the network lost, retried. Anything else ended nothing, and the pair stays.
+  // answer the network lost, retried. Anything else ended nothing, and the session stays.
   it.each<[string, RelayAnswer, unknown, 'signedIn' | 'signedOut']>([
     [
       'a session already over here, Google on',
@@ -770,85 +1062,91 @@ describe('signing out everywhere', () => {
     ['no connection', REFUSED('offline'), { kind: 'failed' }, 'signedIn'],
     ['throttled', { kind: 'refused', reason: 'throttled' }, { kind: 'failed' }, 'signedIn'],
   ])('reads %s', async (_, answer, outcome, status) => {
-    const session = createSession({ relay: scripted(signedIn, answer), locks: webLocks() });
-    await session.restore();
-    expect(await session.signOutEverywhere()).toEqual(outcome);
-    expect(session.status()).toBe(status);
-  });
-
-  // A SESSION ENDED WHILE THE DIALOG WAITED, by another device or the token's age: the page is
-  // signed out, so it lands as one, and asking again could never succeed.
-  it('reads a session the relay ended meanwhile as signed out, sending nothing', async () => {
-    let clock = 0;
-    const relay = scripted(signedIn, REFUSED('failed'), REFUSED('notAuthorized'));
-    const session = createSession({ relay, locks: webLocks(), now: () => clock });
-    await session.restore();
-    expect(await session.signOutEverywhere()).toEqual({ kind: 'failed' });
-    clock = 3_600_000;
-    expect(await session.signOutEverywhere()).toEqual({ kind: 'signedOut' });
-    expect(session.status()).toBe('signedOut');
-    expect(relay.mock.calls.map(([route]) => route)).toEqual([
-      'refresh',
-      'sign-out/global',
-      'refresh',
-    ]);
-  });
-
-  // THE PRESS'S OWN REFRESH can bring the account another tab signed in: the request is for the
-  // account the dialog proved, so it goes nowhere.
-  it('sends nothing when its own refresh brings another account', async () => {
-    let clock = 0;
-    const another = ID_TOKEN(jwt({ sub: 'u-2', email: 'b@b.cd' }));
-    const relay = scripted(signedIn, another, { kind: 'signedOut' });
-    const session = createSession({ relay, locks: webLocks(), now: () => clock });
-    await session.restore();
-    clock = 3_600_000;
-    expect(await session.signOutEverywhere()).toEqual({ kind: 'failed' });
-    expect(relay.mock.calls.map(([route]) => route)).toEqual(['refresh', 'refresh']);
-  });
-
-  // A REFUSAL WITH THE COOKIES GONE, a sign-out in another tab, while the pair held here is fresh:
-  // one refresh says whether this browser is still signed in.
-  it.each<[string, RelayAnswer, unknown, 'signedIn' | 'signedOut']>([
-    ['signed out', REFUSED('notAuthorized'), { kind: 'signedOut' }, 'signedOut'],
-    ['still signed in', signedIn, { kind: 'failed' }, 'signedIn'],
-  ])('asks once after a plain refusal: %s', async (_, refreshed, outcome, status) => {
-    const relay = scripted(signedIn, REFUSED('notAuthorized'), refreshed);
+    const relay = scripted(signedIn, answer);
     const session = createSession({ relay, locks: webLocks() });
     await session.restore();
     expect(await session.signOutEverywhere()).toEqual(outcome);
     expect(session.status()).toBe(status);
-    expect(relay.mock.calls.map(([route]) => route)).toEqual([
-      'refresh',
-      'sign-out/global',
-      'refresh',
+    // Only a plain refusal is checked after; each of these says what it is.
+    expect(routesOf(relay)).toEqual(['session', 'sign-out/global']);
+  });
+
+  // A SESSION ENDED WHILE THE DIALOG WAITED, by another device or the idle limit: the page learned
+  // it from a call the API refused, so it is signed out already, and nothing is sent.
+  it('reads a session the page learned was over as signed out, sending nothing', async () => {
+    const relay = scripted(signedIn, REFUSED('notAuthorized'));
+    const session = createSession({ relay, locks: webLocks() });
+    await session.restore();
+    await session.check();
+    expect(session.status()).toBe('signedOut');
+
+    expect(await session.signOutEverywhere()).toEqual({ kind: 'signedOut' });
+    expect(routesOf(relay)).toEqual(['session', 'session']);
+  });
+
+  // THE SAME TAB TWICE: a failed press leaves the session, and so the account, where it was.
+  it('names the same account at the next press after a failed one', async () => {
+    const relay = scripted(signedIn, REFUSED('failed'), { kind: 'signedOut' });
+    const session = createSession({ relay, locks: webLocks() });
+    await session.restore();
+    expect(await session.signOutEverywhere()).toEqual({ kind: 'failed' });
+    expect(await session.signOutEverywhere()).toEqual({ kind: 'signedOut' });
+    expect(relay.mock.calls.filter(([route]) => route === 'sign-out/global')).toEqual([
+      ['sign-out/global', { sub: 'u-1' }],
+      ['sign-out/global', { sub: 'u-1' }],
     ]);
   });
 
-  // The cookie is another account's: the refresh brings it, and nothing is sent for it.
-  it('sends nothing more when the refresh after a plain refusal brings another account', async () => {
-    const another = ID_TOKEN(jwt({ sub: 'u-2', email: 'b@b.cd' }));
+  // A REFUSAL WITH THE COOKIES GONE, a sign-out in another tab, while this tab holds its account:
+  // one check, after the lock is let go, says whether this browser is still signed in.
+  it.each<[string, RelayAnswer, unknown, 'signedIn' | 'signedOut']>([
+    ['signed out', REFUSED('notAuthorized'), { kind: 'signedOut' }, 'signedOut'],
+    ['still signed in', signedIn, { kind: 'failed' }, 'signedIn'],
+  ])('asks once after a plain refusal: %s', async (_, checked, outcome, status) => {
+    const relay = scripted(signedIn, REFUSED('notAuthorized'), checked);
+    const asked: Asked[] = [];
+    const session = createSession({ relay, locks: webLocks(asked) });
+    await session.restore();
+    expect(await session.signOutEverywhere()).toEqual(outcome);
+    expect(session.status()).toBe(status);
+    expect(routesOf(relay)).toEqual(['session', 'sign-out/global', 'session']);
+    expect(asked.map(({ mode }) => mode)).toEqual(['shared', 'exclusive', 'shared']);
+  });
+
+  // The cookie is another account's: the check brings it, and nothing is sent for it.
+  it('sends nothing more when the check after a plain refusal brings another account', async () => {
+    const another = ME('u-2', { email: 'b@b.cd' });
     const relay = scripted(signedIn, REFUSED('notAuthorized'), another);
     const session = createSession({ relay, locks: webLocks() });
     await session.restore();
     expect(await session.signOutEverywhere()).toEqual({ kind: 'failed' });
     expect(session.accountChanges()).toBe(1);
-    expect(relay.mock.calls.map(([route]) => route)).toEqual([
-      'refresh',
-      'sign-out/global',
-      'refresh',
-    ]);
+    expect(session.account()).toBe('u-2');
+    expect(routesOf(relay)).toEqual(['session', 'sign-out/global', 'session']);
   });
 
-  it.each<[string, RelayAnswer, unknown]>([
-    ['signed out by the relay', REFUSED('notAuthorized'), { kind: 'signedOut' }],
-    ['a load the relay never answered', REFUSED('offline'), { kind: 'failed' }],
-  ])('sends nothing for a tab that holds no account, %s', async (_, answer, outcome) => {
-    const relay = scripted(answer, answer);
+  it('is failed, not signed out, when the check after a plain refusal cannot be answered', async () => {
+    const relay = scripted(signedIn, REFUSED('notAuthorized'), REFUSED('offline'));
     const session = createSession({ relay, locks: webLocks() });
     await session.restore();
-    expect(await session.signOutEverywhere()).toEqual(outcome);
-    expect(relay.mock.calls.map(([route]) => route).includes('sign-out/global')).toBe(false);
+    expect(await session.signOutEverywhere()).toEqual({ kind: 'failed' });
+    expect(session.status()).toBe('signedIn');
+  });
+
+  it('sends nothing for a tab that holds no account, signed out by the relay', async () => {
+    const relay = scripted(REFUSED('notAuthorized'), REFUSED('notAuthorized'));
+    const session = createSession({ relay, locks: webLocks() });
+    await session.restore();
+    expect(await session.signOutEverywhere()).toEqual({ kind: 'signedOut' });
+    expect(routesOf(relay)).toEqual(['session']);
+  });
+
+  it('sends nothing for a tab whose load the relay never answered, and says it failed', async () => {
+    const relay = scripted(REFUSED('offline'), REFUSED('offline'));
+    const session = createSession({ relay, locks: webLocks() });
+    await session.restore();
+    expect(await session.signOutEverywhere()).toEqual({ kind: 'failed' });
+    expect(routesOf(relay)).not.toContain('sign-out/global');
   });
 
   // IT IS A SIGN-OUT to every reader: an answer from before it is the leaving account's.
@@ -885,7 +1183,7 @@ describe('signing out everywhere', () => {
       { kind: 'signedOut' },
       { kind: 'signedOut' },
     ]);
-    expect(relay.mock.calls.map(([route]) => route)).toEqual(['refresh', 'sign-out/global']);
+    expect(routesOf(relay)).toEqual(['session', 'sign-out/global']);
     expect(session.signOuts()).toBe(1);
   });
 });
@@ -895,19 +1193,16 @@ describe('signing out everywhere', () => {
 describe('a session that ended', () => {
   const scripted = (...answers: RelayAnswer[]) =>
     vi.fn<RelayCall>(async () => answers.shift() ?? REFUSED('failed'));
-  const signedIn = ID_TOKEN(jwt({ sub: 'u-1' }));
+  const signedIn = ME('u-1');
 
-  it('ended when a refresh refuses the session the page held', async () => {
-    let clock = 0;
+  it('ended when a check finds the relay refusing the session the page held', async () => {
     const session = createSession({
       relay: scripted(signedIn, REFUSED('notAuthorized')),
       locks: webLocks(),
-      now: () => clock,
     });
     await session.restore();
     expect(session.ended()).toBe(false);
-    clock = 3_600_000;
-    expect(await session.getIdToken()).toBeUndefined();
+    await session.check();
     expect(session.status()).toBe('signedOut');
     expect(session.ended()).toBe(true);
   });
@@ -920,22 +1215,19 @@ describe('a session that ended', () => {
     }
   });
 
-  it('did not end at a refresh the network lost', async () => {
-    let clock = 0;
+  it('did not end at a check the network lost', async () => {
     const session = createSession({
       relay: scripted(signedIn, REFUSED('offline')),
       locks: webLocks(),
-      now: () => clock,
     });
     await session.restore();
-    clock = 3_600_000;
-    await session.getIdToken();
+    await session.check();
     expect(session.ended()).toBe(false);
   });
 
-  it('did not end at a sign-out, or at signing out everywhere and its own refresh', async () => {
+  it('did not end at a sign-out, or at signing out everywhere and its own check', async () => {
     const out = createSession({
-      relay: scripted(signedIn, { kind: 'signedOut' }),
+      relay: scripted(signedIn, SIGNED_OUT),
       locks: webLocks(),
     });
     await out.restore();
@@ -943,7 +1235,7 @@ describe('a session that ended', () => {
     expect(out.status()).toBe('signedOut');
     expect(out.ended()).toBe(false);
 
-    // A plain refusal asks one refresh, which the relay refuses: the press ended it.
+    // A plain refusal asks one check, which the relay refuses: the press ended it.
     const everywhere = createSession({
       relay: scripted(
         signedIn,
@@ -958,90 +1250,14 @@ describe('a session that ended', () => {
   });
 
   it('is forgotten at the next sign-in', async () => {
-    let clock = 0;
     const session = createSession({
-      relay: scripted(signedIn, REFUSED('notAuthorized'), signedIn),
+      relay: scripted(signedIn, REFUSED('notAuthorized'), SIGNED_IN, signedIn),
       locks: webLocks(),
-      now: () => clock,
     });
     await session.restore();
-    clock = 3_600_000;
-    await session.getIdToken();
+    await session.check();
     expect(session.ended()).toBe(true);
     await session.respond({});
     expect(session.ended()).toBe(false);
-  });
-});
-
-// A PAIR THE API REFUSED, which the relay may still renew (RFC 6750 §3.1): one refresh past it, shared
-// by every call that met the same refusal, and none for a call whose pair was already replaced.
-describe('renewing a pair the API refused', () => {
-  const scripted = (...answers: RelayAnswer[]) =>
-    vi.fn<RelayCall>(async () => answers.shift() ?? REFUSED('failed'));
-
-  it('refreshes past a pair that has not reached its early refresh', async () => {
-    const relay = scripted(TOKENS('1'), TOKENS('2'));
-    const session = createSession({ relay, locks: webLocks() });
-    await session.restore();
-
-    expect(await session.renew('id.1')).toBe('id.2');
-    expect(relay).toHaveBeenCalledTimes(2);
-    expect(await session.getIdToken()).toBe('id.2');
-  });
-
-  it('asks the relay once for every call refused together', async () => {
-    const relay = scripted(TOKENS('1'), TOKENS('2'), TOKENS('3'));
-    const session = createSession({ relay, locks: webLocks() });
-    await session.restore();
-
-    expect(await Promise.all([session.renew('id.1'), session.renew('id.1')])).toEqual([
-      'id.2',
-      'id.2',
-    ]);
-    expect(relay).toHaveBeenCalledTimes(2);
-  });
-
-  it('asks nothing for a refused pair another call has already replaced', async () => {
-    const relay = scripted(TOKENS('1'), TOKENS('2'), TOKENS('3'));
-    const session = createSession({ relay, locks: webLocks() });
-    await session.restore();
-
-    expect(await session.renew('id.1')).toBe('id.2');
-    expect(await session.renew('id.1')).toBe('id.2');
-    expect(relay).toHaveBeenCalledTimes(2);
-  });
-
-  it('gives no token when the network lost the refresh, and the session stays', async () => {
-    const session = createSession({
-      relay: scripted(TOKENS('1'), REFUSED('offline')),
-      locks: webLocks(),
-    });
-    await session.restore();
-
-    expect(await session.renew('id.1')).toBeUndefined();
-    expect(session.status()).toBe('signedIn');
-    expect(session.ended()).toBe(false);
-  });
-
-  it('gives no token when the relay refuses, and the session has ended', async () => {
-    const session = createSession({
-      relay: scripted(TOKENS('1'), REFUSED('notAuthorized')),
-      locks: webLocks(),
-    });
-    await session.restore();
-
-    expect(await session.renew('id.1')).toBeUndefined();
-    expect(session.status()).toBe('signedOut');
-    expect(session.ended()).toBe(true);
-  });
-
-  it('asks nothing once signed out', async () => {
-    const relay = scripted(TOKENS('1'), { kind: 'signedOut' });
-    const session = createSession({ relay, locks: webLocks() });
-    await session.restore();
-    await session.signOut();
-
-    expect(await session.renew('id.1')).toBeUndefined();
-    expect(relay).toHaveBeenCalledTimes(2);
   });
 });

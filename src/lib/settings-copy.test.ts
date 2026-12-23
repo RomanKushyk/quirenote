@@ -477,16 +477,18 @@ describe('the account ends', () => {
 // The settings follow the account from device to device: what one sends, another's next load reads
 // off `GET /me`, the read every load sends beside the view (#600).
 describe('another device', () => {
-  const TOKENS: RelayAnswer = {
-    kind: 'tokens',
-    tokens: { idToken: `h.${btoa('{"sub":"u1"}')}.s`, expiresIn: 3600 },
+  const SESSION: RelayAnswer = {
+    kind: 'session',
+    account: { sub: 'u1', email: 'u1@example.com', authAge: 0 },
   };
-  const noLocks = { request: (_: string, run: () => unknown) => run() } as unknown as Locks;
+  const noLocks = {
+    request: (...args: unknown[]) => (args.at(-1) as () => unknown)(),
+  } as unknown as Locks;
 
   /** A device signed in to the account: its own store, copy, session and repository. */
   async function device(api: FakeApi) {
     const store = deviceStore();
-    const session = createSession({ relay: vi.fn<RelayCall>(async () => TOKENS), locks: noLocks });
+    const session = createSession({ relay: vi.fn<RelayCall>(async () => SESSION), locks: noLocks });
     await session.restore();
     // Looked up when called, as `lib/api.ts` wires it: the repository is made below, with this copy.
     const copy = createSettingsCopy({ store, patch: (fields) => repo.patchSettings(fields) });

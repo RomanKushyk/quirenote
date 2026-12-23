@@ -3537,8 +3537,9 @@
                     "value": {
                       "sub": "<uuid>",
                       "email": "<address>",
-                      "authTime": 1793014704,
-                      "viaGoogle": false
+                      "authAge": 90,
+                      "viaGoogle": false,
+                      "google": true
                     }
                   }
                 }
@@ -3550,9 +3551,10 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "not_authorized": {
+                  "no_session": {
                     "value": {
-                      "error": "not_authorized"
+                      "error": "not_authorized",
+                      "google": true
                     }
                   }
                 }

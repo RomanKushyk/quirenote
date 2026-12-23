@@ -1,4 +1,11 @@
-import type { RelayAnswer, RelayCall, Tokens } from './relay';
+import {
+  ANSWER_MS,
+  RETRIES,
+  backoff,
+  type RelayAnswer,
+  type RelayCall,
+  type SignedInAs,
+} from './relay';
 
 export type SessionStatus = 'unknown' | 'signedIn' | 'signedOut';
 export type Locks = Pick<LockManager, 'request'>;
@@ -11,24 +18,27 @@ export type Everywhere =
 
 export interface Session {
   status(): SessionStatus;
-  /** The address the ID token names, for a label; undefined when it names none. */
+  /** The signed-in address, for a label; undefined when nobody is signed in. */
   address(): string | undefined;
-  /** When the account signed in, in seconds of THIS DEVICE'S CLOCK: the token's age at issue
-   *  (`iat − auth_time`, the server's) counted back from its arrival, so skew moves no window. */
+  /** When the account signed in, in seconds of THIS DEVICE'S CLOCK: the sign-in's age, by the
+   *  server's, counted back from the answer's arrival, so skew moves no window. */
   authTime(): number | undefined;
   /** True while the status is a signed-out the relay never gave: the load went unanswered. */
   unanswered(): boolean;
   /** True while the page is signed out because the relay refused the session it held, no sign-out
    *  running: `/sign-in` says the session ended, which a load that never had one does not. */
   ended(): boolean;
-  /** Whether Google is on, as the last refresh said or a redeemed Google code proved; undefined
-   *  until then. */
+  /** Whether Google is on, as the last check said; undefined until one has. */
   google(): boolean | undefined;
   subscribe(listener: () => void): () => void;
-  /** Asks the relay until it has answered: the refresh cookie is HttpOnly, so asking is the only
-   *  way to know, and the first answer settles it for the page's life. */
+  /** Asks the relay who is signed in, one request however many ask at once; false when it could not
+   *  say, which changes nothing for a page signed in. */
+  check(): Promise<boolean>;
+  /** Checks until the relay has answered: the session's cookie is HttpOnly, so asking is the only way
+   *  to know. After that only a call the API refused checks again. */
   restore(): Promise<void>;
-  /** Every `/auth/respond` goes through here, so none can run outside the lock. */
+  /** Every `/auth/respond` goes through here, so none can run outside the lock. Signed in only once
+   *  the check after it has said who. */
   respond(body: unknown): Promise<RelayAnswer>;
   /** Google's code and state, back from Cognito; it writes the cookies, so it takes the lock too. */
   complete(body: unknown): Promise<RelayAnswer>;
@@ -47,40 +57,19 @@ export interface Session {
    *  sign-out between: the cookie another tab replaced. Counted as the answer lands, so a reader that
    *  saw a different count when it asked holds what is the earlier account's. */
   accountChanges(): number;
-  /** The `sub` of the last signed-in answer, at once and with no refresh; undefined before one and
-   *  once signed out. What a call began under, where `getAccount` may refresh to another's. */
+  /** The `sub` of the last signed-in answer; undefined before one and once signed out. Each data call,
+   *  passkey call and re-authentication names it, so the server acts only for the account this tab
+   *  shows. */
   account(): string | undefined;
-  getIdToken(): Promise<string | undefined>;
-  /** A new ID token past `refused`, one the API would not take: one refresh, shared by every call
-   *  refused together, and none where another call has replaced it already. Undefined when the
-   *  relay refused or could not be reached, which `status()` tells apart. */
-  renew(refused: string): Promise<string | undefined>;
-  /** The `sub` of the same pair: each passkey call names it, so the relay acts only for the account
-   *  this tab shows. */
-  getAccount(): Promise<string | undefined>;
 }
 
-// ONE LOCK FOR EVERY CALL THAT WRITES THE COOKIES, held until the answer lands: without it two tabs
-// fork the refresh family, or a late refresh overwrites a new sign-in (*Auth model*).
+// ONE LOCK FOR EVERY CALL THAT CHANGES THE COOKIES, held until the answer lands. A check only reads, so
+// it shares the lock: it waits out another tab's re-authentication, whose old cookie would be answered
+// "signed out", and holds up no other check (*Auth model*).
 const LOCK = 'quirenote-auth';
-const EARLY_MS = 60_000;
 
-// READ, NEVER VERIFIED: a claim labels a row or names an account, and no route of the API takes a
-// token. The ID token is the client's to read (OIDC Core §2); its payload is base64url JSON.
-function claimsOf(idToken: string): Record<string, unknown> {
-  try {
-    const payload = (idToken.split('.')[1] ?? '').replace(/-/g, '+').replace(/_/g, '/');
-    const bytes = Uint8Array.from(atob(payload), (c) => c.charCodeAt(0));
-    return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-
-function claimOf(idToken: string, name: 'email' | 'sub'): string | undefined {
-  const claim = claimsOf(idToken)[name];
-  return typeof claim === 'string' && claim !== '' ? claim : undefined;
-}
+const over = (answer: RelayAnswer) =>
+  answer.kind === 'refused' && answer.reason === 'notAuthorized';
 
 export function createSession({
   relay,
@@ -92,11 +81,10 @@ export function createSession({
   now?: () => number;
 }): Session {
   let status: SessionStatus = 'unknown';
-  let held: (Tokens & { until: number }) | undefined;
   let address: string | undefined;
   let signedInAt: number | undefined;
   let google: boolean | undefined;
-  let refreshing: Promise<void> | undefined;
+  let checking: Promise<boolean> | undefined;
   let leaving: Promise<false | SignedOut> | undefined;
   let everywhere: Promise<Everywhere> | undefined;
   let begun = 0;
@@ -112,13 +100,9 @@ export function createSession({
   };
 
   // `answered` is set before anyone is told: a subscriber reads it along with the status.
-  const set = (next: SessionStatus, tokens?: Tokens, answered = true) => {
-    held = tokens && { ...tokens, until: now() + tokens.expiresIn * 1000 };
-    address = tokens && claimOf(tokens.idToken, 'email');
-    const claims = tokens && claimsOf(tokens.idToken);
-    const { auth_time: at, iat } = claims ?? {};
-    signedInAt =
-      typeof at !== 'number' ? undefined : typeof iat === 'number' ? now() / 1000 - (iat - at) : at;
+  const set = (next: SessionStatus, who?: SignedInAs, answered = true) => {
+    address = who?.email;
+    signedInAt = who && now() / 1000 - who.authAge;
     // Read before the status moves: a sign-out sets its own signed-out inside its run.
     endedByRelay =
       next === 'signedOut' &&
@@ -128,42 +112,54 @@ export function createSession({
       everywhere === undefined;
     status = next;
     unanswered = !answered;
-    const sub = tokens && claimOf(tokens.idToken, 'sub');
-    if (tokens === undefined) account = undefined;
-    else if (sub !== undefined) {
-      if (account !== undefined && sub !== account) changes += 1;
-      account = sub;
-    }
+    if (who !== undefined && account !== undefined && who.sub !== account) changes += 1;
+    account = who?.sub;
     tell();
   };
 
-  const locked = async <T>(call: () => Promise<T>): Promise<T> => await locks.request(LOCK, call);
+  const locked = async <T>(call: () => Promise<T>, mode: LockMode = 'exclusive'): Promise<T> =>
+    await locks.request(LOCK, { mode }, call);
 
-  const refresh = () =>
-    (refreshing ??= locked(async () => {
-      const answer = await relay('refresh');
-      // Before `set`, which tells the subscribers: they read it along with the status.
-      if ((answer.kind === 'tokens' || answer.kind === 'refused') && answer.google !== undefined) {
-        google = answer.google;
+  /** Whoever calls it holds the lock. */
+  const ask = async (): Promise<RelayAnswer> => {
+    const answer = await relay('session');
+    // Before `set`, which tells the subscribers: they read it along with the status.
+    if ((answer.kind === 'session' || answer.kind === 'refused') && answer.google !== undefined) {
+      google = answer.google;
+    }
+    if (answer.kind === 'session') set('signedIn', answer.account);
+    else if (over(answer)) set('signedOut');
+    // Offline or failed says nothing about the session: a page signed in stays so, and any other is
+    // signed out until the next reader asks again.
+    else if (status !== 'signedIn') set('signedOut', undefined, false);
+    return answer;
+  };
+
+  const check = () =>
+    (checking ??= locked(async () => {
+      const answer = await ask();
+      return answer.kind === 'session' || over(answer);
+    }, 'shared').finally(() => (checking = undefined)));
+
+  /** A sign-in's last call, and the check that says who it signed in, under one hold of the lock. */
+  const signIn = (route: 'respond' | 'google/complete', body: unknown) =>
+    locked(async (): Promise<RelayAnswer> => {
+      const answer = await relay(route, body);
+      if (answer.kind !== 'signedIn') return answer;
+      const asked = now();
+      let who = await ask();
+      // The sign-in stands and its challenge is spent, so a lost check is asked again: a refusal here
+      // would send a first sign-in back to a temporary password that no longer works. Not after one
+      // that hung: the hold keeps every other tab waiting.
+      const again = () => who.kind === 'refused' && !over(who) && now() - asked < ANSWER_MS;
+      for (let lost = 0; again() && lost < RETRIES; lost += 1) {
+        await backoff(lost);
+        who = await ask();
       }
-      if (answer.kind === 'tokens') set('signedIn', answer.tokens);
-      else if (answer.kind === 'refused' && answer.reason === 'notAuthorized') set('signedOut');
-      // Offline or failed says nothing about the cookie; only an unanswered load turns signed out,
-      // and it settles nothing.
-      else if (status === 'unknown') set('signedOut', undefined, false);
-    }).finally(() => (refreshing = undefined)));
-
-  const fresh = async () => {
-    if (held && held.until - now() >= EARLY_MS) return held;
-    if (status !== 'signedOut' || unanswered) await refresh();
-    // A refresh that could not run leaves the old pair behind; past its expiry it is no answer.
-    return held && held.until > now() ? held : undefined;
-  };
-
-  const freshAccount = async () => {
-    const pair = await fresh();
-    return pair && claimOf(pair.idToken, 'sub');
-  };
+      if (who.kind === 'session') return answer;
+      // Signed in, yet nobody is: a browser that kept no cookie. Never a wrong password's 401.
+      return who.kind === 'refused' && !over(who) ? who : { kind: 'refused', reason: 'failed' };
+    });
 
   return {
     status: () => status,
@@ -178,24 +174,13 @@ export function createSession({
     },
     // Every reader may ask: until the relay answers each reaches it, sharing one in flight; after,
     // none does.
-    restore: () => (status === 'unknown' || unanswered ? refresh() : Promise.resolve()),
-    respond: (body) =>
-      locked(async () => {
-        const answer = await relay('respond', body);
-        if (answer.kind === 'tokens') set('signedIn', answer.tokens);
-        return answer;
-      }),
-    complete: (body) =>
-      locked(async () => {
-        const answer = await relay('google/complete', body);
-        // A code Google handed back proves Google is on; a page its return loads asks no refresh.
-        if (answer.kind === 'tokens') {
-          google = true;
-          set('signedIn', answer.tokens);
-        }
-        return answer;
-      }),
-    // Shared while one runs, as a refresh is: one sign-out, however many controls are pressed.
+    async restore() {
+      if (status === 'unknown' || unanswered) await check();
+    },
+    check,
+    respond: (body) => signIn('respond', body),
+    complete: (body) => signIn('google/complete', body),
+    // Shared while one runs, as a check is: one sign-out, however many controls are pressed.
     // Told at both edges: a control mounted mid-run reads the store, and a failure changes no status.
     signOut() {
       if (leaving === undefined) {
@@ -213,7 +198,7 @@ export function createSession({
       }
       return leaving;
     },
-    // Shared and told as a sign-out is. The account is read before the lock, whose refresh takes it.
+    // Shared and told as a sign-out is.
     signOutEverywhere() {
       if (everywhere === undefined) {
         begun += 1;
@@ -221,10 +206,7 @@ export function createSession({
         const ended = (): Everywhere =>
           status === 'signedOut' && !unanswered ? { kind: 'signedOut' } : { kind: 'failed' };
         everywhere = (async (): Promise<Everywhere> => {
-          const before = changes;
-          const sub = await freshAccount();
-          // The press's own refresh brought another account: the proof was the earlier one's.
-          if (changes !== before) return { kind: 'failed' };
+          const sub = account;
           if (sub === undefined) return ended();
           const outcome = await locked(async (): Promise<Everywhere | 'ask'> => {
             const answer = await relay('sign-out/global', { sub });
@@ -232,7 +214,7 @@ export function createSession({
               return { kind: 'reauthenticate' };
             }
             const refused = answer.kind === 'refused' && answer.reason === 'notAuthorized';
-            // A plain refusal names no cause: no access token beside a refresh cookie, or another
+            // A plain refusal names no cause: this browser holds no access token, or another
             // account's.
             if (refused && answer.google === undefined) return 'ask';
             // One that says whether Google is on is a session already over here, its cookies
@@ -244,9 +226,8 @@ export function createSession({
               : { kind: 'signedOut', logout: answer.logout };
           });
           if (outcome !== 'ask') return outcome;
-          // A plain refusal: the refresh cookie may be dead while the pair here is fresh; one
-          // refresh says.
-          await refresh();
+          // A plain refusal says nothing of this browser's session; one check does.
+          await check();
           return ended();
         })().finally(() => {
           everywhere = undefined;
@@ -260,17 +241,5 @@ export function createSession({
     signingOut: () => leaving !== undefined || everywhere !== undefined,
     accountChanges: () => changes,
     account: () => account,
-    getIdToken: async () => (await fresh())?.idToken,
-    async renew(refused) {
-      const before = held;
-      if (before && before.idToken !== refused && before.until - now() >= EARLY_MS) {
-        return before.idToken;
-      }
-      if (status === 'signedOut' && !unanswered) return undefined;
-      await refresh();
-      // Only a pair the refresh replaced is new: a lost one leaves the refused pair held.
-      return held !== before && held && held.until > now() ? held.idToken : undefined;
-    },
-    getAccount: freshAccount,
   };
 }

@@ -3,8 +3,8 @@
 // `POST /me/terms` and the staged import, served as `fetch` answers over rows held in memory. It
 // applies the ops with core's own schemas and merge patch, and the settings with core's own, so a
 // client that sends the wrong op, the wrong tag or the wrong bytes is refused as the API refuses it.
-// The relay's refresh answers too, so a page can sign in through it, and its passkey list, so the
-// profile can read one.
+// The relay's session check answers too, and the sign-in calls that open one, so a page can sign in
+// through it, and its passkey list, so the profile can read one.
 import { createHash } from 'node:crypto';
 
 import {
@@ -155,9 +155,17 @@ export interface FakeApi {
   googleLinked: boolean;
   /** Whether `GET /me/account` says the account holds a password of its own. */
   passwordSet: boolean;
-  /** What the ID token a sign-in hands the page names; the account alone by default, since every
-   *  data call names it. */
-  claims: Record<string, string | number>;
+  /** Who `/auth/session` names while the relay holds a session, and how many seconds ago it signed
+   *  in, as the relay says it; the seed's account, signed in just now, by default, since every data
+   *  call names it. */
+  account: { sub: string; email: string; authAge: number };
+  /** Whether the relay says Google is on, on `/auth/session`'s 200 and its 401 alike. */
+  google: boolean;
+  /** How many times `/auth/session` has been asked, answered or refused. */
+  sessionChecks: number;
+  /** What a completed `/auth/respond` or `/auth/google/complete` answers with, beside its 200. The
+   *  page reads none of it. */
+  signInBody: Record<string, unknown>;
   /** What the relay's passkey list answers: the list, a Google session's 403, or a fault. */
   passkeys: Passkey[] | 'google' | 'failed';
   /** How many times the passkey list has been asked for. */
@@ -170,12 +178,12 @@ export interface FakeApi {
   everywhereSent: unknown[];
   /** Each Google begin's body, as sent; none for a sign-in's. */
   googleBegun: unknown[];
-  /** What Google's complete answers: tokens, a refused code, or the code of another account. */
-  googleComplete: 'tokens' | 'refused' | 'anotherAccount';
+  /** What Google's complete answers: a sign-in, a refused code, or the code of another account. */
+  googleComplete: 'signedIn' | 'refused' | 'anotherAccount';
   /** Cognito's logout, which a sign-out names while Google is on; none by default. */
   logout?: string;
-  /** Whether the relay holds a refresh cookie: a refresh answers tokens, a sign-out takes it away
-   *  and a respond gives it back. */
+  /** Whether the browser holds a live session: the session check answers its account, a sign-out
+   *  takes it away and a respond gives it back. */
   signedIn: boolean;
   tag: () => string;
   /** Runs as the nth `POST /mutations` arrives, before its precondition is read: another tab writing. */
@@ -214,13 +222,16 @@ export function fakeApi(
     rulings: [],
     googleLinked: false,
     passwordSet: true,
-    claims: { sub: ME_USER_ID },
+    account: { sub: ME_USER_ID, email: ME_EMAIL, authAge: 0 },
+    google: false,
+    sessionChecks: 0,
+    signInBody: {},
     passkeys: [],
     passkeyLists: 0,
     everywhere: [],
     everywhereSent: [],
     googleBegun: [],
-    googleComplete: 'tokens',
+    googleComplete: 'signedIn',
     signedIn: true,
     tag: () => `"${api.version}"`,
   };
@@ -694,13 +705,16 @@ export function fakeApi(
     const url = new URL(original.url, 'http://localhost');
     // The dev server's proxy prefixes the API with `/relay`.
     const path = url.pathname.replace(/^\/relay/, '');
-    const idToken = `h.${Buffer.from(JSON.stringify(api.claims)).toString('base64url')}.s`;
-    if (path === '/auth/refresh') {
-      return api.signedIn ? json({ idToken, expiresIn: 3600 }) : json({}, 401);
+    if (path === '/auth/session') {
+      api.sessionChecks += 1;
+      // The relay's own body, `viaGoogle` too, which the page reads nowhere.
+      return api.signedIn
+        ? json({ ...api.account, viaGoogle: false, google: api.google })
+        : json({ error: 'not_authorized', google: api.google }, 401);
     }
     if (path === '/auth/respond') {
       api.signedIn = true;
-      return json({ idToken, expiresIn: 3600 });
+      return json(api.signInBody);
     }
     if (path === '/auth/passkey/list') {
       api.passkeyLists += 1;
@@ -719,7 +733,7 @@ export function fakeApi(
         return json({ error: 'another_account', logout: api.logout ?? 'https://auth/logout' }, 403);
       }
       api.signedIn = true;
-      return json({ idToken, expiresIn: 3600 });
+      return json(api.signInBody);
     }
     // Every sign-out while Google is on names Cognito's logout, as the relay's does.
     if (path === '/auth/sign-out') {

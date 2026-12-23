@@ -15,10 +15,7 @@ import {
 } from './google';
 import type { RelayAnswer, RelayCall } from './relay';
 
-const TOKENS: RelayAnswer = {
-  kind: 'tokens',
-  tokens: { idToken: 'i', expiresIn: 3600 },
-};
+const SIGNED_IN: RelayAnswer = { kind: 'signedIn' };
 
 describe('beginning a Google sign-in', () => {
   const answering = (answer: RelayAnswer) => vi.fn<RelayCall>(async () => answer);
@@ -44,7 +41,7 @@ describe('beginning a Google sign-in', () => {
     for (const answer of [
       { kind: 'refused', reason: 'failed' },
       { kind: 'refused', reason: 'throttled' },
-      TOKENS,
+      SIGNED_IN,
     ] as RelayAnswer[]) {
       expect(await beginGoogle(answering(answer))).toEqual({ refused: 'failed' });
     }
@@ -52,9 +49,9 @@ describe('beginning a Google sign-in', () => {
 });
 
 describe('coming back from Google', () => {
-  const session = (answer: RelayAnswer = TOKENS) => ({ complete: vi.fn(async () => answer) });
+  const session = (answer: RelayAnswer = SIGNED_IN) => ({ complete: vi.fn(async () => answer) });
 
-  it('hands the code and the state to the relay, and is signed in by its tokens', async () => {
+  it('hands the code and the state to the relay, and is signed in by its answer', async () => {
     const s = session();
     expect(await completeGoogle('?code=c1&state=s1', s)).toBe(true);
     expect(s.complete).toHaveBeenCalledWith({ code: 'c1', state: 's1' });
@@ -67,6 +64,16 @@ describe('coming back from Google', () => {
         session({ kind: 'refused', reason: 'notAuthorized' }),
       ),
     ).toBe(false);
+  });
+
+  // Only a sign-in the session confirmed is one: a refusal of any reason, or a step still to answer.
+  it.each<RelayAnswer>([
+    { kind: 'refused', reason: 'failed' },
+    { kind: 'refused', reason: 'offline' },
+    { kind: 'challenge', challenge: { challenge: 'WEB_AUTHN', session: 's', parameters: {} } },
+    { kind: 'signedOut' },
+  ])('is no sign-in when the relay answers %j', async (answer) => {
+    expect(await completeGoogle('?code=c11&state=s11', session(answer))).toBe(false);
   });
 
   // COGNITO SENDS A REFUSAL BACK AS `error` AND `error_description` — the pre-sign-up trigger's

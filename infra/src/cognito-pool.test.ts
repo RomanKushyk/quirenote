@@ -228,17 +228,19 @@ describe('three sign-in methods reach the pool', () => {
   // The absolute bound answers the three refresh requirements the browser BCP singles out; the
   // section incorporates RFC 9700 besides, so this is no claim about the section. Cognito has no
   // inactivity expiry and that is not a gap. [*Auth model* · docs/reference/COGNITO-POOL-PARAMS.md]
-  // Shortening the access token buys nothing: `authorize.ts` reads `status` and `role` per request.
+  // The page holds no token and does not refresh, and the relay asks Cognito with the access token
+  // it holds, so that one lives as long as the session does: a shorter one would end it early.
+  // `authorize.ts` reads `status` and `role` per request, so a longer one grants nothing stale.
   // Field by field, and `TokenValidityUnits` compared entire — a dropped unit re-defaults, and a
   // refresh token's default unit is DAYS.
-  it('holds a refresh token for a day and access tokens for an hour', () => {
+  it('holds a refresh token and access tokens for a day and an ID token for an hour', () => {
     const client = props('UserPoolClient');
     expect(client.RefreshTokenValidity).toBe(24);
-    expect(client.AccessTokenValidity).toBe(60);
+    expect(client.AccessTokenValidity).toBe(24);
     expect(client.IdTokenValidity).toBe(60);
     expect(client.TokenValidityUnits).toEqual({
       RefreshToken: 'hours',
-      AccessToken: 'minutes',
+      AccessToken: 'hours',
       IdToken: 'minutes',
     });
   });
@@ -621,7 +623,7 @@ describe('nothing explains itself by a lifetime that is gone', () => {
     const entry = /Cognito groups as the role[^·]*/.exec(decisions)?.[0] ?? '';
     expect(entry).not.toBe('');
     expect(entry).toMatch(/application state/);
-    expect(entry).toMatch(/hour/);
+    expect(entry).toMatch(/last a day/);
   });
 
   // One compliance claim lives in three files in three phrasings, and narrowing one copy leaves the

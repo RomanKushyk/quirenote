@@ -257,11 +257,13 @@ Resources:
       # original on a replay that carries it, and keeps it in a cookie exactly this long
       # (`docs/reference/COGNITO-POOL-PARAMS.md`).
       RefreshTokenValidity: 24
-      AccessTokenValidity: 60
+      # AS LONG AS A SESSION LASTS: the relay makes the passkey calls with the access token its cookie
+      # holds, and the page asks for no refresh. Revoking the refresh token ends it early.
+      AccessTokenValidity: 24
       IdTokenValidity: 60
       TokenValidityUnits:
         RefreshToken: hours
-        AccessToken: minutes
+        AccessToken: hours
         IdToken: minutes
       # THE GRACE PERIOD IS 60 SECONDS, the documented maximum, so a refresh retried after a lost
       # answer still succeeds. It does not settle two tabs racing: only the newer child lives after

@@ -8,7 +8,7 @@ const OPTIONS = { challenge: 'c', rp: { id: 'dev.quirenote.com', name: 'quirenot
 const CREDENTIAL = { id: 'cred', response: { attestationObject: 'a' } };
 /** The offer is still on screen when Start answers. */
 const HERE = () => true;
-/** The account the tab's ID token names. */
+/** The account the tab shows. */
 const ACCOUNT = 'user-1';
 
 type Sent = { url: string; init: RequestInit };
@@ -36,12 +36,28 @@ const refused = (status: number, error: string) =>
 
 function deps(
   answers: (Response | Error)[],
-  { signedIn = true, register }: { signedIn?: boolean; register?: PasskeyDeps['register'] } = {},
+  {
+    signedIn = true,
+    register,
+    after = ACCOUNT,
+    answered = true,
+  }: {
+    signedIn?: boolean;
+    register?: PasskeyDeps['register'];
+    /** Whom the session names once it is checked, and whether that check was answered. */
+    after?: string;
+    answered?: boolean;
+  } = {},
 ) {
   const relay = relayAnswering(...answers);
+  let account = signedIn ? ACCOUNT : undefined;
   const d: PasskeyDeps = {
     relay: relay.relay,
-    account: vi.fn(async () => (signedIn ? ACCOUNT : undefined)),
+    account: vi.fn(() => account),
+    check: vi.fn(async () => {
+      if (answered) account = after === '' ? undefined : after;
+      return answered;
+    }),
     register: register ?? vi.fn(async () => CREDENTIAL),
   };
   return { d, ...relay };
@@ -67,6 +83,94 @@ describe('the passkey calls', () => {
       expect(init.credentials).toBe('include');
       expect((init.headers as Record<string, string>)['x-csrf']).toBe('1');
     }
+  });
+});
+
+// THE ACCOUNT IS READ AT THE PRESS, no wait before it: Safari before 17.4 opens the OS dialog only
+// after one fetch and no other wait, so the request goes out in the turn the press is made in.
+describe('the account the passkey calls name', () => {
+  it('is read with no wait before the first request of each call', async () => {
+    const { d, fetch } = deps([
+      ok({ passkeys: [] }),
+      ok({ passkeys: [] }),
+      ok({ options: OPTIONS }),
+      ok({ status: 'registered' }),
+    ]);
+
+    const listing = listPasskeys(d);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const knowing = hasPasskey(d);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const adding = addPasskey(d, HERE);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await Promise.all([listing, knowing, adding]);
+  });
+
+  it('is asked once for each call, and the relay is told that one', async () => {
+    const { d, asked } = deps([ok({ options: OPTIONS }), ok({ status: 'registered' })]);
+    await addPasskey(d, HERE);
+    expect(d.account).toHaveBeenCalledTimes(1);
+    expect(asked().map(([, body]) => (body as { sub: string }).sub)).toEqual([ACCOUNT, ACCOUNT]);
+  });
+});
+
+// A PLAIN 401 NAMES NO CAUSE: the session over, or another tab's re-authentication that replaced it.
+// One check settles which, as after a data call's.
+describe('a passkey call the relay does not admit', () => {
+  const NO = () => refused(401, 'not_authorized');
+  const calls: [string, (d: PasskeyDeps) => Promise<unknown>, Response[], unknown][] = [
+    ['list', listPasskeys, [ok({ passkeys: [] })], { kind: 'passkeys', passkeys: [] }],
+    [
+      'start',
+      (d) => addPasskey(d, HERE),
+      [ok({ options: OPTIONS }), ok({ status: 'registered' })],
+      'created',
+    ],
+  ];
+
+  it.each(calls)('checks the session once and sends %s again', async (route, call, then, said) => {
+    const { d, asked } = deps([NO(), ...then]);
+    expect(await call(d)).toEqual(said);
+    expect(d.check).toHaveBeenCalledOnce();
+    expect(asked().slice(0, 2)).toEqual([
+      [`/auth/passkey/${route}`, { sub: ACCOUNT }],
+      [`/auth/passkey/${route}`, { sub: ACCOUNT }],
+    ]);
+  });
+
+  it('sends the completion again with the same credential, and opens one dialog', async () => {
+    const { d, asked } = deps([ok({ options: OPTIONS }), NO(), ok({ status: 'registered' })]);
+    expect(await addPasskey(d, HERE)).toBe('created');
+    expect(d.register).toHaveBeenCalledOnce();
+    const complete = ['/auth/passkey/complete', { sub: ACCOUNT, credential: CREDENTIAL }];
+    expect(asked().slice(1)).toEqual([complete, complete]);
+  });
+
+  it.each([
+    ['the session is over', { after: '' }],
+    ['another account is signed in', { after: 'user-2' }],
+    ['the check went unanswered', { answered: false }],
+  ])('is sent once when %s', async (_, session) => {
+    const list = deps([NO(), ok({ passkeys: [] })], session);
+    expect(await listPasskeys(list.d)).toEqual({ kind: 'failed' });
+    expect(list.fetch).toHaveBeenCalledTimes(1);
+    const add = deps([NO(), ok({ options: OPTIONS })], session);
+    expect(await addPasskey(add.d, HERE)).toBe('failed');
+    expect(add.fetch).toHaveBeenCalledTimes(1);
+    expect(add.d.register).not.toHaveBeenCalled();
+  });
+
+  it('is sent twice at most', async () => {
+    const { d, fetch } = deps([NO(), NO(), ok({ passkeys: [] })]);
+    expect(await listPasskeys(d)).toEqual({ kind: 'failed' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(d.check).toHaveBeenCalledOnce();
+  });
+
+  it('is checked for no other refusal', async () => {
+    const { d } = deps([refused(403, 'insufficient_scope')]);
+    await listPasskeys(d);
+    expect(d.check).not.toHaveBeenCalled();
   });
 });
 

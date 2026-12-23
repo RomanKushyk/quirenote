@@ -77,7 +77,7 @@ vi.stubGlobal(
 );
 afterAll(() => vi.unstubAllGlobals());
 
-// Whether Google sign-in is on, as a refresh would have said: the first refresh settles it for the
+// Whether Google sign-in is on, as a check would have said: the first check settles it for the
 // page's life, so a test sets it here. `leaving` lends jsdom's host a listed site, which Cognito's
 // logout returns to, and records where the page left for: Cognito's logout, or Google.
 const google = vi.hoisted(() => ({ on: false }));
@@ -127,7 +127,6 @@ const { session, showAnswer } = await import('../auth/app');
 
 beforeEach(async () => {
   api = fakeApi(rowsOfSeed(), { today: TODAY });
-  api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
   google.on = false;
   leaving.site = undefined;
   leaving.to = [];
@@ -808,8 +807,8 @@ describe('signing out everywhere', () => {
     expect(session.status()).toBe('signedOut');
   });
 
-  // THE REFRESH COOKIE DIED while the dialog waited, the access cookie gone: one refresh says so.
-  it('lands signed out after a plain refusal whose refresh is refused', async () => {
+  // The session ended while the dialog waited, its cookies gone: one check says so.
+  it('lands signed out after a plain refusal whose check finds nobody signed in', async () => {
     api.everywhere = ['cookieGone'];
     signIn.password.mockResolvedValue({ kind: 'signedIn', offerPasskey: false });
     const view = await toThePassword();
@@ -942,7 +941,7 @@ describe('signing out everywhere', () => {
     await toThePassword();
     signIn.password.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
     await typeAndConfirm();
-    api.claims = { sub: 'another-account', email: 'b@example.com' };
+    api.account = { sub: 'another-account', email: 'b@example.com', authAge: 0 };
     await act(async () => void (await session.respond({})));
     await waitFor(() => expect(dialog()).toBeNull());
     await act(async () => finish({ kind: 'signedIn', offerPasskey: false }));
@@ -973,7 +972,7 @@ describe('signing out everywhere', () => {
     await toThePassword();
     await typeAndConfirm();
     await waitFor(() => expect(buttonIn(dialog(), E.action)).toBeDefined());
-    api.claims = { sub: 'another-account', email: 'b@example.com' };
+    api.account = { sub: 'another-account', email: 'b@example.com', authAge: 0 };
     await act(async () => void (await session.respond({})));
     await waitFor(() => expect(dialog()).toBeNull());
     expect(api.everywhereSent).toEqual([{ sub: ME_USER_ID }]);
@@ -1037,9 +1036,7 @@ describe('signing out everywhere', () => {
     /** Back from Google in this tab, its sign-in `ago` seconds old. */
     async function back(ago = 0, path = callback()) {
       onlyGoogle();
-      // As Cognito's: issued now, for a sign-in `ago` seconds old.
-      const issued = Math.floor(Date.now() / 1000);
-      api.claims = { ...api.claims, auth_time: issued - ago, iat: issued };
+      api.account = { ...api.account, authAge: ago };
       carryReauthentication(sessionStorage);
       const view = mount(path);
       await waitFor(() => expect(view.router.state.location.pathname).toBe('/profile'));
@@ -1163,8 +1160,7 @@ describe('signing out everywhere', () => {
     it('counts the window from the sign-in, then returns to the first state at zero', async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
       await back(30);
-      // The window the dialog counts: the session's sign-in in this device's clock, which the
-      // token's whole-second `auth_time` trails; it still starts at the sign-in, 30 s back.
+      // The window the dialog counts: the session's sign-in in this device's clock, 30 s back.
       expect(Math.abs(Date.now() / 1000 - 30 - session.authTime()!)).toBeLessThan(5);
       const until = (session.authTime()! + 300) * 1000;
       // To a moment `ms` before the window closes, half a second off any change of figure, so the
@@ -1274,9 +1270,7 @@ describe('signing out everywhere', () => {
     });
 
     it('shows the time left on a failed action too, whichever proof came before it', async () => {
-      // The proof is mocked, so the session's own sign-in carries the time it names.
-      api.claims = { ...api.claims, auth_time: Math.floor(Date.now() / 1000) };
-      await session.respond({});
+      // The proof is mocked, so the session's own sign-in, a moment old, carries the time.
       api.everywhere = ['failed'];
       signIn.password.mockResolvedValue({ kind: 'signedIn', offerPasskey: false });
       await toThePassword();

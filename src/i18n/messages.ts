@@ -1280,7 +1280,7 @@ export const en = {
     signedInAs: (email: string) => `Signed in as ${email}`,
     /** The address's name as the profile's link, in the panel and the rail. */
     profileLink: (email: string) => `Profile: ${email}`,
-    /** The account row when the ID token names no address. */
+    /** The account row when the session names no address. */
     signedIn: 'Signed in',
     signOut: 'Sign out',
     /** The same row answered signed out, and the entry under it, a link to `/sign-in`. */
@@ -1427,9 +1427,9 @@ export const en = {
         ),
         // What each entry is for and how long it lasts; its name is the code's, beside it on the page.
         rows: {
-          refresh: 'keeps you signed in · 2 hours, extended on every refresh',
+          refresh: 'ends the sign-in when you sign out · 2 hours',
           origin: 'lets a stolen sign-in be revoked · 24 hours',
-          access: 'the encrypted access token · up to 1 hour',
+          access: 'the encrypted access token · up to 24 hours',
           session: 'keeps you signed in, by a session on our server · 24 hours',
           google: 'Google sign-in · 15 minutes',
           cognito: 'Google sign-in · 1 hour',
@@ -3112,9 +3112,9 @@ export const uk: Dict = {
           'Усі вони потрібні, щоб сервіс працював. Аналітичних і рекламних cookie немає, тож згоди на них ми не просимо. Перевірка Cloudflare cookie не ставить.',
         ),
         rows: {
-          refresh: 'тримає вхід · 2 години, подовжується з кожним оновленням',
+          refresh: 'закриває вхід, коли ви виходите · 2 години',
           origin: 'дає скасувати вхід, якщо його викрали · 24 години',
-          access: 'зашифрований токен доступу · до 1 години',
+          access: 'зашифрований токен доступу · до 24 годин',
           session: 'тримає вхід через сеанс на нашому сервері · 24 години',
           google: 'вхід через Google · 15 хвилин',
           cognito: 'вхід через Google · 1 година',

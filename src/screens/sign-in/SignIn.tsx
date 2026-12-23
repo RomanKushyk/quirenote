@@ -433,6 +433,8 @@ export function SignIn() {
     setBusy(true);
     const made = await addPasskey(passkeyDeps, current);
     if (!current()) return;
+    // The session is over, so a retry could only fail: the app's gate says so at sign-in.
+    if (made === 'failed' && session.ended()) return toTheApp();
     setBusy(false);
     if (made === 'created') go({ name: 'created' });
     else say(made === 'failed' ? 'passkeyFailed' : made);

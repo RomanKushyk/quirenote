@@ -1,7 +1,7 @@
 import { answerOf, type Answer } from '../auth/access';
 import type { HeldAnswer } from '../auth/app';
 import { environmentFor } from '../auth/environment';
-import { ANSWER_MS, isDay } from '../auth/relay';
+import { ANSWER_MS, RETRIES, backoff, isDay } from '../auth/relay';
 import type { Session } from '../auth/session';
 
 /** The first segment of each route every user may call. `/admin/*` also answers `forbidden` to an
@@ -61,8 +61,8 @@ export interface TransportDeps {
   fetch: typeof globalThis.fetch;
   session: Pick<
     Session,
-    | 'getIdToken'
-    | 'renew'
+    | 'restore'
+    | 'check'
     | 'address'
     | 'signOuts'
     | 'accountChanges'
@@ -76,13 +76,6 @@ export interface TransportDeps {
   derivationId: string;
 }
 
-// Full jitter over a window that doubles, from the half second in which the API's two requests
-// per second refill one token (*Auth model*).
-const RETRIES = 4;
-const BASE_MS = 500;
-const backoff = (retry: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, Math.random() * BASE_MS * 2 ** retry));
-
 interface Seen {
   status: number;
   headers: Headers;
@@ -94,7 +87,7 @@ const isObject = (body: unknown): body is Record<string, unknown> =>
 const errorOf = (body: unknown) => (isObject(body) && 'error' in body ? body.error : undefined);
 const dayOf = (body: unknown) => (isObject(body) && isDay(body.date) ? body.date : undefined);
 
-// RFC 9470 §3's code for a sign-in too old for the route: a re-authentication, never a refresh.
+// RFC 9470 §3's code for a sign-in too old for the route: a re-authentication, never a check.
 const TOO_OLD = 'insufficient_user_authentication';
 
 // A 409 for a write still running under its key: sent again unchanged, it finds the stored answer.
@@ -103,7 +96,7 @@ const running = ({ status, body }: Seen) => status === 409 && errorOf(body) === 
 /** The data routes of the API (`/view`, `/mutations`, `/state`, `/imports`, `/me`), called as
  *  the signed-in user, with what the session on the server is checked by: its cookie, the header no
  *  other site can add, and the account this tab shows, since the cookie is the browser's and another
- *  tab's sign-in replaces it. The ID token rides beside them, read by no route (*Auth model*). */
+ *  tab's sign-in replaces it. No token goes with them: the page holds none (*Auth model*). */
 export function createTransport({
   hostname,
   fetch,
@@ -115,12 +108,7 @@ export function createTransport({
 
   /** Undefined where the network failed or no answer came in `ANSWER_MS`, the answer's body being
    *  part of it. */
-  async function attempt(
-    call: Call,
-    idToken: string,
-    account: string,
-    key?: string,
-  ): Promise<Seen | undefined> {
+  async function attempt(call: Call, account: string, key?: string): Promise<Seen | undefined> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ANSWER_MS);
     try {
@@ -129,7 +117,6 @@ export function createTransport({
       if (call.body !== undefined && !headers.has('content-type')) {
         headers.set('content-type', 'application/json');
       }
-      headers.set('authorization', `Bearer ${idToken}`);
       headers.set('x-csrf', '1');
       headers.set('account-id', account);
       if (key !== undefined) headers.set('idempotency-key', key);
@@ -188,7 +175,8 @@ export function createTransport({
       return { kind: 'answer', answer };
     }
     // RFC 9470 §3: a sign-in too old for the route, which a fresh one renews. Any other 401 reaches
-    // here only after a renewed pair was refused too: a failure, not a signed-out caller.
+    // here only once a check found the session live and the call was refused again: a failure, not a
+    // signed-out caller.
     if (status === 401 && error === TOO_OLD) {
       return { kind: 'unauthorized', reauthenticate: true };
     }
@@ -211,7 +199,7 @@ export function createTransport({
     // Read before anything is awaited: an answer is for the page as it was when the call began.
     const signOuts = session.signOuts();
     const changes = session.accountChanges();
-    // Undefined while the load is still asking: the first token's account is then the call's.
+    // Undefined while the load is still asking: the account it answers is then the call's.
     let account = session.account();
     // The account too: a session the relay ended moves neither count, and another may sign in after.
     const moved = () =>
@@ -219,48 +207,40 @@ export function createTransport({
       session.accountChanges() !== changes ||
       (account !== undefined && session.account() !== account);
     if (base === undefined) return { kind: 'failed' };
-    // The pair held while a sign-out runs is the account's that is leaving.
+    // The session held while a sign-out runs is the account's that is leaving.
     if (session.signingOut()) return { kind: 'unauthorized' };
     const key = call.keyed ? crypto.randomUUID() : undefined;
-    let renewed = false;
+    let checked = false;
     for (let retry = 0; ; retry += 1) {
-      const idToken = await session.getIdToken();
+      await session.restore();
       account ??= session.account();
-      // A sign-out or an account change since the call began ends it: this token may be another
-      // account's, and the call carries the first one's tag.
+      // A sign-out or an account change since the call began ends it: the browser's session may be
+      // another account's, and the call carries the first one's tag.
       if (moved()) return { kind: 'unauthorized' };
-      // Signed out, there is no token to wait for; a refresh the network lost is a lost connection.
-      if (idToken === undefined && session.status() !== 'signedIn' && !session.unanswered()) {
+      // Signed out, there is nothing to send under; a check the network lost is a lost connection.
+      if (session.status() === 'signedOut' && !session.unanswered())
         return { kind: 'unauthorized' };
-      }
-      let seen: Seen | undefined;
-      if (idToken !== undefined) {
-        // A token that names no account leaves the call nobody to name.
-        if (account === undefined) return { kind: 'failed' };
-        seen = await attempt(call, idToken, account, key);
-      }
-      // A session the API found over or another account's, before the route did anything, so even a
-      // call marked once goes again, one time, under its key and a pair renewed past the refused one.
-      const refused = seen?.status === 401 && errorOf(seen.body) !== TOO_OLD;
-      if (refused && idToken !== undefined && !renewed) {
-        renewed = true;
-        // A sign-out begun meanwhile cleared the cookies: a refresh now would ask for nobody's.
+      const seen = account === undefined ? undefined : await attempt(call, account, key);
+      // A session the API found over, replaced or another account's, before the route did anything: one
+      // check says which, and on the same account's even a call marked once goes again, one time, under
+      // its key.
+      if (seen?.status === 401 && errorOf(seen.body) !== TOO_OLD && !checked) {
+        checked = true;
+        // A sign-out begun meanwhile ends the session: there is nothing left to ask about.
         if (moved()) return { kind: 'unauthorized' };
-        const ended = () => session.status() === 'signedOut' && !session.unanswered();
-        let next = await session.renew(idToken);
-        // A renewal the relay could not answer is asked again on a token's schedule.
-        for (let lost = 0; next === undefined && !ended() && lost < RETRIES; lost += 1) {
+        let answered = await session.check();
+        for (let lost = 0; !answered && lost < RETRIES; lost += 1) {
           await backoff(lost);
           if (moved()) return { kind: 'unauthorized' };
-          next = await session.renew(idToken);
+          answered = await session.check();
         }
         if (moved()) return { kind: 'unauthorized' };
-        if (next === undefined) return ended() ? { kind: 'unauthorized' } : { kind: 'offline' };
+        if (!answered) return { kind: 'offline' };
         continue;
       }
-      // A pass with no token sent nothing, so even a call marked once waits for one.
+      // A pass whose load went unanswered sent nothing, so even a call marked once waits for one.
       const again = seen === undefined || seen.status === 429 || running(seen);
-      if (again && (!call.once || idToken === undefined) && retry < RETRIES) {
+      if (again && (!call.once || account === undefined) && retry < RETRIES) {
         await backoff(retry);
         continue;
       }

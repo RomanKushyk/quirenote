@@ -26,6 +26,8 @@ const hold = vi.hoisted(() => ({
   tab: undefined as Storage | undefined,
   /** The offer's «Створити ключ доступу»: the OS dialog and the relay behind it. */
   addPasskey: vi.fn(),
+  /** The relay has refused the session this page held. */
+  ended: false,
   /** `repo.patchSettings`, which the offer's box writes through, and the read it is paired with. */
   patchSettings: vi.fn(),
   readPasskeyOffer: vi.fn(),
@@ -34,7 +36,7 @@ vi.mock('../../auth/app', () => ({
   botCheckSitekey: 'site-key',
   cancelPasskey: vi.fn(),
   passkeyDeps: {},
-  session: { restore: vi.fn(async () => {}) },
+  session: { restore: vi.fn(async () => {}), ended: () => hold.ended },
   signInDeps: { authenticate: hold.sheet },
   startGoogle: vi.fn(),
   tabStorage: () => hold.tab,
@@ -120,6 +122,7 @@ beforeEach(() => {
   hold.newPassword.mockReset();
   hold.sheet.mockReset();
   hold.addPasskey.mockReset();
+  hold.ended = false;
   hold.patchSettings.mockReset().mockResolvedValue(undefined);
   hold.readPasskeyOffer.mockReset();
   hold.tab = undefined;
@@ -738,6 +741,19 @@ describe('the passkey offer’s box', () => {
       expect(hold.patchSettings).not.toHaveBeenCalled();
     },
   );
+
+  // The app's own gate then says the session ended; here a retry could only fail again.
+  it('leaves for the app when creating one finds the session over', async () => {
+    hold.addPasskey.mockImplementationOnce(async () => {
+      hold.ended = true;
+      return 'failed';
+    });
+    await toTheOffer();
+    await press(CREATE);
+
+    expect(await screen.findByText('home')).toBeTruthy();
+    expect(hold.patchSettings).not.toHaveBeenCalled();
+  });
 
   it('writes nothing through the step that follows a created passkey either', async () => {
     hold.addPasskey.mockResolvedValueOnce('created');

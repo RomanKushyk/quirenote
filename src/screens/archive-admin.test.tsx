@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { buildSeedBackup } from '@quirenote/core/seed';
 import type { Asset, Transaction } from '@quirenote/core/types';
 import { RouterProvider } from '../__fixtures__/router';
-import { fakeApi, ME_EMAIL, ME_USER_ID, type FakeApi } from '../__fixtures__/fake-api';
+import { fakeApi, type FakeApi } from '../__fixtures__/fake-api';
 import { uk } from '../i18n/messages';
 import type { ArchiveDiagnosis } from '../lib/repository';
 
@@ -57,7 +57,6 @@ beforeEach(async () => {
     },
     { today: TODAY },
   );
-  api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
   await session.respond({});
 });
 afterEach(cleanup);

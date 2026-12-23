@@ -7,7 +7,7 @@ import { createMemoryRouter } from 'react-router';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RouterProvider } from '../__fixtures__/router';
-import { fakeApi, ME_EMAIL, ME_USER_ID, type FakeApi } from '../__fixtures__/fake-api';
+import { fakeApi, ME_USER_ID, type FakeApi } from '../__fixtures__/fake-api';
 import { uk } from '../i18n/messages';
 import type { ArchiveOperation } from '../lib/repository';
 
@@ -50,7 +50,6 @@ const { session } = await import('../auth/app');
 
 beforeEach(async () => {
   api = fakeApi({}, { today: '2026-07-28' });
-  api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
   api.role = 'super_admin';
   await session.respond({});
 });

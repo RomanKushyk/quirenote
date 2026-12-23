@@ -70,7 +70,7 @@ export class ApiError extends Error {
     return this.reply.kind === 'conflict';
   }
 
-  /** No ID token to send, a renewal the relay refused, or an account that changed under the call:
+  /** Nobody signed in, a session a check found over, or an account that changed under the call:
    *  the caller is not signed in as the account it asked for. */
   get signedOut(): boolean {
     return this.reply.kind === 'unauthorized';

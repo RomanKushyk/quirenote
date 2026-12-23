@@ -69,16 +69,9 @@ describe('the app signed in', () => {
   });
 });
 
-// The API reads the cookie, the static CSRF header and the account this tab shows, which the ID
-// token names; the bearer stays beside them.
+// The API reads the cookie, the static CSRF header and the account this tab shows.
 describe('every data call', () => {
-  const claims = api.claims;
-  afterEach(() => {
-    api.claims = claims;
-  });
-
   it('carries the cookie, the CSRF header and the account, reads and writes alike', async () => {
-    api.claims = { sub: ME_USER_ID };
     await session.respond({});
 
     await queryClient.fetchQuery(viewQuery);

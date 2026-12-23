@@ -146,7 +146,7 @@ async function passkey(
     },
   });
   // It has just used a passkey, so there is none to offer.
-  if (answer.kind === 'tokens') return signedIn(false);
+  if (answer.kind === 'signedIn') return signedIn(false);
   if (answer.kind === 'refused') {
     return refused(answer.reason === 'notAuthorized' ? 'notFinished' : STEP[answer.reason]);
   }
@@ -234,7 +234,7 @@ export async function signInWithPassword(
   // The relay asks Cognito with the access token this answer sealed, so only once it has landed;
   // an answer it cannot give offers nothing, and the offer comes back on the next sign-in. The
   // account's setting is read beside it, and one that cannot be read is its default, on.
-  if (answer.kind === 'tokens') {
+  if (answer.kind === 'signedIn') {
     const takes = deps.takesPasskeyOffer().catch(() => SETTINGS_DEFAULTS.passkeyOffer);
     return signedIn((await deps.hasPasskey()) === false && (await takes));
   }
@@ -260,7 +260,13 @@ export async function setNewPassword(
     responses: { USERNAME: held.userId, NEW_PASSWORD: next },
   });
   // Approval minted this account and it has never held an access token, so it has no passkey.
-  if (answer.kind === 'tokens') return signedIn(true);
+  if (answer.kind === 'signedIn') return signedIn(true);
+  // A spent challenge is refused as an expired one, and this page's own lost answer may have spent it:
+  // the password is then set, the temporary one dead, and the session says so.
+  if (answer.kind === 'refused' && answer.reason === 'notAuthorized') {
+    await deps.session.check();
+    if (deps.session.account() === held.userId) return signedIn(true);
+  }
   if (answer.kind === 'refused') return refused(NEW_PASSWORD[answer.reason]);
   return refused('failed');
 }

@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { RouterProvider } from '../__fixtures__/router';
-import { fakeApi, ME_EMAIL, ME_USER_ID, type FakeApi } from '../__fixtures__/fake-api';
+import { fakeApi, ME_EMAIL, type FakeApi } from '../__fixtures__/fake-api';
 import { uk } from '../i18n/messages';
 import { SIDEBAR_ID } from './nav-ids';
 
@@ -75,7 +75,6 @@ const G = {
 
 beforeEach(async () => {
   api = fakeApi({}, { today: '2026-07-28' });
-  api.claims = { sub: ME_USER_ID, email: ME_EMAIL };
   api.hold = { date: '2026-11-29', cancellable: true };
   await session.respond({});
 });

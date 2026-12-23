@@ -248,7 +248,7 @@ export const GOOGLE_COMPLETE_BODY = {
 };
 
 /** What each call for an account names — every passkey call, sign-out everywhere and a Google
- *  re-authentication: the account its tab shows, the `sub` of that tab's ID token. */
+ *  re-authentication: the account its tab shows, the `sub` the session check named. */
 const ACCOUNT_KEYS = ['sub'] as const;
 /** What a flow cookie can carry: RFC 6265's cookie-octets less the `.` between its parts, no longer
  *  than a username `AdminUserGlobalSignOut` takes. */
@@ -302,8 +302,7 @@ const CHALLENGE = derived({
     },
   },
 });
-/** A refresh's tokens name whether Google is on: every page load asks this, so knowing costs no
- *  call of its own (Supabase publishes the same flag on `GET /settings`). */
+/** A refresh's tokens name whether Google is on, as the session check does. */
 const REFRESHED = derived({
   statusCode: 200,
   name: 'tokens',
@@ -367,12 +366,22 @@ const CREATION_OPTIONS = derived({
   example: { options: { challenge: '<base64url>', rp: { id: '<apex>', name: '<apex>' } } },
 });
 const REGISTERED = json(200, '{"status":"registered"}');
-/** `viaGoogle`, since `google` on this relay's other answers says whether Google is on. */
+/** `authAge`, the seconds since the sign-in and never the time of it: the page counts back from the
+ *  answer's arrival, so its own clock moves nothing. `viaGoogle` is this sign-in's; `google` says
+ *  whether Google is on, as this relay's other answers do. */
 const SESSION_HELD = derived({
   statusCode: 200,
   name: 'session',
   headers: ['cache-control'],
-  example: { sub: '<uuid>', email: '<address>', authTime: 1793014704, viaGoogle: false },
+  example: { sub: '<uuid>', email: '<address>', authAge: 90, viaGoogle: false, google: true },
+});
+/** Nobody is signed in, and whether Google is on: the sign-in page asks nothing else. No cookie is
+ *  cleared: the one a check carried may be older than the one the browser holds by now. */
+const NO_SESSION = derived({
+  statusCode: 401,
+  name: 'no_session',
+  headers: [],
+  example: { error: 'not_authorized', google: true },
 });
 
 /** A re-authentication that came back as another account: its flow is spent, and this browser keeps
@@ -449,7 +458,7 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
     CSRF,
     INTERNAL,
   ],
-  [SESSION_ROUTE]: [SESSION_HELD, NOT_AUTHORIZED, CSRF, INTERNAL],
+  [SESSION_ROUTE]: [SESSION_HELD, NO_SESSION, CSRF, INTERNAL],
 };
 
 /** What a request must carry beyond its body, for the document to publish: every route the relay
@@ -1269,7 +1278,7 @@ export const createRelay = (
   };
 
   /** A SECRET ROTATED IN PLACE leaves environments holding different ones, so a cookie this one cannot
-   *  open reads again the secret Cognito describes; one sealed under the other waits for a refresh. */
+   *  open reads again the secret Cognito describes; one sealed under the other waits for the next sign-in. */
   const opened = async (ids: Ids, sealed: string): Promise<string | undefined> => {
     const known = await cached(ids);
     const token = unseal(keyOf(known.secret), sealed);
@@ -1297,7 +1306,9 @@ export const createRelay = (
     return { ids, token };
   };
 
-  /** A PASSKEY CALL, with the tab's token. It writes no cookie, so takes no lock. */
+  /** A PASSKEY CALL, with the tab's token, while the account's session lives: the token outlasts an
+   *  idle one, and a passkey made then would be a way in that outlasts both. It writes no cookie, so
+   *  takes no lock. */
   const withToken = async (
     event: ApiEvent,
     route: string,
@@ -1307,6 +1318,15 @@ export const createRelay = (
     const held = (await tabToken(event, sub)) ?? NOT_AUTHORIZED;
     if ('statusCode' in held) return held;
     const { token } = held;
+    const id = cookieIn(event, SESSION_COOKIE);
+    if (id === undefined) return NOT_AUTHORIZED;
+    try {
+      const live = await withStore((store) => readSession(store, id, now()));
+      if (live?.userId !== sub) return NOT_AUTHORIZED;
+    } catch (err) {
+      console.error(`auth-relay: reading the session for ${route} failed`, loggable(err));
+      return INTERNAL;
+    }
     // Told apart from a token Cognito no longer takes, so the profile names Google only for this.
     if (lacksPasskeyScope(token)) return INSUFFICIENT_SCOPE;
     try {
@@ -1417,8 +1437,8 @@ export const createRelay = (
     const asked = exactly(parsed(event), ACCOUNT_KEYS);
     if (asked === undefined) return INVALID;
     const held = await tabToken(event, asked.sub);
-    // THE REFRESH COOKIE DECIDES, as on the refresh route: it outlives the access cookie, and while it
-    // is here one refresh may still bring a token, so the refusal stays plain for the app to ask.
+    // THE REFRESH COOKIE DECIDES, as on the refresh route: beside one the session may still stand, so
+    // the refusal stays plain, for the app to ask the session route.
     if (held === undefined) {
       return cookieIn(event, COOKIE) === undefined ? overHere(event, idsOf()) : NOT_AUTHORIZED;
     }
@@ -1476,15 +1496,20 @@ export const createRelay = (
 
   const session = async (event: ApiEvent): Promise<ApiResult> => {
     const id = cookieIn(event, SESSION_COOKIE);
-    if (id === undefined) return NOT_AUTHORIZED;
     try {
-      const held = await withStore((store) => readSession(store, id, now()));
-      if (held === undefined) return NOT_AUTHORIZED;
-      const { userId: sub, email, authenticatedAt: authTime, google: viaGoogle } = held;
+      const held =
+        id === undefined ? undefined : await withStore((store) => readSession(store, id, now()));
+      const google = await googleOn(idsOf());
+      if (held === undefined) {
+        return respond(NO_SESSION, {}, JSON.stringify({ error: 'not_authorized', google }));
+      }
+      const { userId: sub, email, authenticatedAt, google: viaGoogle } = held;
+      // Rounded up, so the rounding never makes a sign-in look younger than it is.
+      const authAge = Math.ceil(now() / 1000 - authenticatedAt);
       return respond(
         SESSION_HELD,
         { 'cache-control': NO_STORE },
-        JSON.stringify({ sub, email, authTime, viaGoogle }),
+        JSON.stringify({ sub, email, authAge, viaGoogle, google }),
       );
     } catch (err) {
       console.error('auth-relay: reading the session failed', loggable(err));
