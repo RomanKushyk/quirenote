@@ -1,0 +1,13 @@
+{
+  "env": {
+    "ISSUES_REPO": "RomanKushyk/quirenote",
+    "ISSUES_BASE": "dev",
+    "ISSUES_PROJECT": "2",
+    "ISSUES_PROJECT_ID": "PVT_kwHOBdM5uM4BhsbK",
+    "ISSUES_STATUS_FIELD": "PVTSSF_lAHOBdM5uM4BhsbKzhgnO_Y",
+    "ISSUES_STATUS_TRIAGE": "a96c3f78",
+    "ISSUES_STATUS_READY": "f75ad846",
+    "ISSUES_STATUS_IN_PROGRESS": "47fc9ee4",
+    "ISSUES_STATUS_DONE": "98236657"
+  }
+}
