@@ -744,6 +744,21 @@ describe('the notices a deletion queues', () => {
       expect(await holdOf()).toEqual({ due: DUE, requested: '2026-10-30T11:00:00.000Z' });
       expect(invoked).toEqual([]);
     });
+
+    // A DISABLE THAT LANDS BEFORE THE HOLD'S WRITE leaves the account disabled with nothing waiting,
+    // and the answer is the gate's for a disabled account: no deletion is scheduled over it.
+    it('holds nothing and sends nothing for an account disabled just before the hold', async () => {
+      const disabled = ahead(/SET deletion_due/, () =>
+        db.query("UPDATE app_user SET status = 'rejected'"),
+      );
+      const res = await post(LATER_BODY, { d: deps({ user: disabled }) });
+      expect(answer(res)).toEqual([403, { error: 'rejected' }]);
+      expect(await holdOf()).toEqual({ due: null, requested: null });
+      expect((await db.query('SELECT status FROM app_user')).rows).toEqual([
+        { status: 'rejected' },
+      ]);
+      expect(invoked).toEqual([]);
+    });
   });
 
   describe('cancelling it', () => {

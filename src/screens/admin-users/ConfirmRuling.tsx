@@ -27,6 +27,7 @@ const FINAL: ReadonlySet<string> = new Set([
   'not_found',
   'already_decided',
   'undecided',
+  'deletion_scheduled',
   'invalid_request',
 ]);
 const PRIMARY: ReadonlySet<Ruling> = new Set(['approve', 'enable']);

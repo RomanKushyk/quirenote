@@ -1891,6 +1891,109 @@ const observing = <T>(look: () => Promise<T>, seen: T[]): Notifier => ({
 const standing = async (email = EMAIL) =>
   (await rows(email)).map(({ status, decided_by }) => ({ status, decided_by }));
 
+/** The holder's own request for a deletion, as the schedule route stores it. */
+const schedule = (userId: string) =>
+  db.query(
+    `UPDATE app_user SET deletion_due = '2099-12-31', deletion_requested_at = now()
+      WHERE user_id = $1`,
+    [userId],
+  );
+
+// A DELETION AND A DISABLE ARE EACH GUARDED AGAINST THE OTHER'S STATE, so the two never meet: the
+// disabled letter says the data is kept, and the purge would delete it.
+describe('disabling an account whose deletion is scheduled', () => {
+  /** The row's own columns, the decision pair as text so a restamp shows. */
+  const stateOf = async () =>
+    (
+      await db.query<{
+        status: string;
+        decided_at: string;
+        decided_by: string;
+        due: string | null;
+      }>(
+        `SELECT status, decided_at::text AS decided_at, decided_by, deletion_due::text AS due
+           FROM app_user WHERE user_id = $1`,
+        [SUB],
+      )
+    ).rows;
+  const sessionsOf = async (userId: string) =>
+    (await db.query('SELECT 1 FROM "session" WHERE user_id = $1', [userId])).rows;
+  /** The real cluster, except that the holder presses the schedule just before the ruling's own
+   *  write: after this reject read the row, before its write. */
+  const heldDuring = (userId: string): SqlClient => ({
+    query: async <R>(text: string, values?: unknown[]) => {
+      if (text.includes("SET status = 'rejected'")) await schedule(userId);
+      return db.query<R>(text, values) as Promise<{ rows: R[] }>;
+    },
+  });
+  const address = [{ UserPoolId: POOL, Username: EMAIL }];
+
+  it('refuses it with its own 409, leaving the row, the identity and the sessions as they were', async () => {
+    await db.exec(insert(SUB, EMAIL, 'active'));
+    await insertSession(db, { userId: SUB, email: EMAIL });
+    await schedule(SUB);
+    const before = await stateOf();
+    const { idp, disabled, enabled, signedOut } = spy();
+
+    const res = await approve(db, idp, call(REJECT_ROUTE, SUB));
+
+    expect([res.statusCode, res.body]).toEqual([409, '{"error":"deletion_scheduled"}']);
+    expect(before).toEqual([expect.objectContaining({ status: 'active', due: '2099-12-31' })]);
+    expect(await stateOf()).toEqual(before);
+    expect([disabled, enabled, signedOut]).toEqual([[], [], []]);
+    expect(await sessionsOf(SUB)).toHaveLength(1);
+    expect(invoked).toEqual([]);
+  });
+
+  // The hold lands after the read this reject decided on, so only the write's own guard can see it.
+  it('refuses it the same when the hold lands between the read and the write, and the identity ends enabled', async () => {
+    await db.exec(insert(SUB, EMAIL, 'active'));
+    const [was] = await stateOf();
+    const { idp, disabled, enabled } = spy();
+
+    const res = await approve(heldDuring(SUB), idp, call(REJECT_ROUTE, SUB));
+
+    expect([res.statusCode, res.body]).toEqual([409, '{"error":"deletion_scheduled"}']);
+    expect([disabled, enabled]).toEqual([address, address]);
+    expect(await stateOf()).toEqual([{ ...was, due: '2099-12-31' }]);
+    expect(invoked).toEqual([]);
+  });
+
+  // The refusal ends with the hold: the account refused while held is disabled once it is cancelled.
+  it('disables the same account once the holder has cancelled, and asks for its letter', async () => {
+    await db.exec(insert(SUB, EMAIL, 'active'));
+    await schedule(SUB);
+    const { idp } = ruling({ [EMAIL]: { email: EMAIL } });
+
+    const refused = await approve(db, idp, call(REJECT_ROUTE, SUB));
+    expect([refused.statusCode, refused.body]).toEqual([409, '{"error":"deletion_scheduled"}']);
+    expect(invoked).toEqual([]);
+
+    await db.query(
+      'UPDATE app_user SET deletion_due = NULL, deletion_requested_at = NULL WHERE user_id = $1',
+      [SUB],
+    );
+    const res = await approve(db, idp, call(REJECT_ROUTE, SUB));
+
+    expect([res.statusCode, res.body]).toEqual([200, '{"status":"rejected"}']);
+    expect((await rows())[0].status).toBe('rejected');
+    expect(sent()).toEqual([disabledNotice]);
+  });
+
+  // The deletion the holder asked for may be carried out at once, so the delete takes a held row.
+  it('still deletes it from the users page’s route', async () => {
+    await seedAccount(db, LEAVING, LEAVING_EMAIL, 1_000);
+    await schedule(LEAVING);
+    const datasets = await datasetsOf(db, LEAVING);
+    const { idp } = holding({ [LEAVING_EMAIL]: { email: LEAVING_EMAIL } });
+
+    const res = await approve(db, idp, call(DELETE_ROUTE, LEAVING));
+
+    expect([res.statusCode, res.body]).toEqual([200, '{"status":"deleted"}']);
+    expect(await held(db, LEAVING, datasets)).toEqual(nothing);
+  });
+});
+
 // The account's holder is told once its write has landed, and never for a ruling that changed
 // nothing: the notice is queued, and a failure to queue it is not the route's.
 describe('the notices a ruling queues', () => {
@@ -2128,12 +2231,6 @@ describe('the notices a ruling queues', () => {
 
   // Nothing was decided, so nothing is told.
   describe('a refusal, a ruling that changed nothing, or a failure', () => {
-    const schedule = (userId: string) =>
-      db.query(
-        `UPDATE app_user SET deletion_due = '2099-12-31', deletion_requested_at = now()
-          WHERE user_id = $1`,
-        [userId],
-      );
     // Already off in the pool, so the repeat has nothing to disable.
     const off = { adminGetUser: async () => ({ Enabled: false }) };
 
@@ -2171,11 +2268,11 @@ describe('the notices a ruling queues', () => {
           return approve(db, ruling({ [EMAIL]: { email: EMAIL } }).idp, call(ENABLE_ROUTE, SUB));
         },
       ],
-      // The disabled letter says the data is kept, the enabled one that sign-in works as before.
-      // Neither is true while a deletion is scheduled.
+      // A scheduled deletion refuses the disable; the enabled letter says sign-in works as before,
+      // which is not true while one is scheduled.
       [
         'disabling an account whose deletion is scheduled',
-        200,
+        409,
         async () => {
           await db.exec(insert(SUB, EMAIL, 'active'));
           await schedule(SUB);

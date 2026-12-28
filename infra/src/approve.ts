@@ -1,7 +1,8 @@
 // `POST /admin/users/{id}/approve` and `/reject` — the two routes a super-admin rules with —
 // `/enable`, which undoes an account's rejection, and `DELETE /admin/users/{id}`, the deletion an
 // account holder asks the operator for. An account disabled, enabled or deleted here is mailed its
-// notice through `notify.ts`, but for the first two while a deletion is scheduled.
+// notice through `notify.ts`. An account whose deletion is scheduled is never disabled, so the
+// disabled letter, which says the data is kept, stays true.
 //
 // APPROVE IS A COGNITO WRITE, NOT A STATUS FLIP. `user_id` holds the Cognito `sub` and the row was
 // written before any identity existed, so approval MINTS the identity and REKEYS the row onto it —
@@ -119,6 +120,9 @@ const ALREADY_DECIDED = json(409, '{"error":"already_decided"}');
 // A DECLINE DELETES A PENDING APPLICATION ALREADY, and approval, not enable, admits one. Not the
 // gate's `pending`, which the app reads as the caller's own application.
 const UNDECIDED = json(409, '{"error":"undecided"}');
+// THE HOLDER SCHEDULED THEIR OWN DELETION: a disable would break the cancel it promised and the
+// letter that the data is kept. Not the gate's `scheduled`, which is about the caller.
+const DELETION_SCHEDULED = json(409, '{"error":"deletion_scheduled"}');
 // AN UNCONFIRMED ACCOUNT CLAIMED THE ADDRESS AND NEVER PROVED IT: Cognito holds a username as
 // taken even for a sign-up nobody confirmed, so an open window lets anyone take one they do not
 // hold. Its own refusal because the repair is outside this API — the account has to go.
@@ -137,7 +141,8 @@ const GATE = [
 
 /** WHAT EACH ROUTE CAN ANSWER, and the only list of it — `openapi.ts` builds the document from
  *  here, and `openapi.test.ts` catches a constant added above and not added to it. They differ
- *  in the success body, in `unclaimed_identity`, which only approve can reach, and in `undecided`,
+ *  in the success body, in `unclaimed_identity`, which only approve can reach, `deletion_scheduled`,
+ *  which only reject can, and in `undecided`,
  *  the pending row delete and enable refuse. Enable also answers `already_decided`, as the rulings
  *  do, for an account already on. */
 export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
@@ -152,7 +157,17 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
     UNCLAIMED_IDENTITY,
     INTERNAL,
   ],
-  [REJECT_ROUTE]: [REJECTED, ...GATE, INVALID, SELF, NOT_FOUND, DEMO, ALREADY_DECIDED, INTERNAL],
+  [REJECT_ROUTE]: [
+    REJECTED,
+    ...GATE,
+    INVALID,
+    SELF,
+    NOT_FOUND,
+    DEMO,
+    ALREADY_DECIDED,
+    DELETION_SCHEDULED,
+    INTERNAL,
+  ],
   [DELETE_ROUTE]: [DELETED, ...GATE, INVALID, SELF, NOT_FOUND, DEMO, UNDECIDED, INTERNAL],
   [ENABLE_ROUTE]: [
     ENABLED,
@@ -170,7 +185,8 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
 /** The stamps AS TEXT, because pg's Date keeps milliseconds and they hold microseconds. */
 const TARGET = `SELECT user_id, email, status, role, applied_at::text AS applied_at,
                        terms_version::text AS terms_version,
-                       terms_accepted_at::text AS terms_accepted_at, settings
+                       terms_accepted_at::text AS terms_accepted_at, settings,
+                       deletion_due::text AS deletion_due
                   FROM app_user WHERE user_id = $1`;
 
 /** `AND status = 'pending'` is not decoration: two approvals racing resolve to the SAME `sub`, so
@@ -189,11 +205,13 @@ const REPLACE = `INSERT INTO app_user (user_id, email, status, role, applied_at,
                          $7::timestamptz, $8)`;
 
 /** GUARDED ON THE STATUS THAT WAS READ, for the reason `REMOVE` is: a reject racing an approve
- *  must not write over the row the approval just made. NO ROWS MEANS THE STATUS MOVED UNDER US, so
- *  this reject is not the one that decided it. `RETURNING` is `asset-delete.ts`'s rule. */
+ *  must not write over the row the approval just made. AND ON NO HOLD, as the hold is guarded on the
+ *  status, so whichever of the two commits second is refused. NO ROWS MEANS THE ROW MOVED UNDER US,
+ *  and `MOVED` says which way. `RETURNING` is `asset-delete.ts`'s rule. */
 const DECIDE = `UPDATE app_user SET status = 'rejected', decided_at = now(), decided_by = $2
-                WHERE user_id = $1 AND status = $3
-                RETURNING user_id, deletion_due::text AS due`;
+                WHERE user_id = $1 AND status = $3 AND deletion_due IS NULL
+                RETURNING user_id`;
+const MOVED = `SELECT status, deletion_due IS NOT NULL AS held FROM app_user WHERE user_id = $1`;
 
 /** Guarded on `rejected`, as `DECIDE` is on the status it read. The decision pair names whoever
  *  ruled last, as a reject's does. */
@@ -217,6 +235,7 @@ type Target = {
   terms_version: string | null;
   terms_accepted_at: string | null;
   settings: string | null;
+  deletion_due: string | null;
 };
 
 /** `minted` IS WHAT THIS CALL MAY UNDO: an identity created here belongs to this approval and
@@ -425,6 +444,10 @@ async function rejectRow(
   // `UsernameAttributes: [email]` every account carries a UUID username, so this reaches every
   // LOCAL account however it was made, while a federated-only profile answers not-found
   // (*Auth model*; `docs/reference/COGNITO-POOL-PARAMS.md`).
+  //
+  // A HELD ACCOUNT IS REFUSED BEFORE ANY OF IT, and left exactly as it was. One disabled before the
+  // two were kept apart and held since is the repair below.
+  if (row.status === 'active' && row.deletion_due != null) return DELETION_SCHEDULED;
   const live = await idp
     .adminGetUser({ UserPoolId, Username: row.email })
     .then((found) => found.Enabled !== false)
@@ -463,23 +486,26 @@ async function rejectRow(
   // finds them, the row's id being a placeholder.
   if (pending) await endSessionsOf(client, row.user_id, row.email).catch(undone);
   const { rows } = await client
-    .query<{ user_id: string; due?: string | null }>(
+    .query<{ user_id: string }>(
       pending ? REMOVE : DECIDE,
       pending ? [row.user_id] : [row.user_id, decidedBy, row.status],
     )
     .catch(undone);
   if (rows.length === 0) {
-    console.error(`approve: reject matched no row for ${row.user_id}; it was decided elsewhere`);
     if (live) await restore(client, idp, UserPoolId, row);
+    // A hold that landed after the read: the status reads as it did, and the row is held.
+    if (!pending) {
+      const [moved] = (await client.query<{ status: string; held: boolean }>(MOVED, [row.user_id]))
+        .rows;
+      if (moved?.status === row.status && moved.held) return DELETION_SCHEDULED;
+    }
+    console.error(`approve: reject matched no row for ${row.user_id}; it was decided elsewhere`);
     return ALREADY_DECIDED;
   }
   if (!pending) {
     // BEFORE THE SIGN-OUT, which may fail: rejecting again finds the row decided and sends nothing.
-    // NONE WHILE A DELETION IS SCHEDULED: it says the data is kept, and the purge will delete it.
-    if (rows[0].due == null) {
-      const params = { disabledAt: new Date(notices.now()).toISOString() };
-      await notify(notices.notifier, { kind: 'account-disabled', userId: row.user_id, params });
-    }
+    const params = { disabledAt: new Date(notices.now()).toISOString() };
+    await notify(notices.notifier, { kind: 'account-disabled', userId: row.user_id, params });
     return (await endSessions(client, idp, UserPoolId, row)) ? REJECTED : INTERNAL;
   }
 
@@ -519,7 +545,8 @@ async function enableRow(
   });
   const { rows } = await client.query<{ due: string | null }>(REINSTATE, [row.user_id, decidedBy]);
   if (rows.length === 0) return ALREADY_DECIDED;
-  // None while a deletion is scheduled, as a reject: the gate still refuses all but the cancel.
+  // None for an account disabled before the two were kept apart and held since: the gate still
+  // refuses it all but the cancel.
   if (rows[0].due == null) {
     const params = { enabledAt: new Date(notices.now()).toISOString() };
     await notify(notices.notifier, { kind: 'account-enabled', userId: row.user_id, params });

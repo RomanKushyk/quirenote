@@ -90,6 +90,7 @@ const SENTENCE = {
   already_decided_application: 'Цю заявку вже розглянуто.',
   already_decided_disable: 'Обліковий запис уже вимкнено.',
   already_decided_enable: 'Обліковий запис уже ввімкнено.',
+  deletion_scheduled: 'Видалення цього облікового запису вже заплановано.',
   unclaimed_identity:
     'Цю адресу тримає непідтверджена реєстрація в Cognito. Видаліть її в консолі, тоді схваліть знову.',
   undecided: 'Це ще заявка: її схвалюють або відхиляють.',
@@ -563,6 +564,13 @@ const REFUSALS: { act: Act; answer: Canned; sentence: string; key?: string; arme
   },
   {
     act: 'disable',
+    answer: { status: 409, body: { error: 'deletion_scheduled' } },
+    sentence: SENTENCE.deletion_scheduled,
+    key: 'deletion_scheduled',
+    armed: false,
+  },
+  {
+    act: 'disable',
     answer: { status: 500, body: { error: 'internal' } },
     sentence: SENTENCE.internal_disable,
     key: 'internal',
@@ -645,6 +653,48 @@ describe('/admin/users, a sentence for every refusal', () => {
       expect(writes()).toHaveLength(1);
     });
   }
+
+  // Said in the page's language: the dialog is read again when it changes under an open one.
+  it('says a scheduled deletion in English as well, the key in mono and the action withdrawn', async () => {
+    const page = mount();
+    await open(
+      page,
+      CASES.find((c) => c.act === 'disable')!,
+    );
+    act(() => useSettings.setState({ language: 'en' }));
+    try {
+      await waitFor(() => expect(page.dialog()?.textContent).toContain('Disable the account?'));
+      api.rulings = [{ status: 409, body: { error: 'deletion_scheduled' } }];
+      fireEvent.click(within(page.dialog()!).getByRole('button', { name: 'Disable' }));
+      const alert = await waitFor(() => within(page.dialog()!).getByRole('alert'));
+      expect(alert.textContent).toContain('This account’s deletion is already scheduled.');
+      expect(alert.querySelector('.font-mono')?.textContent).toBe('deletion_scheduled');
+      expect(within(page.dialog()!).queryByRole('button', { name: 'Disable' })).toBeNull();
+      expect(document.activeElement?.textContent).toBe('Cancel');
+    } finally {
+      useSettings.setState({ language: 'uk' });
+    }
+  });
+
+  // NOT CANNED: the fake's own route refuses, as the real one does for a row the holder scheduled.
+  it('refuses the disable of an account the fake holds a scheduled deletion for', async () => {
+    const disable = CASES.find((c) => c.act === 'disable')!;
+    api.users = SEEDED().map((u) =>
+      u.email === disable.email ? { ...u, deletionDue: '2099-12-31' } : u,
+    );
+    const page = mount();
+    await open(page, disable);
+    expect(api.rulings).toEqual([]);
+    page.confirm('disable');
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await settle();
+    expect(api.users.find((u) => u.email === disable.email)?.status).toBe('active');
+    const alert = await waitFor(() => within(page.dialog()!).getByRole('alert'));
+    expect(alert.textContent).toContain(SENTENCE.deletion_scheduled);
+    expect(alert.querySelector('.font-mono')?.textContent).toBe('deletion_scheduled');
+    expect(within(page.dialog()!).queryByRole('button', { name: ACTION.disable })).toBeNull();
+    expect(document.activeElement?.textContent).toBe(CANCEL);
+  });
 
   it('renders the not-found when an action answers a gate key', async () => {
     const page = mount();

@@ -1045,6 +1045,7 @@ export const en = {
       unclaimed_identity:
         'An unconfirmed Cognito sign-up holds this address. Remove it in the console, then approve again.',
       undecided: 'This is still an application: approve or decline it.',
+      deletion_scheduled: 'This account’s deletion is already scheduled.',
       invalid_request: 'The server did not accept the request.',
       internal: 'The server failed. Try again.',
       internal_disable:
@@ -2768,6 +2769,7 @@ export const uk: Dict = {
       unclaimed_identity:
         'Цю адресу тримає непідтверджена реєстрація в Cognito. Видаліть її в консолі, тоді схваліть знову.',
       undecided: 'Це ще заявка: її схвалюють або відхиляють.',
+      deletion_scheduled: 'Видалення цього облікового запису вже заплановано.',
       invalid_request: 'Сервер не прийняв запит.',
       internal: 'Сервер не впорався. Спробуйте ще раз.',
       internal_disable:

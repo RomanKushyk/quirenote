@@ -2306,11 +2306,17 @@ write has landed and changing neither the answer nor the account when it cannot 
 disabled one goes before the sign-out, as Mastodon commits, notifies and only then runs what is left:
 a sign-out that fails is retried by rejecting again, and that call finds the row decided and cannot
 tell whether a letter went. The deleted one gives no reason: the route cannot tell a request from a
-breach, and the letter the terms promise before a breach closes an account is the operator's own. An
-account whose deletion is scheduled is mailed neither of the first two: one says the data is kept,
-the other that the holder signs in as before, but the purge deletes a held account whatever its
-status, and the gate refuses one enabled again until its deletion is cancelled. A declined
-application is mailed nothing. THE
+breach, and the letter the terms promise before a breach closes an account is the operator's own. AN
+ACCOUNT WHOSE DELETION IS SCHEDULED CANNOT BE DISABLED: the disable answers `deletion_scheduled`,
+a 409 of its own, and touches nothing, so the disabled letter's kept data, the holder's cancel until
+the last day and the purge never disagree. Backblaze's `SuspendAccount` refuses an account awaiting
+its purge, and GDPR art. 17(3) lists no suspension among the exceptions to erasure. Each write is
+guarded on the other's state, the disable on no hold and the hold on `active`, so whichever commits
+second is refused: a disable that lost puts its identity back on, and a schedule that lost answers
+as the gate answers a disabled account. The operator can still delete a held account at once, and
+disable it once its holder cancels. An account disabled and held before the two were kept apart is
+mailed neither letter on enabling, and the purge takes it on its day. A declined application is
+mailed nothing. THE
 APPLICATION IS THE APP'S
 OWN FORM, `/apply`, one address posted with no cookie, since its route reads none; the endpoint
 answers every address with one constant, so the form can say only that it was recorded. A CALLER THE

@@ -219,6 +219,7 @@ export const RULING_KEYS = [
   'already_decided',
   'undecided',
   'unclaimed_identity',
+  'deletion_scheduled',
   'internal',
 ] as const;
 export type RulingKey = (typeof RULING_KEYS)[number];

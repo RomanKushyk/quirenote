@@ -108,6 +108,11 @@ At 360, light: the same seven frames.
   - **Dialogs (wave 8).** D2 glass with a `field-border` edge at md and up (420), and the M2 inset sheet (12 from the edges) below. Content and copy are held. A refusal is 12 px `neg` above the buttons, with the key in mono.
   - **Fields (wave 8).** The repairs' date pickers and the users Select take the page fill (F2). The Select is 272 at md and up, and full width below.
 - **New copy:** none. Every string is the app’s or the users page record’s.
+  - *Amended by the owner's ruling on #951: one refusal sentence for a disable of an account whose deletion is scheduled ([below](#the-owners-ruling-on-951)).*
+
+## The owner's ruling on #951
+
+- **A disable meets a scheduled deletion.** An account whose holder scheduled its deletion cannot be disabled (`docs/DECISIONS.md` § Auth model). The refusal is the dialog's existing line, the action withdrawn as for the other final answers: «Видалення цього облікового запису вже заплановано.» / "This account’s deletion is already scheduled.", then `deletion_scheduled` in mono. It says what happened and nothing to do, as the page's other final lines do; only the holder's cancel lifts it.
 
 ## The owner's rulings on #694
 

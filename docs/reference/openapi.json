@@ -711,6 +711,11 @@
                     "value": {
                       "error": "already_decided"
                     }
+                  },
+                  "deletion_scheduled": {
+                    "value": {
+                      "error": "deletion_scheduled"
+                    }
                   }
                 }
               }

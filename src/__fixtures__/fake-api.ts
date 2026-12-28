@@ -48,6 +48,8 @@ export interface FakeUser {
   status: 'pending' | 'active' | 'rejected';
   appliedAt: string;
   decidedAt: string | null;
+  /** The last day of a deletion the holder scheduled; the list does not serve it. */
+  deletionDue?: string;
 }
 
 /** A canned answer: a status and its body, or no answer at all. */
@@ -634,7 +636,9 @@ export function fakeApi(
       .filter((u) => u.status === status)
       .sort((a, b) => (before(a, b) ? -1 : 1));
     const rest = cursor === null ? ordered : ordered.filter((u) => before({ ...u, appliedAt: at, id }, u));
-    const users = rest.slice(0, limit);
+    const users = rest
+      .slice(0, limit)
+      .map(({ id, email, status, appliedAt, decidedAt }) => ({ id, email, status, appliedAt, decidedAt }));
     await api.holdUsersRead;
     const last = users.at(-1);
     const next =
@@ -670,6 +674,7 @@ export function fakeApi(
       }
     } else if (act === 'reject') {
       if (row.status === 'rejected') reply = json({ error: 'already_decided' }, 409);
+      else if (row.deletionDue !== undefined) reply = json({ error: 'deletion_scheduled' }, 409);
       else {
         if (row.status === 'pending') api.users = api.users.filter((u) => u !== row);
         else Object.assign(row, { status: 'rejected', decidedAt: stamp });

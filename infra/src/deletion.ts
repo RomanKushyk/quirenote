@@ -131,11 +131,13 @@ export interface DeletionDeps {
 
 // ONLY WHILE NONE WAITS, so a second press keeps the first one's day and instant. Both writes
 // return the row they changed, so a press that changed nothing sends no notice, and the day comes
-// with the hold: once held, no later press is let in to send what a failed read of it lost.
+// with the hold: once held, no later press is let in to send what a failed read of it lost. ONLY
+// WHILE ACTIVE, as the disable is guarded on no hold, so whichever of the two commits second is
+// refused: a disabled account is never held.
 const HOLD = `UPDATE app_user SET deletion_due = $2, deletion_requested_at = $3
-               WHERE user_id = $1 AND deletion_due IS NULL
+               WHERE user_id = $1 AND deletion_due IS NULL AND status = 'active'
               RETURNING deletion_due::text AS due`;
-const HELD_DAY = `SELECT deletion_due::text AS due FROM app_user WHERE user_id = $1`;
+const HELD_DAY = `SELECT deletion_due::text AS due, status FROM app_user WHERE user_id = $1`;
 const CANCEL = `UPDATE app_user SET deletion_due = NULL, deletion_requested_at = NULL
                  WHERE user_id = $1 AND deletion_due IS NOT NULL
                 RETURNING user_id`;
@@ -204,7 +206,12 @@ export async function deleteOwnAccount(deps: DeletionDeps, event: ApiEvent): Pro
         const params = { requestedAt, lastDay: held.due };
         await notify(deps.notifier, { kind: 'deletion-scheduled', userId, params });
       }
-      const { due } = held ?? (await deps.user.query<{ due: string }>(HELD_DAY, [userId])).rows[0];
+      const day =
+        held ??
+        (await deps.user.query<{ due: string; status: string }>(HELD_DAY, [userId])).rows[0];
+      // A disable that landed after the gate: answered as the gate now answers this account.
+      if ('status' in day && day.status !== 'active') return REJECTED;
+      const { due } = day;
       return respond(SCHEDULED_FOR, {}, JSON.stringify({ status: 'scheduled', date: due }));
     }
 
