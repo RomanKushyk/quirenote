@@ -66,6 +66,7 @@ At 360, light: the same five states.
   - The card at 440 / 336, padding 28 / 22, r24, top 64 / 16.
   - Every step's content and copy.
     - *Amended by wave 40: the passkey offer gains a box under «Не зараз» ([Wave 40](#wave-40-a-box-that-stops-the-passkey-offer)).*
+    - *Overturned by wave 51: the box goes, and a line stands in its place ([Wave 51](#wave-51-the-passkey-offer-is-made-once-and-its-box-goes)).*
     - *Amended by wave 41: the password step has no widget while it holds the address step's session ([Wave 41](#wave-41-the-password-step-takes-its-widget-only-when-it-holds-no-session)).*
   - "No refusal sentence moves its button".
     - *Overturned by wave 41 for the password step: once it holds no session, the widget enters above «Увійти», which moves down ([Wave 41](#wave-41-the-password-step-takes-its-widget-only-when-it-holds-no-session)).*
@@ -87,6 +88,7 @@ At 360, light: the same five states.
   - *Amended by wave 37 on /privacy and /terms: the plate and «quirenote» are one link to `/` ([legal.md](legal.md#wave-37-the-way-home-and-the-contents-arrow)).*
 - **Contents.** Unchanged: every step, sentence and slot as the record has them. Fields already take the page fill (wave 8's F2).
   - *Amended by wave 40: the passkey offer gains a box under «Не зараз» ([Wave 40](#wave-40-a-box-that-stops-the-passkey-offer)).*
+  - *Overturned by wave 51: the box goes, and a line stands in its place ([Wave 51](#wave-51-the-passkey-offer-is-made-once-and-its-box-goes)).*
   - *Amended by wave 41: the password step's slot is there only while the step holds no session ([Wave 41](#wave-41-the-password-step-takes-its-widget-only-when-it-holds-no-session)).*
 
 ## Rejected
@@ -162,6 +164,8 @@ Brief #903. The links line under the card gains the version, in the one recipe w
   - In the chrome-devtools MCP, at 1280 and 360, both themes: one line under the card, no horizontal scroll at 360.
 
 ## Wave 40: a box that stops the passkey offer
+
+*Overturned by wave 51: the box and its setting go, and the offer is made once in a browser ([Wave 51](#wave-51-the-passkey-offer-is-made-once-and-its-box-goes)).*
 
 Brief #459 (on the issue, with its amendment). The passkey offer follows every password sign-in while the account has no passkey, and «Не зараз» was remembered nowhere. The owner asked for a «Більше не питати» box on that step, owned by the account. The way back is «Створити ключ доступу» on `/profile`, which this wave draws in [rail-and-account-foot.md](rail-and-account-foot.md#wave-40-creating-a-passkey-on-profile). Three steps settled the box, drawn on the live offer step. Its step 4, a `/profile` switch, was overturned by the owner after research and replaced by that button. #460 builds the box.
 
@@ -293,6 +297,47 @@ The rounds: step 1, the place, [at 1280](renders/w41s1-1280.jpeg) and [at 360](r
   - DECISIONS, with the code:
     - *Auth model*'s "starts afresh" sentence and its "every `/auth/start` carries a token from the widget of the step that sends it" wording, for the password step.
     - *Interaction rules* names the exception to "A click target never moves under a hovering pointer": the password step's widget opening above «Увійти» in sign-in, and above «Підтвердити» in re-authentication, whenever the step holds no session.
+
+## Wave 51: the passkey offer is made once, and its box goes
+
+#968, with no brief of its own: the owner asked for Renuix's rule in place of the box, and signed the line from these renders. The offer is made once for an account in a browser, and either answer is final there. A person who wants a passkey later makes one with «Створити ключ доступу» on `/profile` (Wave 40).
+
+It overturns [Wave 40](#wave-40-a-box-that-stops-the-passkey-offer)'s box, its label and its account setting. Wave 40's button on `/profile` stands. Nothing else on the step changes: the title, the lead, both buttons and the outcome sentence stay as built.
+
+### Renders
+
+At 1280, in both themes, with the outcome sentence shown, and in English.
+
+![The passkey offer with its line at 1280: dark, light, the outcome shown, and English](renders/w51f1.jpeg)
+
+At 360, the same states.
+
+![The passkey offer with its line at 360: dark, light, the outcome shown, and English](renders/w51f2.jpeg)
+
+### Signed
+
+- **The line.** «Створити його можна й потім, у профілі.» / "You can also create one later, in your profile.", 12 / 16 in `muted`, plain text and no link.
+- **Where.** In the box's place: 12 under «Не зараз», left-aligned with the title, the outcome sentence under it. One line at both widths in both languages.
+- **Nothing moves.** The outcome sentence arriving moves neither button nor the line.
+- **What answers the offer.** «Не зараз», or a passkey created. A cancelled or failed creation does not: the offer stays, and left unanswered it comes back at the next sign-in.
+
+### Rejected
+
+- «Додати його можна й потім, у профілі.», after Renuix's own sentence: both buttons the line speaks of say «Створити».
+- «Запитуємо один раз. Створити ключ можна й потім, у профілі.»: longer, and it says how the app behaves where the person needs only the way back.
+
+### Settled by research
+
+- **A way back is named.** Google's passkey guide, on an offer left without a passkey: let the person "revisit and create a new passkey in the future, such as from the security settings".
+- **Once.** Wave 40 already cites the DSA's Art. 25(3)(b) on asking again after a refusal.
+
+### Implementation checks
+
+- #968:
+  - The line stands after the buttons' column and before `StepAlert`; no checkbox is on the step.
+  - In the chrome-devtools MCP at 1280 and 360, both themes: the line's place and size, and nothing moving when an outcome sentence shows.
+  - `navigation-map.md` *Sign-in*, «The passkey offer» and its interactions.
+  - DECISIONS: *Auth model*, *Persistence today* and *Legal documents*' storage list.
 
 ## Перенесено
 

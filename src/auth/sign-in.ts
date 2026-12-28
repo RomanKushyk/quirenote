@@ -1,5 +1,4 @@
 import { canonicalAddress } from '@quirenote/core/address';
-import { SETTINGS_DEFAULTS } from '@quirenote/core/settings';
 import type { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 
 import { addressRefusal } from './apply';
@@ -16,8 +15,8 @@ export interface SignInDeps {
   authenticate: (options: PublicKeyCredentialRequestOptionsJSON) => Promise<unknown>;
   /** Whether Cognito lists a passkey for the account just signed in; undefined when it cannot say. */
   hasPasskey: () => Promise<boolean | undefined>;
-  /** Whether that account's setting still takes the offer; rejects when the account cannot say. */
-  takesPasskeyOffer: () => Promise<boolean>;
+  /** Whether that account has answered the passkey offer in this browser. */
+  offerAnswered: (account: string | undefined) => boolean;
 }
 
 export type SignInRefusal =
@@ -58,6 +57,8 @@ export type SignInOutcome =
   | { kind: 'refused'; reason: SignInRefusal };
 
 const signedIn = (offerPasskey: boolean): SignInOutcome => ({ kind: 'signedIn', offerPasskey });
+/** Whether the account just signed in is still to answer the offer in this browser. */
+const unanswered = (deps: SignInDeps) => !deps.offerAnswered(deps.session.account());
 const refused = (reason: SignInRefusal): SignInOutcome => ({ kind: 'refused', reason });
 
 // A 401 blames nobody in particular: the relay answers a wrong password and an unknown address
@@ -232,11 +233,9 @@ export async function signInWithPassword(
   if (typeof proof === 'string') return refused(proof);
   const { answer, userId } = proof;
   // The relay asks Cognito with the access token in the session's row, so only once the sign-in has landed;
-  // an answer it cannot give offers nothing, and the offer comes back on the next sign-in. The
-  // account's setting is read beside it, and one that cannot be read is its default, on.
+  // an answer it cannot give offers nothing, and the offer comes back on the next sign-in.
   if (answer.kind === 'signedIn') {
-    const takes = deps.takesPasskeyOffer().catch(() => SETTINGS_DEFAULTS.passkeyOffer);
-    return signedIn((await deps.hasPasskey()) === false && (await takes));
+    return signedIn(unanswered(deps) && (await deps.hasPasskey()) === false);
   }
   if (answer.kind === 'refused') return refused(STEP[answer.reason]);
   // A temporary password: the first sign-in, where the account sets its own.
@@ -260,12 +259,12 @@ export async function setNewPassword(
     responses: { USERNAME: held.userId, NEW_PASSWORD: next },
   });
   // Approval minted this account and it has never held an access token, so it has no passkey.
-  if (answer.kind === 'signedIn') return signedIn(true);
+  if (answer.kind === 'signedIn') return signedIn(unanswered(deps));
   // A spent challenge is refused as an expired one, and this page's own lost answer may have spent it:
   // the password is then set, the temporary one dead, and the session says so.
   if (answer.kind === 'refused' && answer.reason === 'notAuthorized') {
     await deps.session.check();
-    if (deps.session.account() === held.userId) return signedIn(true);
+    if (deps.session.account() === held.userId) return signedIn(unanswered(deps));
   }
   if (answer.kind === 'refused') return refused(NEW_PASSWORD[answer.reason]);
   return refused('failed');

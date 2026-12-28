@@ -27,7 +27,6 @@ const COPY: AccountSettings = {
   collapsedNavGroups: ['entry'],
   sidebarCollapsed: true,
   period: '3m',
-  passkeyOffer: false,
 };
 const ACCOUNT: AccountSettings = {
   defaultCurrency: 'UAH',
@@ -40,7 +39,6 @@ const ACCOUNT: AccountSettings = {
   collapsedNavGroups: ['analytics'],
   sidebarCollapsed: false,
   period: '12m',
-  passkeyOffer: true,
 };
 
 const deviceStore = (device: Partial<Device> = {}) =>

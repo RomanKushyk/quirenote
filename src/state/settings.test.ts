@@ -24,7 +24,6 @@ const DEFAULTS: PersistedSettings = {
   collapsedNavGroups: [],
   sidebarCollapsed: false,
   period: 'all',
-  passkeyOffer: true,
 };
 
 // Watched, not replaced: the rule for each account field is core's, which the server runs on a

@@ -10,6 +10,7 @@ import { createApply } from './apply';
 import { botCheckSitekeyFor, environmentFor } from './environment';
 import { beginGoogle } from './google';
 import { type PasskeyDeps, hasPasskey } from './passkey';
+import { offerAnswered } from './passkey-offer';
 import { createRelay } from './relay';
 import { createSession } from './session';
 import type { SignInDeps } from './sign-in';
@@ -38,13 +39,13 @@ export const passkeyDeps: PasskeyDeps = {
   register: (optionsJSON) => startRegistration({ optionsJSON }),
 };
 
-/** Without the setting's read, which is the user API's: its client is made over this session. */
-export const signInDeps: Omit<SignInDeps, 'takesPasskeyOffer'> = {
+export const signInDeps: SignInDeps = {
   relay,
   session,
   poolName: environment?.userPoolId.split('_')[1],
   authenticate: (optionsJSON) => startAuthentication({ optionsJSON }),
   hasPasskey: () => hasPasskey(passkeyDeps),
+  offerAnswered,
 };
 
 /** Closes a passkey sheet or dialog still open when its step is left. */

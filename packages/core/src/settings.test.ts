@@ -22,7 +22,6 @@ const DEFAULTS: AccountSettings = {
   collapsedNavGroups: [],
   sidebarCollapsed: false,
   period: 'all',
-  passkeyOffer: true,
 };
 
 /** One value each field takes that is not its default, and one it refuses. */
@@ -37,7 +36,6 @@ const FIELDS: [name: keyof AccountSettings, ok: unknown, refused: unknown[]][] =
   ['collapsedNavGroups', ['analytics'], ['a', {}, [1], [null]]],
   ['sidebarCollapsed', true, ['true', 1, 'yes']],
   ['period', '3m', ['1y', 'ALL', 3, ['all']]],
-  ['passkeyOffer', false, ['false', 0, 'yes']],
 ];
 
 describe('the account’s settings', () => {
@@ -53,7 +51,6 @@ describe('the account’s settings', () => {
       'collapsedNavGroups',
       'sidebarCollapsed',
       'period',
-      'passkeyOffer',
     ]);
     expect(Object.keys(SETTINGS_DEFAULTS)).toEqual([...SETTING_NAMES]);
     expect(SETTINGS_DEFAULTS).toEqual(DEFAULTS);
@@ -88,13 +85,6 @@ describe('sanitiseSettings, the rule for each field', () => {
     expect(
       sanitiseSettings({ dismissedReminders: ['a', 5, null, 'b'], collapsedNavGroups: ['x', {}] }),
     ).toEqual({ ...DEFAULTS, dismissedReminders: ['a', 'b'], collapsedNavGroups: ['x'] });
-  });
-
-  // The offer is on until an account turns it off, so a column written before it existed reads on.
-  it('reads the offer as on where the account never named it', () => {
-    expect(SETTINGS_DEFAULTS.passkeyOffer).toBe(true);
-    expect(sanitiseSettings({}).passkeyOffer).toBe(true);
-    expect(sanitiseSettings({ period: '3m' }).passkeyOffer).toBe(true);
   });
 
   it('takes the known fields and drops the rest, a per-device one included', () => {
@@ -144,10 +134,20 @@ describe('settingsOf, the column as it reads', () => {
     expect(settingsOf('{"period":"1y","language":"en"}')).toEqual({ ...DEFAULTS, language: 'en' });
   });
 
-  it('reads the offer off where it is stored off, and on where it is absent or malformed', () => {
-    expect(settingsOf('{"passkeyOffer":false}')).toEqual({ ...DEFAULTS, passkeyOffer: false });
-    expect(settingsOf('{"period":"3m"}').passkeyOffer).toBe(true);
-    expect(settingsOf('{"passkeyOffer":"false"}').passkeyOffer).toBe(true);
+  // The passkey offer was once an account setting, and a column written then may still hold it.
+  it.each(['{"passkeyOffer":false}', '{"passkeyOffer":true}', '{"passkeyOffer":"false"}'])(
+    'does not serve a stored passkeyOffer, as in %s',
+    (stored) => {
+      expect(settingsOf(stored)).toEqual(DEFAULTS);
+      expect(Object.keys(settingsOf(stored))).toEqual([...SETTING_NAMES]);
+      expect(settingsOf(stored)).not.toHaveProperty('passkeyOffer');
+    },
+  );
+
+  it('serves the fields stored beside it, and not it', () => {
+    const sane = settingsOf('{"language":"en","passkeyOffer":false,"period":"3m"}');
+    expect(sane).toEqual({ ...DEFAULTS, language: 'en', period: '3m' });
+    expect(sane).not.toHaveProperty('passkeyOffer');
   });
 });
 
@@ -219,13 +219,21 @@ describe('patchSettings merges the fields it names', () => {
     );
   });
 
-  it('writes the offer last, after the period, and keeps it through a patch of another field', () => {
-    const result = patchSettings(null, { passkeyOffer: false, period: '3m' });
+  // A column written while the passkey offer was a setting still holds it: no field is for it now,
+  // so it is a member like any other the write keeps, and the answer never carries it.
+  it('writes back a stored passkeyOffer after the fields, answers settings without it, and succeeds', () => {
+    const stored = '{"passkeyOffer":false}';
+    const result = patchSettings(stored, { period: '3m' });
     expect(text(result)).toBe('{"period":"3m","passkeyOffer":false}');
-    expect(settings(result)).toEqual({ ...DEFAULTS, period: '3m', passkeyOffer: false });
-    expect(text(patchSettings(text(result), { language: 'en' }))).toBe(
-      '{"language":"en","period":"3m","passkeyOffer":false}',
-    );
+    expect(settings(result)).toEqual({ ...DEFAULTS, period: '3m' });
+    expect(settings(result)).not.toHaveProperty('passkeyOffer');
+  });
+
+  it('writes back a stored passkeyOffer whichever field another patch names', () => {
+    const stored = '{"language":"en","passkeyOffer":false}';
+    const result = patchSettings(stored, { couponSuggest: false });
+    expect(text(result)).toBe('{"language":"en","couponSuggest":false,"passkeyOffer":false}');
+    expect(settings(result)).toEqual({ ...DEFAULTS, language: 'en', couponSuggest: false });
   });
 
   it('leaves a stored value its rule refuses as stored, and answers its default', () => {
@@ -304,7 +312,7 @@ describe('patchSettings merges the fields it names', () => {
 });
 
 describe('patchSettings refuses what the sanitiser would not keep', () => {
-  it.each(['theme', 'currency', 'accent', 'constructor', 'toString'])(
+  it.each(['theme', 'currency', 'accent', 'constructor', 'toString', 'passkeyOffer'])(
     'refuses %s, which is no account setting, even to reset it',
     (field) => {
       expect(patchSettings(null, { [field]: 'x' })).toEqual({
@@ -323,6 +331,16 @@ describe('patchSettings refuses what the sanitiser would not keep', () => {
       });
     });
   }
+
+  // The value it once took is no more welcome than any other: no build writes it again.
+  it('refuses passkeyOffer set to false, whole, with the fields beside it', () => {
+    expect(patchSettings('{"language":"en"}', { period: '3m', passkeyOffer: false })).toEqual({
+      issues: [{ field: 'passkeyOffer', code: 'unknown-key' }],
+    });
+    expect(patchSettings(null, { passkeyOffer: false })).toEqual({
+      issues: [{ field: 'passkeyOffer', code: 'unknown-key' }],
+    });
+  });
 
   it('refuses a list with an element that is not a string, where a read keeps the strings', () => {
     expect(patchSettings(null, { dismissedReminders: ['a', 5] })).toEqual({

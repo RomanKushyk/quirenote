@@ -1,5 +1,6 @@
 import { SCROLL_STORE } from '../../app/scroll-store';
 import { REAUTHENTICATING } from '../../auth/google';
+import { PASSKEY_OFFERED_KEY } from '../../auth/passkey-offer';
 import { RETURN_TO } from '../../auth/return-to';
 import { RETURNING } from '../../auth/signed-out';
 import type { Dict } from '../../i18n/messages';
@@ -8,7 +9,7 @@ import { DRAFT_KEY, SETTINGS_KEY } from '../../lib/storage-keys';
 import { LegalDocument } from '../legal/LegalDocument';
 
 /** The day the notice's text last changed; it reads at the top (*Legal documents*). */
-const UPDATED = '2026-12-23';
+const UPDATED = '2026-12-29';
 
 type Rows = Dict['privacy']['sections']['cookies']['rows'];
 
@@ -20,6 +21,7 @@ const ENTRIES: [name: string | undefined, row: keyof Rows][] = [
   // Named in the copy: it is Cognito's, on another host.
   [undefined, 'cognito'],
   [SETTINGS_KEY, 'settings'],
+  [PASSKEY_OFFERED_KEY, 'passkeyOffer'],
   [DRAFT_KEY, 'draft'],
   [`${RETURNING}, ${REAUTHENTICATING}`, 'handoff'],
   [RETURN_TO, 'returnTo'],

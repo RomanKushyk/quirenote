@@ -29,20 +29,27 @@ const hold = vi.hoisted(() => ({
   addPasskey: vi.fn(),
   /** The relay has refused the session this page held. */
   ended: false,
-  /** `repo.patchSettings`, which the offer's box writes through, and the read it is paired with. */
+  /** The account the session names, which an offer is made to. */
+  account: undefined as string | undefined,
+  /** What the session says: a test where the page leaves of itself sets it, as the sign-in would. */
+  status: 'signedOut' as 'signedOut' | 'signedIn',
+  /** `repo.patchSettings`, which no answer to the offer may call. */
   patchSettings: vi.fn(),
-  readPasskeyOffer: vi.fn(),
 }));
 vi.mock('../../auth/app', () => ({
   botCheckSitekey: 'site-key',
   cancelPasskey: vi.fn(),
   passkeyDeps: {},
-  session: { restore: vi.fn(async () => {}), ended: () => hold.ended },
+  session: {
+    restore: vi.fn(async () => {}),
+    ended: () => hold.ended,
+    account: () => hold.account,
+  },
   signInDeps: { authenticate: hold.sheet },
   startGoogle: vi.fn(),
   tabStorage: () => hold.tab,
   useGoogle: () => false,
-  useSessionStatus: () => 'signedOut',
+  useSessionStatus: () => hold.status,
 }));
 vi.mock('../../auth/sign-in', () => ({
   signInWithAddress: hold.address,
@@ -56,7 +63,6 @@ vi.mock('../../lib/api', () => ({
     // handles from Node.
     patchSettings: (fields: unknown) =>
       new Promise((resolve, reject) => void hold.patchSettings(fields).then(resolve, reject)),
-    readPasskeyOffer: hold.readPasskeyOffer,
   },
 }));
 vi.mock('./BotCheck', () => ({
@@ -74,6 +80,15 @@ const { SignIn } = await import('./SignIn');
 
 const EMAIL = 'someone@example.com';
 const HELD = { session: 'held-session', userId: 'user-id' };
+/** The browser's record of the accounts that have answered the offer, as it is kept on disk. */
+const OFFERED = 'quirenote-passkey-offered';
+/** The browser's storage, over a map: under this Node, jsdom has no `localStorage` to give. */
+const disk = new Map<string, string>();
+const memory = {
+  getItem: (key: string) => disk.get(key) ?? null,
+  setItem: (key: string, value: string) => void disk.set(key, value),
+  removeItem: (key: string) => void disk.delete(key),
+};
 /** The copy, character for character. */
 const PENDING = 'Перевірка безпеки ще триває. Спробуйте ще раз за мить.';
 const EXPIRED = 'Час на встановлення пароля минув. Введіть тимчасовий пароль ще раз.';
@@ -144,8 +159,11 @@ beforeEach(() => {
   hold.addPasskey.mockReset();
   hold.ended = false;
   hold.patchSettings.mockReset().mockResolvedValue(undefined);
-  hold.readPasskeyOffer.mockReset();
+  hold.account = 'u1';
+  hold.status = 'signedOut';
   hold.tab = undefined;
+  disk.clear();
+  vi.stubGlobal('localStorage', memory);
 });
 afterEach(() => {
   cleanup();
@@ -153,6 +171,7 @@ afterEach(() => {
   booted = undefined;
   window.history.replaceState(null, '', '/');
   window.sessionStorage.clear();
+  vi.unstubAllGlobals();
 });
 
 // The fact a sign-out through Cognito's logout carries in this tab is said only by the logout's own
@@ -657,6 +676,34 @@ describe('«Встановіть пароль» answers the held challenge, and 
     expect(hold.password).toHaveBeenCalledTimes(1);
   });
 
+  // The first sign-in follows the offer's rule as a password sign-in does: `offerPasskey` says
+  // whether it is made (signed-out.md § Wave 51).
+  it('leaves for the app when the account has answered the offer already', async () => {
+    await toTheNewPassword();
+    hold.newPassword.mockImplementationOnce(async () => {
+      hold.status = 'signedIn';
+      return { kind: 'signedIn', offerPasskey: false } satisfies SignInOutcome;
+    });
+    type(uk.auth.setPassword.label, 'My-Own-Pass-8!');
+    await press(SAVE);
+
+    expect(screen.queryByText(uk.auth.addPasskey.title)).toBeNull();
+    expect(await screen.findByText('home')).toBeTruthy();
+  });
+
+  it('shows the offer to an account that has not, and records that account on «Не зараз»', async () => {
+    await toTheNewPassword();
+    hold.newPassword.mockResolvedValueOnce({ kind: 'signedIn', offerPasskey: true });
+    type(uk.auth.setPassword.label, 'My-Own-Pass-8!');
+    await press(SAVE);
+
+    expect(screen.getByText(uk.auth.addPasskey.title)).toBeTruthy();
+    expect(disk.get(OFFERED)).toBeUndefined();
+    await press(new RegExp(uk.auth.addPasskey.later));
+    expect(await screen.findByText('home')).toBeTruthy();
+    expect(JSON.parse(disk.get(OFFERED) ?? 'null')).toEqual(['u1']);
+  });
+
   it('returns an expired session to the password step, and keeps the new password for it', async () => {
     await toTheNewPassword();
     hold.newPassword.mockResolvedValueOnce({ kind: 'refused', reason: 'expired' });
@@ -679,13 +726,15 @@ describe('«Встановіть пароль» answers the held challenge, and 
   });
 });
 
-// Wave 40: «Більше не питати» turns the offer off for the account, and only «Не зараз» writes it.
-describe('the passkey offer’s box', () => {
-  const NEVER = 'Більше не питати';
+// Wave 51: the offer is made once to an account in a browser. «Не зараз» and a created passkey
+// answer it, and the browser records the account the offer was made to; nothing else does, so it
+// returns at the next sign-in. The record is the real one, over a map in place of `localStorage`.
+describe('the passkey offer', () => {
   const CREATE = new RegExp(uk.auth.addPasskey.create);
   const LATER = new RegExp(uk.auth.addPasskey.later);
-  const box = () => screen.getByRole<HTMLInputElement>('checkbox', { name: NEVER });
-  const tick = () => act(async () => void box().click());
+  const CONTINUE_TO_APP = new RegExp(uk.auth.addPasskey.continue);
+  const FROM_PROFILE = 'Створити його можна й потім, у профілі.';
+  const recorded = () => disk.get(OFFERED) ?? null;
 
   /** The password step answered with an offer, as a password sign-in with no passkey is. */
   async function toTheOffer() {
@@ -700,100 +749,119 @@ describe('the passkey offer’s box', () => {
     expect(screen.getByText(uk.auth.addPasskey.title)).toBeTruthy();
   }
   const settled = () => act(() => new Promise((settle) => setTimeout(settle, 20)));
+  const refuseStorage = () => {
+    const refuse = () => {
+      throw new DOMException('denied', 'SecurityError');
+    };
+    vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse, removeItem: refuse });
+  };
+  const follows = (first: Node, second: Node) =>
+    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-  it('is a checkbox named «Більше не питати», unchecked on arrival', async () => {
+  it('has no checkbox and no «Більше не питати»', async () => {
     await toTheOffer();
-    expect(box().checked).toBe(false);
-    expect(box().disabled).toBe(false);
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByText('Більше не питати')).toBeNull();
   });
 
-  // The offer is left only by a press, so the same visit cannot arrive at it twice: a later arrival
-  // is a mount of its own, and nothing of the last one's tick is kept for it.
-  it('is unchecked on the next arrival, a ticked box left behind', async () => {
+  // signed-out.md § Wave 51: plain text in the box's place, with the sentence below it.
+  it('says it can be made later from the profile, in a plain paragraph after the buttons and before the alert', async () => {
+    hold.addPasskey.mockResolvedValueOnce('notCreated');
     await toTheOffer();
-    await tick();
-    await press(LATER);
-    expect(await screen.findByText('home')).toBeTruthy();
-    cleanup();
+    const line = screen.getByText(FROM_PROFILE);
+    expect(line.tagName).toBe('P');
+    expect(line.querySelector('a, button')).toBeNull();
+    expect(follows(button(CREATE), line)).toBe(true);
+    expect(follows(button(LATER), line)).toBe(true);
 
-    await toTheOffer();
-    expect(box().checked).toBe(false);
+    await press(CREATE);
+    expect(follows(line, screen.getByRole('alert'))).toBe(true);
   });
 
-  it('toggles on a press of its label’s text', async () => {
+  it('records the account on «Не зараз», and leaves for the app', async () => {
     await toTheOffer();
-    await act(async () => screen.getByText(NEVER).click());
-    expect(box().checked).toBe(true);
-    await act(async () => screen.getByText(NEVER).click());
-    expect(box().checked).toBe(false);
-  });
-
-  it('turns the setting off once with «Не зараз» when ticked, and leaves for the app', async () => {
-    await toTheOffer();
-    await tick();
-    expect(box().checked).toBe(true);
-    await press(LATER);
-
-    expect(hold.patchSettings).toHaveBeenCalledExactlyOnceWith({ passkeyOffer: false });
-    expect(await screen.findByText('home')).toBeTruthy();
-  });
-
-  // The page leaves at the press, so a write still out is no reason to stay.
-  it('leaves for the app without waiting for the write', async () => {
-    hold.patchSettings.mockReturnValue(new Promise(() => {}));
-    await toTheOffer();
-    await tick();
+    expect(recorded()).toBeNull();
     await press(LATER);
 
-    expect(hold.patchSettings).toHaveBeenCalledOnce();
     expect(await screen.findByText('home')).toBeTruthy();
+    expect(JSON.parse(recorded() ?? 'null')).toEqual(['u1']);
   });
 
-  // A refused write is silent: the offer comes back on the next sign-in.
-  it('leaves for the app, and says nothing, when the write is refused', async () => {
-    const unhandled = vi.fn();
-    process.on('unhandledRejection', unhandled);
-    try {
-      hold.patchSettings.mockRejectedValue(new Error('PATCH /me/settings was refused'));
-      await toTheOffer();
-      await tick();
-      await press(LATER);
-      await settled();
-
-      expect(hold.patchSettings).toHaveBeenCalledOnce();
-      expect(screen.queryByText('home')).not.toBeNull();
-      expect(alerts()).toEqual([]);
-      expect(unhandled).not.toHaveBeenCalled();
-    } finally {
-      process.off('unhandledRejection', unhandled);
-    }
-  });
-
-  it('changes nothing with «Не зараз» when unticked, and leaves for the app', async () => {
+  // The offer is the answer's own step: the record is made at the press, not at «Продовжити».
+  it('records the account once the passkey is created, before «Продовжити» is pressed', async () => {
+    hold.addPasskey.mockResolvedValueOnce('created');
     await toTheOffer();
-    expect(box().checked).toBe(false);
+    await press(CREATE);
+
+    expect(screen.getByText(uk.auth.addPasskey.createdTitle)).toBeTruthy();
+    expect(JSON.parse(recorded() ?? 'null')).toEqual(['u1']);
+
+    await press(CONTINUE_TO_APP);
+    expect(await screen.findByText('home')).toBeTruthy();
+    expect(JSON.parse(recorded() ?? 'null')).toEqual(['u1']);
+  });
+
+  it('keeps what the browser holds of other accounts, and adds this one', async () => {
+    disk.set(OFFERED, '["someone-else"]');
+    await toTheOffer();
     await press(LATER);
 
-    expect(hold.patchSettings).not.toHaveBeenCalled();
     expect(await screen.findByText('home')).toBeTruthy();
+    expect(JSON.parse(recorded() ?? 'null')).toEqual(['someone-else', 'u1']);
   });
 
-  it.each(['created', 'notCreated', 'failed'] as const)(
-    'never writes the setting when «Створити ключ доступу» ends %s, the box ticked',
+  // A cancelled or failed creation is no answer: the offer stays, and «Не зараз» still answers it.
+  it.each(['notCreated', 'exists', 'failed', 'reauthenticate', 'offline'] as const)(
+    'records nothing when the creation ends %s, and the offer stays',
     async (made) => {
       hold.addPasskey.mockResolvedValueOnce(made);
       await toTheOffer();
-      await tick();
       await press(CREATE);
-      await settled();
 
-      expect(hold.addPasskey).toHaveBeenCalledOnce();
-      expect(hold.patchSettings).not.toHaveBeenCalled();
+      expect(alerts()).toHaveLength(1);
+      expect(screen.getByText(uk.auth.addPasskey.title)).toBeTruthy();
+      expect(button(CREATE).disabled).toBe(false);
+      expect(button(LATER)).toBeTruthy();
+      expect(screen.queryByText('home')).toBeNull();
+      expect(recorded()).toBeNull();
+
+      await press(LATER);
+      expect(await screen.findByText('home')).toBeTruthy();
+      expect(JSON.parse(recorded() ?? 'null')).toEqual(['u1']);
     },
   );
 
-  // The app's own gate then says the session ended; here a retry could only fail again.
-  it('leaves for the app when creating one finds the session over', async () => {
+  it('records nothing when the offer is left unanswered', async () => {
+    await toTheOffer();
+    cleanup();
+    await settled();
+    expect(recorded()).toBeNull();
+  });
+
+  // The offer is the account's it was made to: another tab's sign-in can change who the session
+  // names while it stands.
+  it('records the account the offer was made to on «Не зараз», though the session names another by then', async () => {
+    await toTheOffer();
+    hold.account = 'u2';
+    await press(LATER);
+
+    expect(await screen.findByText('home')).toBeTruthy();
+    expect(JSON.parse(recorded() ?? 'null')).toEqual(['u1']);
+  });
+
+  it('records the account the offer was made to when the passkey is created, though the session names another by then', async () => {
+    hold.addPasskey.mockImplementationOnce(async () => {
+      hold.account = 'u2';
+      return 'created';
+    });
+    await toTheOffer();
+    await press(CREATE);
+
+    expect(screen.getByText(uk.auth.addPasskey.createdTitle)).toBeTruthy();
+    expect(JSON.parse(recorded() ?? 'null')).toEqual(['u1']);
+  });
+
+  it('leaves for the app when creating one finds the session over, and records nothing', async () => {
     hold.addPasskey.mockImplementationOnce(async () => {
       hold.ended = true;
       return 'failed';
@@ -802,32 +870,22 @@ describe('the passkey offer’s box', () => {
     await press(CREATE);
 
     expect(await screen.findByText('home')).toBeTruthy();
-    expect(hold.patchSettings).not.toHaveBeenCalled();
+    expect(recorded()).toBeNull();
   });
 
-  it('writes nothing through the step that follows a created passkey either', async () => {
-    hold.addPasskey.mockResolvedValueOnce('created');
+  // The failed call's own check can find another tab's account: a second press would make that
+  // account's passkey under this one's offer.
+  it('leaves for the app when creating one finds another account signed in, and records nothing', async () => {
+    hold.addPasskey.mockImplementationOnce(async () => {
+      hold.account = 'u2';
+      return 'failed';
+    });
     await toTheOffer();
-    await tick();
     await press(CREATE);
-    await press(new RegExp(uk.auth.addPasskey.continue));
 
     expect(await screen.findByText('home')).toBeTruthy();
-    expect(hold.patchSettings).not.toHaveBeenCalled();
-  });
-
-  it('stays ticked after a passkey that was not created, and «Не зараз» then still writes', async () => {
-    hold.addPasskey.mockResolvedValueOnce('notCreated');
-    await toTheOffer();
-    await tick();
-    await press(CREATE);
-
-    expect(alerts()).toEqual([uk.auth.addPasskey.notCreated]);
-    expect(box().checked).toBe(true);
-    expect(hold.patchSettings).not.toHaveBeenCalled();
-
-    await press(LATER);
-    expect(hold.patchSettings).toHaveBeenCalledExactlyOnceWith({ passkeyOffer: false });
+    expect(hold.addPasskey).toHaveBeenCalledOnce();
+    expect(recorded()).toBeNull();
   });
 
   // A SIGN-IN PAST THE WINDOW A REGISTRATION ASKS (*Auth model*): the relay's refusal is its own
@@ -845,7 +903,6 @@ describe('the passkey offer’s box', () => {
 
     await press(LATER);
     expect(await screen.findByText('home')).toBeTruthy();
-    expect(hold.patchSettings).not.toHaveBeenCalled();
   });
 
   it('says a device that already holds the account’s passkey as that, the button live', async () => {
@@ -856,19 +913,73 @@ describe('the passkey offer’s box', () => {
     expect(button(CREATE).disabled).toBe(false);
   });
 
-  it('stays live while the passkey is being created', async () => {
+  it('stays live while the passkey is being created, «Не зараз» included', async () => {
     let finish: (made: string) => void = () => {};
     hold.addPasskey.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
     await toTheOffer();
     await press(CREATE);
     expect(button(CREATE).disabled).toBe(true);
-
-    expect(box().disabled).toBe(false);
-    await tick();
-    expect(box().checked).toBe(true);
+    expect(button(LATER).disabled).toBe(false);
 
     await act(async () => finish('notCreated'));
-    expect(box().checked).toBe(true);
+    expect(button(CREATE).disabled).toBe(false);
+    expect(recorded()).toBeNull();
+  });
+
+  // A browser that refuses its storage holds no record: the offer shows at every sign-in, and
+  // leaving it must still work.
+  it('shows the offer and leaves for the app with «Не зараз» when the browser refuses its storage', async () => {
+    refuseStorage();
+    await toTheOffer();
+    await press(LATER);
+
+    expect(await screen.findByText('home')).toBeTruthy();
+    expect(alerts()).toEqual([]);
+  });
+
+  it('goes on to the app after a created passkey when the browser refuses its storage', async () => {
+    refuseStorage();
+    hold.addPasskey.mockResolvedValueOnce('created');
+    await toTheOffer();
+    await press(CREATE);
+    await press(CONTINUE_TO_APP);
+
+    expect(await screen.findByText('home')).toBeTruthy();
+  });
+
+  // The record is the browser's, so the account is never written to: no setting, no request.
+  it.each(['«Не зараз»', 'a created passkey'] as const)(
+    'writes no account setting on %s',
+    async (answer) => {
+      hold.addPasskey.mockResolvedValueOnce('created');
+      await toTheOffer();
+      if (answer === 'a created passkey') {
+        await press(CREATE);
+        await press(CONTINUE_TO_APP);
+      } else {
+        await press(LATER);
+      }
+      await settled();
+
+      expect(await screen.findByText('home')).toBeTruthy();
+      expect(hold.patchSettings).not.toHaveBeenCalled();
+    },
+  );
+
+  // The page leaves by the session's own status when no offer follows; this proves the harness's
+  // way of saying so before the first sign-in's case leans on it.
+  it('leaves for the app when a password sign-in needs no offer', async () => {
+    await toThePassword();
+    hold.password.mockImplementationOnce(async () => {
+      hold.status = 'signedIn';
+      return { kind: 'signedIn', offerPasskey: false } satisfies SignInOutcome;
+    });
+    await emit((w) => w.onToken('password-token'));
+    type(uk.auth.password.label, 'Some-Pass-1!');
+    await press(SIGN_IN);
+
+    expect(screen.queryByText(uk.auth.addPasskey.title)).toBeNull();
+    expect(await screen.findByText('home')).toBeTruthy();
   });
 });
 

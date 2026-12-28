@@ -13,7 +13,7 @@ import { buildSeedBackup } from '@quirenote/core/seed';
 import type { Asset, Transaction } from '@quirenote/core/types';
 
 import { RouterProvider } from '../__fixtures__/router';
-import { fakeApi, ME_EMAIL, type FakeApi } from '../__fixtures__/fake-api';
+import { fakeApi, ME_EMAIL, ME_USER_ID, type FakeApi } from '../__fixtures__/fake-api';
 import type { SignInDeps, SignInOutcome } from '../auth/sign-in';
 import { uk } from '../i18n/messages';
 import type { BotCheckProps } from '../screens/sign-in/BotCheck';
@@ -768,23 +768,48 @@ describe('a sign-in from that /sign-in', { timeout: 60_000 }, () => {
     expect(router.state.historyAction).toBe('REPLACE');
   });
 
-  // The settings copy sends nothing from `/sign-in` and its answer follows at the shell, so only a
-  // write of the offer's own reaches the account and outlives the page that made it.
-  it('leaves the offer turned off on the account past a ticked «Більше не питати»', async () => {
+  // The answer is the browser's: «Не зараз» writes the account's id to the browser's storage and
+  // nothing to the account, which the shell's own reads and the settings copy leave unwritten too.
+  // The sign-in rule is stubbed above, so what the record then does to the next sign-in is pinned
+  // in `sign-in.test.ts`, not here.
+  it('records the answered offer in the browser, and writes the account nothing', async () => {
     const { routes } = await load();
     api.signedIn = false;
     hold.password.offerPasskey = true;
     const router = open(routes, '/profile');
     await signIn(router);
-    const box = await screen.findByRole('checkbox', { name: 'Більше не питати' });
-    await act(async () => void box.click());
     await act(
-      async () => void screen.getByRole('button', { name: uk.auth.addPasskey.later }).click(),
+      async () =>
+        void (await screen.findByRole('button', { name: uk.auth.addPasskey.later })).click(),
     );
     await waitFor(() => expect(here(router)).toBe('/profile'));
     await waitFor(() => expect(document.getElementById('app-sidebar')).not.toBeNull());
-    await waitFor(() => expect(api.settings).toBe('{"passkeyOffer":false}'));
-    expect(api.seen.filter((r) => r.method === 'PATCH')).toHaveLength(1);
+    await settled();
+
+    expect(JSON.parse(kept.get('quirenote-passkey-offered') ?? 'null')).toEqual([ME_USER_ID]);
+    expect(api.seen.filter((r) => r.method === 'PATCH')).toEqual([]);
+    expect(api.settings).toBeNull();
+  });
+
+  // A sign-out forgets the portfolio and the draft, never the browser's record of an answered offer.
+  it('keeps that record through a sign-out', async () => {
+    const { routes } = await load();
+    api.signedIn = false;
+    hold.password.offerPasskey = true;
+    const router = open(routes, '/yield');
+    await signIn(router);
+    await act(
+      async () =>
+        void (await screen.findByRole('button', { name: uk.auth.addPasskey.later })).click(),
+    );
+    await waitFor(() => expect(here(router)).toBe('/yield'));
+    await screen.findByRole('button', { name: uk.auth.signOut });
+    await settled();
+    await act(async () => void screen.getByRole('button', { name: uk.auth.signOut }).click());
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'));
+    await settled();
+
+    expect(JSON.parse(kept.get('quirenote-passkey-offered') ?? 'null')).toEqual([ME_USER_ID]);
   });
 });
 

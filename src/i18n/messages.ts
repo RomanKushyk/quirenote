@@ -1246,7 +1246,7 @@ export const en = {
       lead: 'Next time, sign in with this device’s fingerprint, face or screen lock instead of a password.',
       create: 'Create a passkey',
       later: 'Not now',
-      never: 'Don’t ask again',
+      fromProfile: 'You can also create one later, in your profile.',
       createdTitle: 'Passkey created',
       createdLead: 'Next time, the browser will offer it right after your address.',
       continue: 'Continue',
@@ -1444,6 +1444,8 @@ export const en = {
           google: 'Google sign-in · 15 minutes',
           cognito: 'Google sign-in · 1 hour',
           settings: 'your settings on this device · until you clear them',
+          passkeyOffer:
+            'the IDs of the accounts that have answered the passkey offer in this browser, so that it is not made again · until you clear them',
           draft: 'the day’s quote draft · until you sign out or the session ends',
           handoff:
             'carrying a sign-out and a re-authentication across a page load · until the tab closes',
@@ -2964,7 +2966,7 @@ export const uk: Dict = {
       lead: 'Наступного разу входьте відбитком, обличчям або блокуванням екрана цього пристрою — без пароля.',
       create: 'Створити ключ доступу',
       later: 'Не зараз',
-      never: 'Більше не питати',
+      fromProfile: 'Створити його можна й потім, у профілі.',
       createdTitle: 'Ключ доступу створено',
       createdLead: 'Наступного разу браузер запропонує його одразу після адреси.',
       continue: 'Продовжити',
@@ -3141,6 +3143,8 @@ export const uk: Dict = {
           google: 'вхід через Google · 15 хвилин',
           cognito: 'вхід через Google · 1 година',
           settings: 'налаштування на цьому пристрої · доки ви їх не зітрете',
+          passkeyOffer:
+            'ID облікових записів, які в цьому браузері вже відповіли на пропозицію ключа доступу, щоб не пропонувати його знову · доки ви їх не зітрете',
           draft: 'чернетка котирувань за день · до виходу чи кінця сеансу',
           handoff: 'перехід через вихід і повторний вхід · до закриття вкладки',
           returnTo: 'сторінка, на яку повернутися після входу через Google · до закриття вкладки',

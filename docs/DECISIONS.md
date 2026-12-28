@@ -70,18 +70,19 @@ between loads: a sign-out empties the memory, the tag a write goes under, a sett
 sent and the quote draft's stored keys (*Auth model*), and the transport asks the browser's HTTP cache to store no answer,
 since nothing clears that. What the browser's own storage holds is the person's settings, the
 draft of the day's quotes with what that day records (the forget compares the two, since the day's
-read may be out of memory by then), each under a key of its own; the Inzhur payload and parse
+read may be out of memory by then) and the IDs of the accounts that have answered the passkey offer
+here, each under a key of its own; the Inzhur payload and parse
 record an earlier build kept are removed on load (*External sources*). Every persisted setting joins `partialize` in the commit
 that adds it. A STORED VALUE IS SCOPED BY WHAT IT NAMES, and there are three kinds.
 One the platform answers each time it is asked — reduced motion, the colour the OS resolves, the
 viewport's side of the breakpoint — is DERIVED and stored nowhere. One naming a thing only this
 device holds, or offering to defer to what this device's platform answers, is PER-DEVICE and stays
 with that device: THE THEME, whose `system`
-defers to the OS's colour scheme. The
+defers to the OS's colour scheme, and THE ANSWER TO THE PASSKEY OFFER, which is of a passkey on this
+device and is kept for each account past its sign-out (*Auth model*). The
 rest are a person's choices, and THEY FOLLOW THE ACCOUNT: the default
 currency, the language, the period, both suggestion switches, the reminder switch and its lead, the
-dismissed reminders with the skipped coupons among them, the collapsed nav groups, the rail and whether
-a password sign-in offers a passkey. The
+dismissed reminders with the skipped coupons among them, the collapsed nav groups and the rail. The
 rate a conversion uses is none of them: it is the server's row, which `/view` serves as `fx`
 (*External sources*), and the store holds none. A `dataset` or `usdRate` key a profile still holds,
 from a build that kept one, is read past, and the store's next write leaves it out. `currency` is the tab's and persists nowhere. THE THEME IS THE PREFERENCE
@@ -102,10 +103,7 @@ answered before the write landed and would put back what the person has just cho
 fails leaves the copy, and the next answer restores the account's; a write that lands is not read
 back, since the copy holds what it sent. A LIST CHANGED BEFORE THE ACCOUNT
 HAS ANSWERED IS NOT SENT: it goes whole, and would carry the rest of a list that may be the last
-account's, so the answer replaces it. A signed-out page has no token and sends nothing. THE PASSKEY
-OFFER'S SETTING IS READ FROM THE ACCOUNT'S ANSWER AND NEVER FROM THE COPY, which may be another
-account's when a sign-in asks, and is written straight to `PATCH /me/settings` at the press: the copy
-sends nothing from `/sign-in`, and leaving the page would drop what it held. The end of an
+account's, so the answer replaces it. A signed-out page has no token and sends nothing. The end of an
 account, by a sign-out or by a session that turns out to be another account's, leaves the copy and
 drops a change not yet sent, so the next account's first answer overwrites the copy, and the copy
 never fills an account. AN ANSWER CAN MOVE A SETTING UNDER A SCREEN THAT IS MOUNTED, so the lead time
@@ -2065,14 +2063,20 @@ sign-in. One is the current password alone: Microsoft Entra's rule on a change (
 can't be used again") and the least that meets 6.4.1, and nothing cited asks for more. The relay
 answers that refusal apart from a weak password, and the app says it in a sentence of its own that
 names the temporary password, since under a history of 1 it can be no other. THEN A PASSKEY IS
-OFFERED, and again after every password sign-in while
-`ListWebAuthnCredentials` lists none and the account has not asked not to; an answer Cognito cannot
-give offers nothing. «НЕ ЗАРАЗ» IS REMEMBERED ONLY WITH «БІЛЬШЕ НЕ ПИТАТИ» TICKED, which turns the
-account's setting off for every browser, as Auth0's `doNotShowAgain` "saves the user's preference to
-not be prompted for passkey enrollment again": repeating a declined prompt with no way to stop it is
-nagging (the DSA's Art. 25(3)(b)). Sign-in reads the setting from `GET /me` beside the list, once the session
-check has said who signed in. A READ THAT FAILS OR IS REFUSED COUNTS AS ON, and a refusal is not shown in place
-of the offer: the shell asks again and shows it. The first sign-in always offers. REGISTRATION AND THAT LIST GO THROUGH THE RELAY, `/auth/passkey/list`, `/start` and
+OFFERED, ONCE TO AN ACCOUNT IN A BROWSER: after the first sign-in, and after a password sign-in while
+`ListWebAuthnCredentials` lists none; an answer Cognito cannot give offers nothing. «НЕ ЗАРАЗ» OR A
+PASSKEY CREATED ANSWERS IT, for good in that browser, since repeating a declined prompt is nagging
+(the DSA's Art. 25(3)(b)); a creation cancelled or failed does not, and an offer left unanswered
+comes back at the next sign-in. The step says where a passkey can be made later, as Google's passkey
+guide has a person who leaves without one "revisit and create a new passkey in the future, such as
+from the security settings". THE BROWSER KEEPS THE ANSWER, the account's ID in a list under one key of
+`localStorage` (`passkey-offer.ts`), asked once the session check has said who signed in, and
+recorded for the account the offer was made to, whoever another tab signs in meanwhile; a creation
+that finds another account signed in leaves for the app, so no retry makes that account's. It outlives a
+sign-out, as Bitwarden's per-account browser state can. A browser that refuses its storage is offered
+each time. WP29's Opinion 04/2012 exempts a preference that is not tied to an identifier such as a
+username, which this one is, so its necessity rests on honouring the person's own answer, and the
+privacy notice says the IDs are kept (*Legal documents*). REGISTRATION AND THAT LIST GO THROUGH THE RELAY, `/auth/passkey/list`, `/start` and
 `/complete`, which makes each call with the token in the session's row: token-authorized operations, which
 take no secret and no IAM grant. SO EACH NEEDS THE ACCOUNT'S LIVE SESSION, and moves neither of its
 limits. No passkey call writes a cookie, so none takes the lock below, and Start
@@ -2445,7 +2449,10 @@ accepted: a request nobody signed in reaches a function where the gateway would 
 spends the account's shared Lambda concurrency, bounded by the routes' throttles and kept small by
 refusing what cannot be a session before the connection. A bounded extension is the Copenhagen Book's
 and Better Auth's `updateAge`: a write on every call would make each read a write.
-**Rejected.** A JWT authorizer kept in front of the session: a second answer to who is calling, which
+**Rejected.** The passkey offer's answer as an account setting: a passkey is made on a device, so one
+browser's «Не зараз» would silence the offer on a device that was never asked. · A hash of the
+account's ID in that record: hashing the known IDs undoes it (EDPB Guidelines 01/2025), so it hides
+nothing and adds a wait. · A key for each account: the notice could not name them. · A JWT authorizer kept in front of the session: a second answer to who is calling, which
 refuses a live session whose token lapsed. · A Lambda authorizer reading the session: an invocation and
 a connection more on every call, and its cached answer outlives a sign-out. · A list of revoked tokens
 beside the authorizer: a read on every call that a session row already is, with the token still in the
@@ -2885,7 +2892,8 @@ md: "Infinite scrolling (without a Load More button) can make it impossible to a
 (NN/g). · The line at the top of every screen: every screen starts lower, and no product puts its
 legal links there. · The app shell on `/privacy` when
 signed in: the page would wait on the session and swap shells. · A cookie banner: every cookie and
-storage entry is strictly necessary. · A checkbox for the terms: pressing the named button is the
+storage entry is strictly necessary, the passkey offer's record to honour the person's own answer
+(*Auth model*). · A checkbox for the terms: pressing the named button is the
 act. · The terms and the notice in one sentence under the button (Vercel, Linear, Notion): WP260 ¶8.
 · An integer version counter (GitLab): a printed date and an id would be two values to keep in step.
 · A public offer, or opting into Law 675-VIII: the terms keep the right to refuse an account, so

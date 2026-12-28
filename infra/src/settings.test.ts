@@ -22,6 +22,7 @@ import {
 } from './mutations';
 import { proveRouteContract, recorder } from './route-contract';
 import {
+  BODY,
   MERGE_PATCH,
   RESPONSES,
   SETTINGS_ROUTE,
@@ -222,6 +223,26 @@ describe('a patch changes the fields it names', () => {
     const type = 'Application/Merge-Patch+JSON; charset=utf-8';
     expect(answer(await patch({ period: '6m' }, { type }))[0]).toBe(200);
   });
+
+  // The passkey offer was once an account setting, so a row written then still holds it: a member no
+  // setting is for, written back as stored and never answered.
+  it('answers 200 over a stored passkeyOffer, without it, and leaves it stored', async () => {
+    await store('{"passkeyOffer":false,"language":"en"}');
+    const [status, body] = answer(await patch({ period: '3m' }));
+    expect(status).toBe(200);
+    expect(body).toEqual({ ...DEFAULTS, language: 'en', period: '3m' });
+    expect(body).not.toHaveProperty('passkeyOffer');
+    expect(await stored()).toBe('{"language":"en","period":"3m","passkeyOffer":false}');
+  });
+
+  it('answers 200 to an empty patch over a stored passkeyOffer, and writes nothing', async () => {
+    await store('{"passkeyOffer":false}');
+    const { client, sent } = watching();
+    const [status, body] = answer(await patch({}, { d: deps({ user: client }) }));
+    expect([status, body]).toEqual([200, DEFAULTS]);
+    expect(body).not.toHaveProperty('passkeyOffer');
+    expect(writes(sent)).toEqual([]);
+  });
 });
 
 describe('a field the sanitiser refuses is refused 422 naming it', () => {
@@ -235,7 +256,7 @@ describe('a field the sanitiser refuses is refused 422 naming it', () => {
     expect(await stored()).toBe('{"language":"en"}');
   });
 
-  it.each(['theme', 'usdRate', 'dataset', 'currency', 'accent', 'constructor'])(
+  it.each(['theme', 'usdRate', 'dataset', 'currency', 'accent', 'constructor', 'passkeyOffer'])(
     'refuses %s, which no account setting is, set or reset',
     async (field) => {
       expect(answer(await patch({ [field]: 'x' }))).toEqual(
@@ -262,6 +283,15 @@ describe('a field the sanitiser refuses is refused 422 naming it', () => {
     expect(answer(await patch({ dismissedReminders: ['a', 1] }))).toEqual(
       refused([{ field: 'dismissedReminders', code: 'invalid' }]),
     );
+  });
+});
+
+// The request document is built from the same list the sanitiser keeps.
+describe('the request document', () => {
+  it('names each account setting, and no passkeyOffer', () => {
+    const { properties } = BODY.content[MERGE_PATCH].schema;
+    expect(Object.keys(properties)).toEqual([...SETTING_NAMES]);
+    expect(properties).not.toHaveProperty('passkeyOffer');
   });
 });
 

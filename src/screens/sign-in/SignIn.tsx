@@ -23,6 +23,7 @@ import {
 import { addressRefusal } from '../../auth/apply';
 import { arrivedGoogleFailed, belowTheForm, forgetReauthentication } from '../../auth/google';
 import { addPasskey } from '../../auth/passkey';
+import { answerOffer } from '../../auth/passkey-offer';
 import {
   arrivedDiscarded,
   arrivedEnded,
@@ -48,9 +49,7 @@ import {
   type SignedOutCause,
 } from '../../auth/signed-out';
 import { Button } from '../../components/ui/Button';
-import { Checkbox } from '../../components/ui/Checkbox';
 import { Reveal } from '../../components/ui/Reveal';
-import { readPasskeyOffer, stopPasskeyOffer } from '../../hooks/queries';
 import { useFormat } from '../../hooks/useFormat';
 import type { Dict } from '../../i18n/messages';
 import { useT } from '../../i18n/useT';
@@ -81,7 +80,8 @@ type Step =
   | { name: 'password'; email: string; held?: HeldSession; opened?: true }
   // The challenge the temporary password opened, which the new password answers.
   | { name: 'newPassword'; email: string; held: HeldChallenge }
-  | { name: 'offer' }
+  // The account the offer is made to, which its answer is kept for.
+  | { name: 'offer'; account: string | undefined }
   | { name: 'created' };
 
 // BUSY WITHOUT `disabled`, which would drop focus to the page: announced as unavailable, drawn as
@@ -133,8 +133,6 @@ export function SignIn() {
   const kept = useRef('');
   const addressRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
-  // «Більше не питати» on the passkey offer, which «Не зараз» alone reads.
-  const [never, setNever] = useState(false);
   const [changed, setChanged] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -274,16 +272,13 @@ export function SignIn() {
     setGoogleSaid(undefined);
     setNote(undefined);
     setPassword('');
-    setNever(false);
     setStep(next);
   }
-
-  const deps: SignInDeps = { ...signInDeps, takesPasskeyOffer: readPasskeyOffer };
 
   /** The sheet's answer turns the step to verifying, until the outcome lands. The credential it
    *  sends spends the session, so the password can no longer answer it. */
   const depsFor = (current: () => boolean): SignInDeps => ({
-    ...deps,
+    ...signInDeps,
     authenticate: async (options) => {
       const answered = await signInDeps.authenticate(options);
       if (current()) {
@@ -356,7 +351,7 @@ export function SignIn() {
   async function signInWith(email: string, typed: string, from: string | HeldSession) {
     const current = begin();
     setBusy(true);
-    const outcome = await signInWithPassword(email, typed, from, deps);
+    const outcome = await signInWithPassword(email, typed, from, signInDeps);
     if (!current()) return;
     if (typeof from === 'string') passwordCheck.spent();
     else if (heldSpent(outcome)) setStep({ name: 'password', email, opened: true });
@@ -369,9 +364,12 @@ export function SignIn() {
       go({ name: 'newPassword', email, held: outcome.held });
       if (kept.current) setPassword(kept.current);
     } else if (outcome.kind === 'signedIn' && outcome.offerPasskey) {
-      go({ name: 'offer' });
+      offer();
     }
   }
+
+  // The account is held with the step: another tab can sign another one in while it stands.
+  const offer = () => go({ name: 'offer', account: session.account() });
 
   function startAfresh(email: string, typed: string) {
     const pressed = passwordCheck.press('wait', (token) => void signInWith(email, typed, token));
@@ -403,7 +401,7 @@ export function SignIn() {
     const current = begin();
     setBusy(true);
     const typed = password;
-    const outcome = await setNewPassword(held, typed, deps);
+    const outcome = await setNewPassword(held, typed, signInDeps);
     if (!current()) return;
     setBusy(false);
     if (outcome.kind === 'refused' && outcome.reason === 'expired') {
@@ -413,8 +411,8 @@ export function SignIn() {
       say('expired');
     } else if (outcome.kind === 'refused') {
       say(outcome.reason);
-    } else if (outcome.kind === 'signedIn') {
-      go({ name: 'offer' });
+    } else if (outcome.kind === 'signedIn' && outcome.offerPasskey) {
+      offer();
     }
   }
 
@@ -436,17 +434,20 @@ export function SignIn() {
     setGoogleSaid((before) => ({ reason, n: (before?.n ?? 0) + 1 }));
   }
 
-  async function createPasskey() {
+  async function createPasskey(account: string | undefined) {
     if (busy) return;
     const current = begin();
     setBusy(true);
     const made = await addPasskey(passkeyDeps, current);
     if (!current()) return;
-    // The session is over, so a retry could only fail: the app's gate says so at sign-in.
-    if (made === 'failed' && session.ended()) return toTheApp();
+    // The session is over, or another tab's account is signed in: a retry could only fail, or make
+    // that account's passkey. The app shows which.
+    if (made === 'failed' && (session.ended() || session.account() !== account)) return toTheApp();
     setBusy(false);
-    if (made === 'created') go({ name: 'created' });
-    else if (made === 'reauthenticate') say('passkeyTooOld');
+    if (made === 'created') {
+      answerOffer(account);
+      go({ name: 'created' });
+    } else if (made === 'reauthenticate') say('passkeyTooOld');
     else if (made === 'exists') say('passkeyExists');
     // No offer follows a Google sign-in, so its refusal has no sentence of its own here.
     else say(made === 'failed' || made === 'googleSession' ? 'passkeyFailed' : made);
@@ -458,8 +459,8 @@ export function SignIn() {
     void navigate(target, { replace: true });
   };
 
-  const notNow = () => {
-    if (never) stopPasskeyOffer();
+  const notNow = (account: string | undefined) => {
+    answerOffer(account);
     toTheApp();
   };
 
@@ -717,20 +718,17 @@ export function SignIn() {
                 className="w-full"
                 disabled={busy}
                 disabledTone="busy"
-                onClick={() => void createPasskey()}
+                onClick={() => void createPasskey(step.account)}
               >
                 <PasskeyMark />
                 {t.auth.addPasskey.create}
               </Button>
-              <Button variant="ghost" className="w-full" onClick={notNow}>
+              <Button variant="ghost" className="w-full" onClick={() => notNow(step.account)}>
                 {t.auth.addPasskey.later}
               </Button>
             </div>
-            {/* signed-out.md § Wave 40. Live while the button above is busy, as «Не зараз» is. */}
-            <label className="mt-3 flex min-h-11 items-center gap-2 text-small text-ink md:min-h-0">
-              <Checkbox checked={never} onCheckedChange={setNever} />
-              {t.auth.addPasskey.never}
-            </label>
+            {/* signed-out.md § Wave 51. */}
+            <p className="mt-3 text-small text-muted">{t.auth.addPasskey.fromProfile}</p>
             {/* Under them all, so the OS dialog's closing moves none. */}
             {stepError && <StepAlert n={stepError.n}>{sentence(t, stepError.reason)}</StepAlert>}
           </>

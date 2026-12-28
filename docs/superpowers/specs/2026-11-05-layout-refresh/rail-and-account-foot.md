@@ -322,6 +322,8 @@ The rounds: [step 1, the rail](renders/w39s1.jpeg); [step 2, the line's anatomy]
 
 Brief #459 (its amendment on the issue). The offer's «Більше не питати» box ([signed-out.md](signed-out.md#wave-40-a-box-that-stops-the-passkey-offer)) stops the offer for good, so the account needs a way to a passkey without it. The owner replaced a `/profile` switch with «Створити ключ доступу» on the «Вхід» card. Two steps settled it, drawn on the live card over the fake API. #908 builds it, after #565 (the shared re-authentication step) and #589 (the passkey-added email).
 
+*Overturned by wave 51 for the box alone: it goes, and the offer is made once in a browser; the button stands ([signed-out.md](signed-out.md#wave-51-the-passkey-offer-is-made-once-and-its-box-goes)).*
+
 It overturns no signed line. It narrows wave 12's "No empty card carries an action" (empty-loading-error.md), which points here. It adds a header and an action to the «Ключі доступу» block. The passkey cards stay as wave 26 signed them, and so does the Google fact. The deletion card's accepted shift (§ Перенесено) extends to the block's outcome sentence, and that line points here.
 
 ### Renders

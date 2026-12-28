@@ -240,6 +240,30 @@ describe("GET /me, the caller from the gate's row", () => {
     });
   });
 
+  // The passkey offer was once an account setting, so a row written then still holds it.
+  it('answers 200 over a stored passkeyOffer, serving the settings without it', async () => {
+    await db.query(
+      `UPDATE app_user SET settings = '{"passkeyOffer":false,"language":"en"}' WHERE user_id = $1`,
+      [SUB],
+    );
+    const res = await read();
+    const [status, body] = answer(res);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ settings: { ...SETTINGS_DEFAULTS, language: 'en' } });
+    expect((body as { settings: object }).settings).not.toHaveProperty('passkeyOffer');
+    expect('body' in res ? res.body : '').not.toContain('passkeyOffer');
+  });
+
+  it('answers the same bytes, and tag, over a stored passkeyOffer as over none', async () => {
+    const none = await read();
+    await db.query(`UPDATE app_user SET settings = '{"passkeyOffer":false}' WHERE user_id = $1`, [
+      SUB,
+    ]);
+    const stored = await read();
+    expect('body' in stored ? stored.body : undefined).toBe('body' in none ? none.body : null);
+    expect(etagOf(stored)).toBe(etagOf(none));
+  });
+
   it('keeps its keys in one order, the bytes its tag is a digest of', async () => {
     const text = `{"userId":"${SUB}","email":"${EMAIL}","role":"user","settings":${settings}}`;
     const res = await read();

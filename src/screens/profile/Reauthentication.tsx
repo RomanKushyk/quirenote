@@ -284,12 +284,11 @@ export function Reauthentication({
     if (!held) dismiss();
   }
 
-  /** No passkey offer follows, so neither of its two reads is made; the sheet's answer turns the
+  /** No passkey offer follows, so Cognito's list is not asked; the sheet's answer turns the
    *  lead into «Перевіряємо…», and the credential it sends spends the session. */
   const depsFor = (current: () => boolean): SignInDeps => ({
     ...signInDeps,
-    hasPasskey: async () => undefined,
-    takesPasskeyOffer: async () => false,
+    offerAnswered: () => true,
     authenticate: async (options) => {
       const answered = await signInDeps.authenticate(options);
       if (current()) {
