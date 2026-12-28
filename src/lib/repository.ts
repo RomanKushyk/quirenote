@@ -27,6 +27,7 @@ import { ACCEPTANCE } from './terms-acceptance';
 import type { Call, Reply, Transport } from './transport';
 import {
   type CouponReopen,
+  type OpResult,
   addAssetOps,
   clearOps,
   deleteAsset,
@@ -421,14 +422,16 @@ export function createRepository(call: Transport, copy: AccountCopy = noCopy) {
     return (tag = state.etag);
   }
 
-  async function write(ops: Parameters<typeof send>[2]): Promise<void> {
+  /** Each op's answer, in the op's order. */
+  async function write(ops: Parameters<typeof send>[2]): Promise<OpResult[]> {
     // Begun when asked, not when its turn comes: a write queued behind another is still the
     // account's it was asked for.
     const op = begun();
-    await exclusive(async () => {
+    return exclusive(async () => {
       const reply = await send(op, await tagged(op), ops);
       if (reply.kind !== 'written') throw new ApiError(reply);
       moveTag(reply.etag);
+      return reply.results;
     });
   }
 
@@ -531,9 +534,13 @@ export function createRepository(call: Transport, copy: AccountCopy = noCopy) {
     },
 
     /** Replaces the day's quotes with the drafts: a quote the day holds that they left out is
-     *  cleared. `stored` is the day as the view served it. */
-    saveSnapshot: (date: string, quotes: Record<string, number>, stored: Record<string, number>) =>
-      write(saveSnapshotOps(date, quotes, stored)),
+     *  cleared. `stored` is the day as the view served it. Resolves to the assets whose quote the
+     *  server dropped, those held none of that day (*Cloud target*). */
+    saveSnapshot: async (
+      date: string,
+      quotes: Record<string, number>,
+      stored: Record<string, number>,
+    ): Promise<string[]> => (await write(saveSnapshotOps(date, quotes, stored)))[0]?.dropped ?? [],
     recordTransaction: (tx: Transaction, newAsset?: Asset) =>
       write(recordTransactionOps(tx, newAsset)),
     /** The payout, its reinvest and the asset's roll, which land whole or not at all. */

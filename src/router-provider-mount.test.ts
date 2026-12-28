@@ -65,6 +65,7 @@ const MOUNTS = [
   'src/screens/profile.test.tsx',
   'src/screens/quotes-one-card.test.tsx',
   'src/screens/quotes-save-busy.test.tsx',
+  'src/screens/quotes-save-dropped.test.tsx',
   'src/screens/records-one-card.test.tsx',
   'src/screens/routes-read-the-view.test.tsx',
   'src/screens/seasonality.test.tsx',

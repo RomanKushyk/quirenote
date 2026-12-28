@@ -1723,6 +1723,10 @@ export const en = {
     lastSaved: (when: string) => `Last saved ${when}`,
     notSavedYet: 'Not saved yet',
     snapshotSavedToast: 'Snapshot saved',
+    // The server drops a quote for an asset held none that day.
+    savedWithoutNoUnits: (names: string) =>
+      `Snapshot saved without ${names} — no units recorded for that day.`,
+    notSavedNoUnits: (names: string) => `Not saved: ${names} — no units recorded for that day.`,
     // Save refuses what it cannot read instead of writing an empty day (#1).
     unreadable: 'Enter a number.',
     unreadableToast: (names: string) => `Not saved — check ${names}.`,
@@ -3370,6 +3374,9 @@ export const uk: Dict = {
     lastSaved: (when: string) => `Збережено ${when}`,
     notSavedYet: 'Ще не збережено',
     snapshotSavedToast: 'Зріз збережено',
+    savedWithoutNoUnits: (names: string) =>
+      `Зріз збережено без ${names} — на цей день не записано одиниць.`,
+    notSavedNoUnits: (names: string) => `Не збережено: ${names} — на цей день не записано одиниць.`,
     unreadable: 'Вкажіть число.',
     unreadableToast: (names: string) => `Не збережено — перевірте ${names}.`,
     nothingToSave: 'Нічого зберігати — введіть хоча б одне котирування.',

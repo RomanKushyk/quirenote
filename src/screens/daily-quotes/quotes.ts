@@ -48,7 +48,8 @@ function neededAssets(assets: Asset[], units: Record<string, number>, date: stri
 }
 
 // The pill counts only the assets the day needs quoted, by the rule Balances reads a snapshot
-// as complete by: a quote typed for a position sold out that day is saved, and counts nowhere.
+// as complete by: a quote typed for a position held none that day counts nowhere, and the server
+// drops it on save.
 // A day that needs none has nothing to count, so there is no pill rather than «0 з 0».
 export function quoteProgress(
   assets: Asset[],

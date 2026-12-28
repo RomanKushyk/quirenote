@@ -25,7 +25,7 @@ vi.mock('../lib/api', () => {
       readSeries: vi.fn(),
       readBalances: vi.fn(),
       readDay: vi.fn(),
-      saveSnapshot: write(),
+      saveSnapshot: vi.fn(async () => []),
       recordTransaction: write(),
       recordCoupon: write(),
       addAsset: write(),

@@ -837,3 +837,44 @@ describe('the archive’s runs', () => {
     ]);
   });
 });
+
+describe('saveSnapshot', () => {
+  const DAY = '2026-02-10';
+  // The seed's fourth asset is bought months after DAY, so the API drops a quote for it there.
+
+  it('resolves to the assets the API dropped a quote for, and stores the rest', async () => {
+    const { api, repo } = await seeded();
+
+    const dropped = await repo.saveSnapshot(DAY, { [REIT]: 65000, [OVDP6475]: 500 }, {});
+
+    expect(dropped).toEqual([OVDP6475]);
+    const stored = api.rows.prices.filter((p) => p.asOf === DAY).map((p) => p.assetId);
+    expect(stored).toContain(REIT);
+    expect(stored).not.toContain(OVDP6475);
+  });
+
+  it('resolves to none when the API dropped none', async () => {
+    const { repo } = await seeded();
+
+    expect(await repo.saveSnapshot(DAY, { [REIT]: 65000 }, {})).toEqual([]);
+  });
+
+  it('resolves to none when the reply names no dropped list', async () => {
+    const api = fakeApi(SEED_ROWS(), { today: TODAY });
+    // An API older than the field answers each op with an empty result.
+    const older = {
+      ...api,
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const answer = await api.fetch(input, init);
+        const body: unknown =
+          answer.status === 200 ? JSON.parse(await answer.clone().text()) : null;
+        if (typeof body !== 'object' || body === null || !('results' in body)) return answer;
+        return new Response(JSON.stringify({ ...body, results: [{}] }), answer);
+      },
+    } as FakeApi;
+    const repo = await tab(older);
+    await repo.readView();
+
+    expect(await repo.saveSnapshot(DAY, { [OVDP6475]: 500 }, {})).toEqual([]);
+  });
+});

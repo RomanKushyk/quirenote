@@ -113,7 +113,7 @@ async function open(atDesktop: boolean, keys = false) {
   // What an earlier case left queued is not this one's.
   vi.mocked(repo.readView).mockReset();
   vi.mocked(repo.readView).mockImplementation(async () => bodyOf());
-  vi.mocked(repo.saveSnapshot).mockReset();
+  vi.mocked(repo.saveSnapshot).mockReset().mockResolvedValue([]);
   // A quote typed for today, so there is something to save.
   useDraft.setState({ date: seed.today, quotes: { reit: '68000.00' }, origins: {} });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -151,7 +151,7 @@ describe.each([
     keyboard = keys;
     vi.mocked(repo.readView).mockReset();
     vi.mocked(repo.readView).mockImplementation(async () => bodyOf());
-    vi.mocked(repo.saveSnapshot).mockReset();
+    vi.mocked(repo.saveSnapshot).mockReset().mockResolvedValue([]);
     useDraft.setState({ date: PAST, quotes: {}, origins: {} });
     const day = deferred();
     vi.mocked(repo.readDay).mockReset();
@@ -228,7 +228,7 @@ describe.each([
     const { container } = await open(atDesktop, keys);
     const save = deferred();
     const read = deferred();
-    vi.mocked(repo.saveSnapshot).mockImplementationOnce(() => save.promise);
+    vi.mocked(repo.saveSnapshot).mockImplementationOnce(() => save.promise.then(() => []));
     vi.mocked(repo.readView).mockClear();
     vi.mocked(repo.readView).mockImplementationOnce(async () => {
       await read.promise;

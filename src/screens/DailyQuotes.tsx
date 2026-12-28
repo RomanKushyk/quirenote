@@ -162,7 +162,13 @@ export function DailyQuotes() {
     saveSnapshot.mutate(
       { date: selectedDate, quotes: collected.quotes, stored: day.quotes },
       {
-        onSuccess: () => toast.success(t.dailyQuotes.snapshotSavedToast),
+        // A quote for an asset held none that day has no per-unit price, so the server drops it.
+        onSuccess: (dropped) => {
+          if (dropped.length === 0) return void toast.success(t.dailyQuotes.snapshotSavedToast);
+          const names = dropped.map((id) => assets.find((a) => a.id === id)?.name ?? id).join(', ');
+          if (dropped.length === filledCount) toast.error(t.dailyQuotes.notSavedNoUnits(names));
+          else toast.info(t.dailyQuotes.savedWithoutNoUnits(names));
+        },
         onError: (error) => toastWriteFailure(error, t.dailyQuotes.saveFailed),
       },
     );
