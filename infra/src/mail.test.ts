@@ -11,7 +11,7 @@ import { ADDRESS, asRuntimePrints, watchConsole } from './__fixtures__/console';
 import { userDb } from './__fixtures__/pglite';
 import { timeoutOf } from './__fixtures__/template-timeout';
 import { insertUser } from './__fixtures__/user-ledger';
-import { type MailDeps, type MailEvent, mail } from './mail';
+import { LOOKUP_MS, type MailDeps, type MailEvent, mail } from './mail';
 import type { SqlClient } from './migrate';
 
 // Built as the module loads, so the settings it was given are read off the constructor.
@@ -330,16 +330,121 @@ describe('a failure before the send', () => {
   );
 });
 
+// A connect or a query that hangs into the function's own timeout is killed with no line written,
+// so the lookup gives up first, by itself. Only `setTimeout` and `clearTimeout` are faked, so
+// PGlite and the rendering run on real time.
+describe('a lookup that hangs', () => {
+  type Client = Awaited<ReturnType<MailDeps['connect']>>;
+  const never = () => new Promise<never>(() => {});
+  const flushed = () => new Promise<void>((done) => setImmediate(done));
+
+  /** A connect the test settles itself, when it chooses. */
+  const connecting = () => {
+    const hold = {} as { resolve: (client: Client) => void; reject: (err: unknown) => void };
+    const promise = new Promise<Client>((resolve, reject) =>
+      Object.assign(hold, { resolve, reject }),
+    );
+    return { ...hold, promise };
+  };
+
+  /** `mail()` under way, its outcome kept: a promise that never settles is not awaited, so a
+   *  lookup with no bound fails the test where it would hang it. */
+  const underway = (over: Partial<MailDeps>) => {
+    const run = { over: false, error: undefined as unknown };
+    void settled(mail(deps(over), event())).then((error) => {
+      run.over = true;
+      run.error = error;
+    });
+    return run;
+  };
+
+  /** Nothing ends before the bound; at it the lookup throws, and the line says whose mail it was. */
+  const givesUpAtTheBound = async (run: ReturnType<typeof underway>) => {
+    await vi.advanceTimersByTimeAsync(LOOKUP_MS - 1);
+    expect(run.over).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await flushed();
+
+    expect(run.over).toBe(true);
+    expect(run.error).toBeInstanceOf(Error);
+    expect(sent).toEqual([]);
+    const lines = watched.lines();
+    expect(
+      lines.some(
+        (line) =>
+          line.includes('failed before the send') && line.includes('code') && line.includes(ALICE),
+      ),
+    ).toBe(true);
+    for (const line of [...lines, inspect(run.error)]) expect(line).not.toMatch(ADDRESS);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('gives up on a connect that never settles, and is logged by kind and user id', async () => {
+    await givesUpAtTheBound(underway({ connect: never }));
+  });
+
+  it('gives up on a query that never answers, ends its connection, and is logged by kind and user id', async () => {
+    await givesUpAtTheBound(underway({ connect: async () => open(never) }));
+    expect([opened, ended]).toEqual([1, 1]);
+  });
+
+  it('closes a connection that opens after the bound has passed', async () => {
+    const late = connecting();
+    await givesUpAtTheBound(underway({ connect: () => late.promise }));
+    expect([opened, ended]).toEqual([0, 0]);
+
+    late.resolve(open());
+    await flushed();
+    expect([opened, ended]).toEqual([1, 1]);
+  });
+
+  it('leaves no unhandled rejection when a connection fails after the bound has passed', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const late = connecting();
+      await givesUpAtTheBound(underway({ connect: () => late.promise }));
+
+      late.reject(new Error('the cluster went away'));
+      await flushed();
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  it('leaves no timer behind when the lookup answers in time', async () => {
+    await mail(deps(), event());
+
+    expect(sent).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 // A send that hangs into the function's own timeout is killed with no line written.
 describe('the SES client', () => {
+  const { maxAttempts, requestHandler } = settingsGiven as {
+    maxAttempts: number;
+    requestHandler: { requestTimeout: number; throwOnRequestTimeout: boolean };
+  };
+
   it('tries a brief refusal again, and gives up inside the function’s timeout', () => {
-    const { maxAttempts, requestHandler } = settingsGiven as {
-      maxAttempts: number;
-      requestHandler: { requestTimeout: number; throwOnRequestTimeout: boolean };
-    };
     expect(requestHandler.throwOnRequestTimeout).toBe(true);
     expect(maxAttempts).toBeGreaterThan(1);
     expect(maxAttempts * requestHandler.requestTimeout).toBeLessThan(timeoutOf('MailFunction') / 2);
+  });
+
+  it('ends, with the lookup before it, inside the function’s timeout', () => {
+    expect(LOOKUP_MS + maxAttempts * requestHandler.requestTimeout).toBeLessThan(
+      timeoutOf('MailFunction'),
+    );
   });
 });
 

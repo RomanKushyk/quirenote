@@ -32,19 +32,44 @@ export interface MailDeps {
 
 const RECIPIENT = `SELECT email, settings FROM app_user WHERE user_id = $1`;
 
+/** The token, the connect and the query together. `pg` sets no limit on either, and a lookup killed
+ *  by the function's own timeout writes no line saying whose mail was lost. */
+export const LOOKUP_MS = 5_000;
+
+type Connection = Awaited<ReturnType<MailDeps['connect']>>;
+
+const closed = (client: Connection) =>
+  client.end().catch((err: unknown) => console.error('mail disconnect failed', err));
+
 async function recipientOf(
   open: MailDeps['connect'],
   userId: string,
 ): Promise<Recipient | undefined> {
-  const client = await open();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`the account lookup took longer than ${LOOKUP_MS} ms`)),
+      LOOKUP_MS,
+    );
+  });
+  const opening = open();
+  let client: Connection | undefined;
   try {
-    const { rows } = await client.query<{ email: string; settings: string | null }>(RECIPIENT, [
-      userId,
+    client = await Promise.race([opening, expired]);
+    const { rows } = await Promise.race([
+      client.query<{ email: string; settings: string | null }>(RECIPIENT, [userId]),
+      expired,
     ]);
     if (rows.length === 0) return undefined;
     return { address: rows[0].email, language: settingsOf(rows[0].settings).language };
+  } catch (err) {
+    // A connect still under way is closed if it ever opens; its late failure has no one to tell.
+    if (client === undefined) void opening.then(closed, () => undefined);
+    throw err;
   } finally {
-    await client.end().catch((err: unknown) => console.error('mail disconnect failed', err));
+    clearTimeout(timer);
+    // `pg` destroys the socket under a query still running, so a hung one settles too.
+    if (client !== undefined) await closed(client);
   }
 }
 

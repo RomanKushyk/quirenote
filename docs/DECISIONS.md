@@ -1617,6 +1617,10 @@ where the row is already gone. The origin every link is on is the function's own
 the logo's plate alone comes from the public site (*Brand*).
 A failed send throws, so Lambda tries it twice more, and then it is a log line naming the message and
 the account by its id: SES's own message quotes the address, so only the error's name is kept.
+THE LOOKUP OF THE ROW IS BOUNDED, the connect and the query together, since `pg` sets no limit and a
+lookup killed by the function's own `Timeout` writes no line: it and the SES client's attempts end
+inside that `Timeout`, a lookup past its bound fails as any other before the send, and a connection
+that opens after it is closed.
 Lambda can deliver an event twice, so a notice can too. ITS GRANT NAMES EVERY IDENTITY OF THE ACCOUNT
 AND ONE FROM: in the sandbox SES authorises a send against the recipient's verified identity as well
 as the domain's, so a grant on the domain alone is refused, and `ses:FromAddress` is what narrows it.
