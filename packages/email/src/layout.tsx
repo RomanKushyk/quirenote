@@ -5,6 +5,7 @@ import type { Lang } from '@quirenote/core/money';
 
 import { SHARED } from './copy';
 import { PALETTE } from './palette';
+import { PLATE } from './plate';
 
 const L = PALETTE.light;
 const D = PALETTE.dark;
@@ -64,7 +65,7 @@ export function Layout(props: {
   const mark = (theme: 'light' | 'dark') => (
     <Img
       className={`qn-mark-${theme}`}
-      src={`${origin}/email/mark-${theme}.png`}
+      src={PLATE[theme]}
       width="40"
       height="40"
       alt="Quirenote"

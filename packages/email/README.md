@@ -21,9 +21,11 @@ const { subject, preheader, html, text } = await render('invitation', 'uk', {
 | `layout.tsx` | the shared card, header, closing and footer, and the parts: paragraph, credential, action, note |
 | `copy.ts` | the signed copy, both languages |
 | `palette.ts` | the `src/index.css` tokens mail paints, held to the stylesheet by the tests |
+| `plate.ts` | the two addresses of the logo's plate |
 
 Cognito's kinds (`invitation`, `code`) put `{####}` where Cognito fills the code and must stay under
 its 20,000 characters; Cognito sends their HTML alone. A new kind adds its copy, its entry in `KIND`
 and its sample in `email.test.ts`.
 
-The mark is `public/email/mark-{light,dark}.png`, written by `scripts/build-touch-icon.mjs`.
+The mark is `public/email/mark-{light,dark}.png`, written by `scripts/build-touch-icon.mjs`. Every
+message loads it from `https://quirenote.com`, dev's too (*Brand*).

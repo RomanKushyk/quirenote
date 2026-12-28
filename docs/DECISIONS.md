@@ -1121,13 +1121,21 @@ read. `Mark` takes the lockup's two plate sizes, one for the sidebar and the rai
 plate and «q» whose light pair is the default branch, because Safari ignores the colour-scheme
 query. The
 home-screen icon is an opaque square in the light pair, unmasked; mail's `public/email/mark-light.png`
-and `mark-dark.png` are the sidebar's plate at 2× per theme, with transparent corners.
+and `mark-dark.png` are the sidebar's plate at 2× per theme, with transparent corners. EVERY MESSAGE
+TAKES THEM FROM `https://quirenote.com`, whichever environment sends it, and `assertLinksOn` lets
+those two addresses through as images and nothing else off the environment's own origin.
 `src/app/mark.test.ts` pins all of them against the spec's geometry and the stylesheet's tokens, and
 reads each PNG back.
 **Why.** Filled shapes, few of them, survive small sizes where thin strokes blur into one tone, and
 a separate small drawing keeps the «q»'s counter open in a tab (Apple, Material, Primer). The box is
-the drawing's own and is not cropped to the ink.
-**Rejected.** A hosted DNS zone: a standing monthly charge for records any registrar serves free.
+the drawing's own and is not cropped to the ink. Mail's plate needs an address anyone can open, and
+dev's site is behind basic auth, which a mail client cannot answer: Google says of Gmail's image
+proxy that images "dependent on internal IPs and sometimes cookies are broken". The cost is that a
+redrawn logo reaches dev's mail only with the release.
+**Rejected.** A hosted DNS zone: a standing monthly charge for records any registrar serves free. ·
+Mail's plate inside the message, by `Content-ID`: Cognito's trigger answers one HTML string with no
+attachment, so the invitation would need the hosted file anyway. · Opening the plate's path on dev:
+its basic auth covers the whole branch.
 
 ## The price archive
 **Decision.** A daily job archives prices into Aurora DSQL; the app reads it only through the figures
@@ -1605,7 +1613,8 @@ WHAT THE APP MAILS GOES THROUGH ONE FUNCTION, `infra/src/mail.ts`, in both envir
 holder of `ses:SendEmail`. A producer calls `notify`, one asynchronous invoke whose failure is logged
 and never changes the producer's answer. The event names the message and the account's id, and the
 function reads the address and the language off the account's row; an event carries both itself only
-where the row is already gone. The origin every link is on is the function's own, never the event's.
+where the row is already gone. The origin every link is on is the function's own, never the event's;
+the logo's plate alone comes from the public site (*Brand*).
 A failed send throws, so Lambda tries it twice more, and then it is a log line naming the message and
 the account by its id: SES's own message quotes the address, so only the error's name is kept.
 Lambda can deliver an event twice, so a notice can too. ITS GRANT NAMES EVERY IDENTITY OF THE ACCOUNT

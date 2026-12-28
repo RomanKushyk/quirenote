@@ -529,11 +529,68 @@ describe('the notices', () => {
 });
 
 describe('links stay on the environment’s own origin', () => {
-  it.each(ALL)('$kind/$language links only to the origin passed in', async ({ kind, language }) => {
-    const { html } = await rendered(kind, language);
-    const urls = [...html.matchAll(/\b(?:href|src)="([^"]*)"/g)].map((m) => m[1]);
-    expect(urls.length).toBeGreaterThan(0);
-    for (const url of urls) expect(url.startsWith(`${ORIGIN}/`) || url === ORIGIN).toBe(true);
+  // Dev is behind basic auth, so a mail client's request for an image there gets a 401: the two
+  // plates come from the public site in every environment, and nothing else leaves the origin.
+  const DEV = 'https://dev.quirenote.com';
+  const PLATES = [
+    'https://quirenote.com/email/mark-light.png',
+    'https://quirenote.com/email/mark-dark.png',
+  ];
+  const CASES = [
+    { env: 'production', origin: ORIGIN },
+    { env: 'dev', origin: DEV },
+  ].flatMap((environment) => ALL.map((c) => ({ ...environment, ...c })));
+  const renderedOn = async (kind: Kind, language: (typeof LANGUAGES)[number], origin: string) =>
+    render(kind, language, { ...SAMPLE[kind], origin } as never);
+  const attributes = (html: string, name: 'href' | 'src') =>
+    [...html.matchAll(new RegExp(`\\b${name}="([^"]*)"`, 'g'))].map((m) => m[1]);
+  const img = (src: string) => `<img src="${src}" alt="Quirenote">`;
+  const link = (href: string) => `<a href="${href}">x</a>`;
+
+  it.each(CASES)(
+    '$env/$kind/$language takes both plates from the public site',
+    async ({ kind, language, origin }) => {
+      const { html } = await renderedOn(kind, language, origin);
+      expect(new Set(attributes(html, 'src'))).toEqual(new Set(PLATES));
+    },
+  );
+
+  it.each(CASES)(
+    '$env/$kind/$language links only to the origin passed in',
+    async ({ kind, language, origin }) => {
+      const { html } = await renderedOn(kind, language, origin);
+      const hrefs = attributes(html, 'href');
+      expect(hrefs.length).toBeGreaterThan(0);
+      for (const url of hrefs)
+        expect(url === origin || url.startsWith(`${origin}/`), url).toBe(true);
+    },
+  );
+
+  it.each(PLATES)('lets %s through as an image, for dev and for production', (plate) => {
+    for (const origin of [DEV, ORIGIN])
+      expect(() => assertLinksOn(img(plate), origin)).not.toThrow();
+  });
+
+  // The exception is the two addresses exactly, and only as an image: no prefix, host or path
+  // rule, so nothing else on the public site gets through for dev.
+  it.each([
+    ['a link to the public site', link('https://quirenote.com')],
+    ['a link to a page of the public site', link('https://quirenote.com/sign-in')],
+    ['a link to a plate’s own address', link(PLATES[0])],
+    ['a link to the public site, beside a plate', img(PLATES[0]) + link('https://quirenote.com')],
+    ['another image on the public site', img('https://quirenote.com/email/logo.png')],
+    ['an image elsewhere on the public site', img('https://quirenote.com/favicon.svg')],
+    ['a plate with a query added', img(`${PLATES[0]}?v=2`)],
+    ['a plate with a fragment added', img(`${PLATES[1]}#x`)],
+    ['a plate with a path added', img(`${PLATES[1]}/x`)],
+    ['a plate with a character added', img(`${PLATES[0]}x`)],
+    ['a plate over http', img(PLATES[0].replace('https:', 'http:'))],
+    ['a plate’s path on another host', img('https://evil.example/email/mark-light.png')],
+    ['a plate’s host as a prefix', img('https://quirenote.com.evil.example/email/mark-dark.png')],
+    ['a plate’s address inside another address', img(`https://evil.example/?u=${PLATES[0]}`)],
+    ['an image on another host', img('https://evil.example/a.png')],
+  ])('refuses for dev: %s', (_, html) => {
+    expect(() => assertLinksOn(html, DEV)).toThrow();
   });
 
   it('refuses an http: origin, and an origin with a path', async () => {

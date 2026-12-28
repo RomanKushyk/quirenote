@@ -5,6 +5,7 @@ import type { Lang } from '@quirenote/core/money';
 
 import { KIND, type Kind, type Params } from './kinds';
 import { Layout } from './layout';
+import { PLATE } from './plate';
 
 export type { Kind, Params } from './kinds';
 
@@ -22,7 +23,7 @@ const MSO_MARKERS = {
 export type Rendered = { subject: string; preheader: string; html: string; text: string };
 
 /** Renders one message. `params.origin` is the environment's own origin, never one taken from a
- *  request; every link and image in the result is on it. */
+ *  request; every link in the result is on it. */
 export async function render<K extends Kind>(
   kind: K,
   language: Lang,
@@ -53,9 +54,13 @@ export async function render<K extends Kind>(
   return { subject: message.subject, preheader: message.preheader, html, text };
 }
 
-/** Throws on any href or src that is not `origin` itself or a path under it. */
+/** Throws on any href or src that is not `origin` itself or a path under it. The plate's two files
+ *  are let through by their exact address, and as an image alone. */
 export function assertLinksOn(html: string, origin: string): void {
-  for (const [, url] of html.matchAll(/\b(?:href|src)="([^"]*)"/g))
+  const plates = Object.values(PLATE);
+  for (const [, attribute, url] of html.matchAll(/\b(href|src)="([^"]*)"/g)) {
+    if (attribute === 'src' && plates.includes(url)) continue;
     if (url !== origin && !url.startsWith(`${origin}/`))
       throw new Error(`a link off ${origin}: ${url}`);
+  }
 }
