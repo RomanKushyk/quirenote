@@ -46,15 +46,19 @@ export async function hasPasskey(deps: PasskeyDeps): Promise<boolean | undefined
   return list.kind === 'passkeys' ? list.passkeys.length > 0 : undefined;
 }
 
-export type Registration = 'created' | 'notCreated' | 'offline' | 'failed';
+/** What came of it; `exists` is a passkey this device already holds, `reauthenticate` asks for a new
+ *  sign-in first, this one being too old, and `googleSession` is one that can create none. */
+export type Registration =
+  'created' | 'exists' | 'notCreated' | 'reauthenticate' | 'googleSession' | 'offline' | 'failed';
 
-const refusedAs = (answer: RelayAnswer): 'offline' | 'failed' =>
-  answer.kind === 'refused' && answer.reason === 'offline' ? 'offline' : 'failed';
+const TOLD_APART = ['reauthenticate', 'googleSession', 'offline'] as const;
+const refusedAs = (answer: RelayAnswer): (typeof TOLD_APART)[number] | 'failed' =>
+  (answer.kind === 'refused' && TOLD_APART.find((reason) => reason === answer.reason)) || 'failed';
 
 /** Start, the OS dialog, complete. Start is the one fetch before the dialog: Safari before 17.4 opens it only after one fetch and no other wait. */
 export async function addPasskey(
   deps: PasskeyDeps,
-  /** `false` once the offer has been left, and no dialog opens. */
+  /** `false` once the place that asked has been left, and no dialog opens. */
   stillHere: () => boolean,
 ): Promise<Registration> {
   const sub = deps.account();
@@ -68,7 +72,9 @@ export async function addPasskey(
     credential = await deps.register(
       start.options as unknown as PublicKeyCredentialCreationOptionsJSON,
     );
-  } catch {
+  } catch (error) {
+    // The one refusal WebAuthn names: Cognito lists the account's passkeys, and this device holds one.
+    if (error instanceof Error && error.name === 'InvalidStateError') return 'exists';
     // Cancelled, timed out, or nowhere to keep one: WebAuthn does not tell them apart.
     return 'notCreated';
   }

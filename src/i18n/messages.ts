@@ -1084,13 +1084,19 @@ export const en = {
     notLinked: 'Not linked',
     passkeys: {
       title: 'Passkeys',
+      helper: 'Sign in with your fingerprint, face or screen lock instead of a password.',
       /** A passkey Cognito gave no name. */
       unnamed: 'Passkey',
       created: (date: string) => `Created ${date}`,
-      none: 'No passkeys yet.',
       google:
         'Passkeys show after a sign-in with a password or a passkey. You signed in with Google.',
       failed: 'Couldn’t read your passkeys. Reload the page to try again.',
+      // The action and the refusals are the offer's own (`auth.addPasskey`).
+      reauth: {
+        lead: 'Before you create a passkey, confirm your sign-in.',
+        confirmedLead: 'You can now create a passkey.',
+        busy: 'Creating…',
+      },
     },
     assets: 'Assets',
     transactions: 'Transactions',
@@ -1246,8 +1252,12 @@ export const en = {
       continue: 'Continue',
       notCreated:
         'The passkey wasn’t created: the window was closed, or this device can’t store one.',
+      exists: 'This device already has a passkey for your account.',
       // Cognito's refusal, not the dialog's: neither of `notCreated`'s two causes.
       failed: 'The passkey couldn’t be saved. Try again.',
+      /** The offer pressed past re-authentication's window: the profile can ask for a new sign-in. */
+      tooOld:
+        'Creating a passkey takes a recent sign-in. Press “Not now” and create it in your profile.',
     },
     tooMany: 'Too many attempts. Try again later.',
     offline: 'Couldn’t connect. Check your connection and try again.',
@@ -2807,12 +2817,17 @@ export const uk: Dict = {
     notLinked: 'Не підключено',
     passkeys: {
       title: 'Ключі доступу',
+      helper: 'Вхід відбитком, обличчям або блокуванням екрана замість пароля.',
       unnamed: 'Ключ доступу',
       created: (date: string) => `Створено ${date}`,
-      none: 'Ключів доступу ще немає.',
       google:
         'Ключі доступу видно після входу з паролем або ключем доступу. Ви увійшли через Google.',
       failed: 'Не вдалося прочитати ключі доступу. Перезавантажте сторінку, щоб спробувати ще раз.',
+      reauth: {
+        lead: 'Перш ніж створити ключ доступу, підтвердьте вхід.',
+        confirmedLead: 'Тепер можна створити ключ доступу.',
+        busy: 'Створюємо…',
+      },
     },
     assets: 'Активи',
     transactions: 'Транзакції',
@@ -2955,7 +2970,10 @@ export const uk: Dict = {
       continue: 'Продовжити',
       notCreated:
         'Ключ доступу не створено: вікно закрито, або цей пристрій не може його зберегти.',
+      exists: 'Цей пристрій уже має ключ доступу до вашого облікового запису.',
       failed: 'Не вдалося зберегти ключ доступу. Спробуйте ще раз.',
+      tooOld:
+        'Щоб створити ключ доступу, потрібен свіжий вхід. Натисніть «Не зараз» і створіть ключ у профілі.',
     },
     tooMany: 'Забагато спроб. Спробуйте пізніше.',
     offline: 'Не вдалося з’єднатися — перевірте мережу й спробуйте ще раз.',

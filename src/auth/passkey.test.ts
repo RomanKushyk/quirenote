@@ -277,7 +277,18 @@ describe('adding a passkey', () => {
     expect(asked()).toHaveLength(1);
   });
 
+  // WebAuthn's one refusal that is good news: this device already holds a passkey of the account's.
+  it('reads the refusal of a second passkey on one device as one that exists, and completes nothing', async () => {
+    const register = vi.fn(async () => {
+      throw Object.assign(new Error('registered'), { name: 'InvalidStateError' });
+    });
+    const { d, asked } = deps([ok({ options: OPTIONS })], { register });
+    expect(await addPasskey(d, HERE)).toBe('exists');
+    expect(asked()).toHaveLength(1);
+  });
+
   it.each([
+    ['a Google session', 'googleSession', [refused(403, 'insufficient_scope')]],
     ['a start the token no longer admits', 'failed', [refused(401, 'not_authorized')]],
     ['a refused start', 'failed', [refused(400, 'invalid_request')]],
     ['a throttled start', 'failed', [refused(429, 'too_many_requests')]],
@@ -292,6 +303,36 @@ describe('adding a passkey', () => {
   ])('reads %s as %s', async (_, expected, answers) => {
     const { d } = deps(answers);
     expect(await addPasskey(d, HERE)).toBe(expected);
+  });
+
+  // THE 401 THAT ASKS FOR A NEW SIGN-IN (RFC 9470), a sign-in too old for a registration or a token
+  // Cognito no longer takes, is no plain refusal: no check settles it, and a refused start opens no dialog.
+  describe('a start or a completion that asks for a new sign-in', () => {
+    const OLD = () => refused(401, 'insufficient_user_authentication');
+
+    it('reads a refused start as reauthenticate, opening no dialog and checking no session', async () => {
+      const { d, asked, fetch } = deps([OLD(), ok({ options: OPTIONS })]);
+      expect(await addPasskey(d, HERE)).toBe('reauthenticate');
+      expect(d.register).not.toHaveBeenCalled();
+      expect(d.check).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(asked()).toEqual([['/auth/passkey/start', { sub: ACCOUNT }]]);
+    });
+
+    it('reads a refused completion as reauthenticate, checking no session', async () => {
+      const { d, asked, fetch } = deps([
+        ok({ options: OPTIONS }),
+        OLD(),
+        ok({ status: 'registered' }),
+      ]);
+      expect(await addPasskey(d, HERE)).toBe('reauthenticate');
+      expect(d.check).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(asked()[1]).toEqual([
+        '/auth/passkey/complete',
+        { sub: ACCOUNT, credential: CREDENTIAL },
+      ]);
+    });
   });
 
   // The offer can be left while Start is in flight; its answer must not open a dialog over the app.

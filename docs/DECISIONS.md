@@ -2080,7 +2080,20 @@ stays the one fetch before the OS dialog, the most Safari before 17.4 waits thro
 THE ACCOUNT ITS TAB SHOWS, the one the last session check named, and the relay acts only when the session is that
 account's: the cookie is the browser's, and another tab's sign-in replaces it. The page has that account in hand,
 so the list and Start wait for nothing before their fetch; Complete, after the OS dialog, names the
-account Start was given. A PASSKEY ADDED IS MAILED TO THE ACCOUNT'S HOLDER, as NIST SP 800-63B-4 §4.1.2.1
+account Start was given. A REGISTRATION STARTS ONLY BEHIND A SIGN-IN UNDER FIVE MINUTES OLD, read from the
+session's row as sign-out everywhere's is and refused the same way: it binds a new way in, for which
+NIST SP 800-63B-4 §4.1.2.1 has the service "ensure that the process requires authentication" and OWASP
+ASVS 5.0 7.5.1 asks for "full reauthentication". The relay enforces it, since a check in the app alone
+leaves a held session able to call the relay. Complete asks no age: it answers a Start already
+admitted. The scope is judged before the age, because a newer Google sign-in would still lack it.
+`/profile` CREATES ONE TOO, from its passkey block, and a sign-in inside the window skips the step, as
+GitHub's sudo mode does; past it, or when the relay says so, re-authentication comes first. THERE A
+PROOF STOPS ON THE CONFIRMED STATE, where every other action runs at once: Start is the one fetch a
+press's gesture outlives, so the sheet needs a press of its own. Google is no proof for it, its
+sign-in ending in a session that cannot register. The offer, pressed past the window, sends the
+account to its profile. A DEVICE THAT ALREADY HOLDS ONE IS TOLD SO, and not that nothing was created:
+WebAuthn answers it with an `InvalidStateError` of its own, and web.dev asks a site not to treat that as
+an error. A PASSKEY ADDED IS MAILED TO THE ACCOUNT'S HOLDER, as NIST SP 800-63B-4 §4.1.2.1
 asks, "via a mechanism independent of the transaction": the page that added it may not be the holder's.
 THE FIRST PASSWORD BRINGS A WELCOME: only the answer to `NEW_PASSWORD_REQUIRED` asks for it, and an
 account meets that challenge again only when an operator sets it a temporary password. It goes even when

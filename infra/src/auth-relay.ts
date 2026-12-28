@@ -1091,13 +1091,15 @@ export const createRelay = (
     event: ApiEvent,
     route: string,
     sub: string,
-    call: (token: string) => Promise<ApiResult>,
+    call: (token: string, authenticatedAt: number) => Promise<ApiResult>,
   ): Promise<ApiResult> => {
     let token: string | undefined;
+    let authenticatedAt: number;
     try {
       const held = await presented(event);
       if (held?.userId !== sub) return NOT_AUTHORIZED;
       token = held.accessToken;
+      authenticatedAt = held.authenticatedAt;
     } catch (err) {
       console.error(`auth-relay: reading the session for ${route} failed`, loggable(err));
       return INTERNAL;
@@ -1106,7 +1108,7 @@ export const createRelay = (
     // Told apart from a token Cognito no longer takes, so the profile names Google only for this.
     if (lacksPasskeyScope(token)) return INSUFFICIENT_SCOPE;
     try {
-      return await call(token);
+      return await call(token, authenticatedAt);
     } catch (err) {
       const known = PASSKEY_REFUSED_AS.get(nameOf(err) ?? '');
       if (known !== undefined) return known;
@@ -1163,7 +1165,12 @@ export const createRelay = (
   const startRegistration = (event: ApiEvent) => {
     const asked = exactly(parsed(event), ACCOUNT_KEYS);
     if (asked === undefined) return Promise.resolve(INVALID);
-    return withToken(event, PASSKEY_START_ROUTE, asked.sub, async (token) => {
+    return withToken(event, PASSKEY_START_ROUTE, asked.sub, async (token, authenticatedAt) => {
+      // A NEW WAY IN TAKES A FRESH SIGN-IN (*Auth model*), judged after the scope: a newer Google
+      // sign-in would still lack it.
+      if (now() / 1000 - authenticatedAt >= REAUTHENTICATED_SECONDS) {
+        return INSUFFICIENT_USER_AUTHENTICATION;
+      }
       const { CredentialCreationOptions: options } = await idp.startWebAuthnRegistration({
         AccessToken: token,
       });

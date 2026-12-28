@@ -109,7 +109,9 @@ function sentence(t: Dict, reason: Reason): string {
     offline: t.auth.offline,
     failed: t.auth.failed,
     notCreated: t.auth.addPasskey.notCreated,
+    passkeyExists: t.auth.addPasskey.exists,
     passkeyFailed: t.auth.addPasskey.failed,
+    passkeyTooOld: t.auth.addPasskey.tooOld,
     googleFailed: t.auth.google.failed,
   }[reason];
 }
@@ -444,7 +446,10 @@ export function SignIn() {
     if (made === 'failed' && session.ended()) return toTheApp();
     setBusy(false);
     if (made === 'created') go({ name: 'created' });
-    else say(made === 'failed' ? 'passkeyFailed' : made);
+    else if (made === 'reauthenticate') say('passkeyTooOld');
+    else if (made === 'exists') say('passkeyExists');
+    // No offer follows a Google sign-in, so its refusal has no sentence of its own here.
+    else say(made === 'failed' || made === 'googleSession' ? 'passkeyFailed' : made);
   }
 
   // The run ends at the press: the router commits in a transition, and the step renders once more.

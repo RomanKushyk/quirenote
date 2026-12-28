@@ -47,11 +47,12 @@ import { GoogleButton } from '../sign-in/GoogleButton';
 import { Field, LINK, PasswordInput, StepAlert } from '../sign-in/parts';
 import { type Reason as SignInReason, heldSpent } from '../sign-in/refusals';
 import { type BotCheckOf, afterPass, useBotCheck } from '../sign-in/useBotCheck';
+import { WINDOW_S } from './reauth-window';
 
 // THE RE-AUTHENTICATION STEP: the host's confirmation, a fresh sign-in, by a local credential or a
 // round trip to Google, then the host's action; a failed action keeps the proof, and its window
-// shows until it runs out. Sign-out everywhere and the deletion each bring their own lines and
-// action.
+// shows until it runs out. Sign-out everywhere, the deletion and a new passkey each bring their own
+// lines and action.
 
 /** The account's ways to prove it, from `GET /me/account` and the passkey list: Google is offered to an
  *  account with no password, alone or beside its passkey. */
@@ -78,10 +79,6 @@ export type ActOutcome =
   | { kind: 'landed' }
   | { kind: 'reauthenticate' }
   | { kind: 'failed'; sentence?: string };
-
-/** RE-AUTHENTICATION'S WINDOW, the API's and the relay's too: five minutes from the sign-in
- *  (*Auth model*). */
-const WINDOW_S = 300;
 
 type Step =
   | { name: 'confirm' }
@@ -122,12 +119,13 @@ const WIDE = 'max-md:w-full';
 export function Reauthentication({
   open,
   email,
-  ways,
+  ways: given,
   arrived,
   onClose,
   lines,
   purpose,
   act: action,
+  stopsConfirmed = false,
   confirm,
   onOpenAutoFocus,
 }: {
@@ -139,22 +137,27 @@ export function Reauthentication({
   arrived?: 'confirmed' | 'refused';
   onClose: () => void;
   lines: ReauthLines;
-  /** What a trip to Google is for, carried across it so the return reopens this host. */
-  purpose: ReauthPurpose;
+  /** What a trip to Google is for, carried across it so the return reopens this host; none, and
+   *  Google is not offered, for an action its sign-in cannot take. */
+  purpose?: ReauthPurpose;
   /** The host's action, run on the fresh proof; it leaves the page itself when it is done. */
   act: () => Promise<ActOutcome>;
-  /** The host's first state; `proceed` swaps in the proof's. */
-  confirm: (proceed: () => void, cancel: ReactNode) => ReactNode;
+  /** A proof lands on the confirmed state and its press runs the action: one that opens the OS sheet
+   *  needs a press of its own (*Auth model*). */
+  stopsConfirmed?: boolean;
+  /** The host's first state; `proceed` swaps in the proof's. None opens on the proof's. */
+  confirm?: (proceed: () => void, cancel: ReactNode) => ReactNode;
   onOpenAutoFocus?: (event: Event) => void;
 }) {
   const t = useT();
   const [step, setStep] = useState<Step>(() =>
     arrived === 'confirmed'
       ? { name: 'confirmed' }
-      : arrived === 'refused'
+      : arrived === 'refused' || confirm === undefined
         ? { name: 'first' }
         : { name: 'confirm' },
   );
+  const ways = purpose === undefined ? { ...given, google: false } : given;
   // No local credential to ask for: the first state is Google's own button, with no check.
   const googleFirst = !ways.password && ways.google && !ways.passkey;
   const [password, setPassword] = useState('');
@@ -297,6 +300,11 @@ export function Reauthentication({
     },
   });
 
+  function proven() {
+    if (stopsConfirmed) go({ name: 'confirmed' });
+    else void act();
+  }
+
   // RFC 9470 §3: the client repeats the request with the fresh sign-in, so no second press.
   async function act() {
     const current = begin();
@@ -322,7 +330,7 @@ export function Reauthentication({
   // THE PAGE LEAVES FOR GOOGLE naming this tab's account, which the relay asks Google to sign in
   // again; the tab carries the fact across, and the return lands confirmed with nothing run.
   async function toGoogle() {
-    if (held || acting) return;
+    if (held || acting || purpose === undefined) return;
     setExpired(0);
     const current = begin();
     setBound(true);
@@ -355,7 +363,7 @@ export function Reauthentication({
     });
     if (!current()) return;
     check.spent();
-    if (outcome.kind === 'signedIn') return void act();
+    if (outcome.kind === 'signedIn') return proven();
     setProving(false);
     setChecking(false);
     if (outcome.kind === 'password') go({ name: 'password', held: outcome.held });
@@ -396,7 +404,7 @@ export function Reauthentication({
     if (!current()) return;
     if (typeof from === 'string') passwordCheck.spent();
     else if (heldSpent(outcome)) setStep({ name: 'password', opened: true });
-    if (outcome.kind === 'signedIn') return void act();
+    if (outcome.kind === 'signedIn') return proven();
     // An expired session keeps the press waiting, and the entering widget's token sends it.
     if (outcome.kind === 'stale') return startAfresh(typed);
     setProving(false);
@@ -461,17 +469,28 @@ export function Reauthentication({
       open={open}
       anchor="top"
       onOpenChange={(next) => !next && close()}
-      onOpenAutoFocus={onOpenAutoFocus}
+      // Opened on the first state, the title takes focus here: from its own effect it would hold
+      // focus before the dialog records the control to give it back to.
+      onOpenAutoFocus={
+        confirm
+          ? onOpenAutoFocus
+          : (event) => {
+              event.preventDefault();
+              (event.currentTarget as HTMLElement).querySelector('h2')?.focus();
+            }
+      }
     >
       {/* Each step leaves through the route change's exit, and the next one's blocks enter. */}
       <StepEntry>
         <StepBox key={step.name} className="flex flex-col">
-          {step.name === 'confirm' && confirm(() => setStep({ name: 'first' }), cancel)}
+          {step.name === 'confirm' && confirm?.(() => setStep({ name: 'first' }), cancel)}
 
           {step.name === 'first' && (
             <>
               <Header
-                title={<Title focus={expired === 0}>{t.reauth.title}</Title>}
+                title={
+                  <Title focus={expired === 0 && confirm !== undefined}>{t.reauth.title}</Title>
+                }
                 lead={lines.lead}
               />
               <div className="flex flex-col" style={DIALOG_GUTTER}>

@@ -1772,6 +1772,8 @@ describe('sign-out everywhere ends nothing when Cognito cannot judge or end the 
 // RFC 10017 §6.2.2.3: a token wider than the frontend needs "SHOULD NOT" go back to it, and this
 // one's scope authorizes `DeleteUser` too, so the relay spends it on the passkey calls alone.
 describe('the passkey calls, made with the token the session’s row holds', () => {
+  /** A minute into the sign-in the default session was made at: a start asks one under five minutes old. */
+  const JUST_SIGNED_IN = after(60);
   const routes = [
     [PASSKEY_LIST_ROUTE, {}],
     [PASSKEY_START_ROUTE, {}],
@@ -1902,7 +1904,7 @@ describe('the passkey calls, made with the token the session’s row holds', () 
 
   it('starts a registration with the token, and hands back Cognito’s options', async () => {
     const { idp, of } = cognito();
-    const relay = environment(idp);
+    const relay = environment(idp, JUST_SIGNED_IN);
     const res = await relay(asking(PASSKEY_START_ROUTE));
     expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
       200,
@@ -1941,7 +1943,7 @@ describe('the passkey calls, made with the token the session’s row holds', () 
 
   it('answers a start that carries no options as its own failure', async () => {
     const { idp } = cognito({ startWebAuthnRegistration: async () => ({}) });
-    const relay = environment(idp);
+    const relay = environment(idp, JUST_SIGNED_IN);
     const res = await relay(asking(PASSKEY_START_ROUTE));
     expect([res.statusCode, res.body]).toEqual([500, '{"error":"internal"}']);
   });
@@ -1952,7 +1954,7 @@ describe('the passkey calls, made with the token the session’s row holds', () 
     it(`leaves to Cognito on ${route} a token that names no scope`, async () => {
       const { idp, calls } = cognito();
       const scopeless = withLiveSession(jwt({ sub: ACCOUNT, token_use: 'access' }));
-      const relay = environment(idp, undefined, PASSES, scopeless);
+      const relay = environment(idp, JUST_SIGNED_IN, PASSES, scopeless);
       await relay(asking(route, body));
       expect(passkeyCalls(calls)).toHaveLength(1);
     });
@@ -1984,7 +1986,7 @@ describe('the passkey calls, made with the token the session’s row holds', () 
           startWebAuthnRegistration: refused,
           completeWebAuthnRegistration: refused,
         });
-        const relay = environment(idp);
+        const relay = environment(idp, JUST_SIGNED_IN);
         const res = await relay(asking(route, body));
         expect([res.statusCode, res.body, res.cookies]).toEqual([status, answer, undefined]);
         expect(vi.mocked(console.error).mock.calls.length > 0).toBe(status === 500);
@@ -2029,7 +2031,7 @@ describe('the passkey calls, made with the token the session’s row holds', () 
         throw refusal('InternalErrorException');
       },
     });
-    const relay = environment(idp);
+    const relay = environment(idp, JUST_SIGNED_IN);
     await relay(asking(PASSKEY_START_ROUTE));
     expect(console.error).toHaveBeenCalled();
     const logged = JSON.stringify(vi.mocked(console.error).mock.calls, (_, v: unknown) =>
@@ -3883,24 +3885,31 @@ describe('a sign-out answers that it is signed out, clears only the session’s 
   }
 });
 
-// THE SEALED TOKEN IS THE ROW'S: a session 23 hours old and kept in use still adds a passkey, while
-// the token Cognito gave it lives, and once that is dead the call says a new sign-in is needed and
-// the session goes on.
-describe('the passkey calls take the token from the session’s row, however old the session', () => {
+// THE SEALED TOKEN IS THE ROW'S: a session 23 hours old and kept in use still lists and completes a
+// passkey, and still starts one behind a recent sign-in (`a registration starts only behind…`), while
+// the token Cognito gave it lives; once that is dead the call says a new sign-in is needed and the
+// session goes on.
+describe('the passkey calls take the token from the session’s row, however old the session; a start needs a recent sign-in', () => {
   let db: PGlite;
   beforeEach(async () => {
     db = await userDb();
   });
 
   /** Signed in at the start of the day and still in use 23 hours on: its last use moved, as a data
-   *  call moves it. */
-  const aged = async (script: Partial<IdentityClient> = {}, kind: Kind = PASSKEY) => {
+   *  call moves it. A start asks for a sign-in under five minutes old, so for it alone
+   *  the row's sign-in is moved to a minute ago; the other two ask no age. */
+  const agedFor = async (
+    route: string,
+    script: Partial<IdentityClient> = {},
+    kind: Kind = PASSKEY,
+  ) => {
     const world = onRows(db, script, WITH_GOOGLE);
     const id = await world.signIn(kind);
     world.clock.now = T0 + 23 * HOUR;
     await db.query('UPDATE "session" SET last_used_at = $1::timestamptz', [
       new Date(world.clock.now - 60_000).toISOString(),
     ]);
+    if (route === PASSKEY_START_ROUTE) await signedInAt(db, id, world.clock.now - 60_000);
     return { ...world, id };
   };
 
@@ -3923,6 +3932,7 @@ describe('the passkey calls take the token from the session’s row, however old
   for (const [route, extra, op, given] of PASSKEY_CALLS) {
     describe(route, () => {
       const body = { sub: ACCOUNT, ...extra };
+      const aged = (script?: Partial<IdentityClient>, kind?: Kind) => agedFor(route, script, kind);
 
       it('works on a session 23 hours old and kept in use, with the token the row holds', async () => {
         const { relay, pool, id } = await aged();
@@ -4018,6 +4028,75 @@ describe('the passkey calls take the token from the session’s row, however old
       });
     });
   }
+});
+
+// A REGISTRATION BINDS A NEW WAY IN, so its start asks a sign-in under five minutes old (NIST SP
+// 800-63B-4 §4.1.2.1), the row's `authenticated_at` as sign-out everywhere's five minutes are. Only the
+// start asks: the list and the completion, which carries the credential the start's challenge made,
+// keep working however old the sign-in.
+describe('a registration starts only behind a sign-in under five minutes old', () => {
+  let db: PGlite;
+  beforeEach(async () => {
+    db = await userDb();
+  });
+
+  const body = { sub: ACCOUNT };
+  /** A session signed in `seconds` ago, on a clock an hour on: the token's own `auth_time` says the
+   *  sign-in is old, so only the row can say it is new. */
+  const signedAgo = async (seconds: number, kind: Kind = PASSKEY) => {
+    const world = onRows(db, {}, WITH_GOOGLE);
+    const id = await world.signIn(kind);
+    world.clock.now = T0 + HOUR;
+    await signedInAt(db, id, world.clock.now - seconds * 1000);
+    return { ...world, id };
+  };
+
+  for (const seconds of [0, 1, 299]) {
+    it(`admits a sign-in ${seconds} seconds old, with the token the row holds`, async () => {
+      const { relay, pool, id } = await signedAgo(seconds);
+      const res = await relay(bySession(PASSKEY_START_ROUTE, id, body));
+      expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
+        200,
+        { options: CREATION_OPTIONS },
+        undefined,
+      ]);
+      expect(pool.of('startWebAuthnRegistration')).toEqual([{ AccessToken: ROW_ACCESS }]);
+    });
+  }
+
+  for (const seconds of [300, 301, 86_000]) {
+    it(`refuses a sign-in ${seconds} seconds old, asking Cognito nothing and leaving the session as it was`, async () => {
+      const { relay, pool, id } = await signedAgo(seconds);
+      const before = await tableOf(db);
+      const res = await relay(bySession(PASSKEY_START_ROUTE, id, body));
+      expect([res.statusCode, res.body, res.cookies]).toEqual([401, NEW_SIGN_IN_NEEDED, undefined]);
+      expect(pool.of('startWebAuthnRegistration')).toEqual([]);
+      expect(await tableOf(db)).toEqual(before);
+    });
+  }
+
+  // SCOPE IS JUDGED FIRST: a newer Google sign-in would still lack it, so asking for one would send
+  // the account round in a circle.
+  it('answers a Google session’s old row 403 for the scope it lacks, asking Cognito nothing', async () => {
+    const { relay, pool, id } = await signedAgo(400, GOOGLE);
+    const res = await relay(bySession(PASSKEY_START_ROUTE, id, body));
+    expect([res.statusCode, res.body, res.cookies]).toEqual([
+      403,
+      '{"error":"insufficient_scope"}',
+      undefined,
+    ]);
+    expect(pool.of('startWebAuthnRegistration')).toEqual([]);
+  });
+
+  it.each([
+    [PASSKEY_LIST_ROUTE, {}, 'listWebAuthnCredentials'],
+    [PASSKEY_COMPLETE_ROUTE, { credential: CREDENTIAL }, 'completeWebAuthnRegistration'],
+  ] as const)('keeps %s working on a sign-in 86 000 seconds old', async (route, extra, op) => {
+    const { relay, pool, id } = await signedAgo(86_000);
+    const res = await relay(bySession(route, id, { ...body, ...extra }));
+    expect([res.statusCode, res.cookies]).toEqual([200, undefined]);
+    expect(pool.of(op)).toHaveLength(1);
+  });
 });
 
 // THE FIVE MINUTES ARE THE ROW'S: its `authenticated_at`, which the sign-in wrote, and the pool

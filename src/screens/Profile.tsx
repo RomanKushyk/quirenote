@@ -3,14 +3,21 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 
 import { LoneLegalLine, ScreenLegalLine } from '../app/LegalLine';
-import { tabStorage, useGoogle, useSessionStatus } from '../auth/app';
+import {
+  cancelPasskey,
+  passkeyDeps,
+  session,
+  tabStorage,
+  useGoogle,
+  useSessionStatus,
+} from '../auth/app';
 import {
   arrivedPurpose,
   arrivedReauthentication,
   forgetReauthentication,
   type ReauthPurpose,
 } from '../auth/google';
-import type { PasskeyList } from '../auth/passkey';
+import { addPasskey, type PasskeyList } from '../auth/passkey';
 import { Block, Dash, PlaceholderScreen } from '../components/loading/Placeholder';
 import { Button } from '../components/ui/Button';
 import { buttonVariants } from '../components/ui/button-variants';
@@ -19,15 +26,19 @@ import { ScreenHeader } from '../components/ui/ScreenHeader';
 import { useHold } from '../hooks/loading';
 import { useFormat } from '../hooks/useFormat';
 import { useAccount, useMe } from '../hooks/queries';
-import { passkeysKey, usePasskeys } from '../hooks/usePasskeys';
+import { passkeysKey, usePasskeys, useReadPasskeysAgain } from '../hooks/usePasskeys';
 import { accountKey, meKey } from '../lib/me-key';
 import { useT } from '../i18n/useT';
 import type { AccountData, MeData } from '../lib/repository';
 import { usedUp } from '../auth/signed-out';
+import { CreatePasskey } from './profile/CreatePasskey';
 import { DeleteAccount } from './profile/DeleteAccount';
+import { passkeyRefusal } from './profile/passkey-refusal';
+import { WINDOW_S } from './profile/reauth-window';
 import type { Ways } from './profile/Reauthentication';
 import { SignOutEverywhere } from './profile/SignOutEverywhere';
 import { Divider, SectionLabel, SettingRow } from './Settings';
+import { PasskeyMark, StepAlert } from './sign-in/parts';
 
 // THE OWN ACCOUNT: the caller from the load's `GET /me` and the profile's fields from
 // `GET /me/account`, read on demand; the passkeys are the relay's list. Signed out, or before the
@@ -60,9 +71,12 @@ export function Profile() {
   // callback in it is a sign-in's. The callback forgets its own before landing.
   useEffect(() => forgetReauthentication(tabStorage()), []);
   // Held here, outside the account: signing out everywhere empties the page before it leaves, and
-  // the dialog stays busy meanwhile. A fresh key per open resets it while a closed one exits.
+  // the dialog stays busy meanwhile. A fresh key per open resets it while a closed one exits; the
+  // three are siblings, so each key names its dialog too.
   const [everywhere, setEverywhere] = useState<Opened>(CLOSED);
   const [deletion, setDeletion] = useState<Opened & { timing?: 'now' | 'later' }>(CLOSED);
+  const [creation, setCreation] = useState<Opened>(CLOSED);
+  const readPasskeysAgain = useReadPasskeysAgain();
   return (
     <>
       {/* Signed out the page draws nothing, and the legal line takes its top (§ Wave 39). */}
@@ -79,11 +93,15 @@ export function Profile() {
             setDeletion(({ n }) => ({ n: n + 1, open: true, email, ways, arrived: from, timing }));
           }}
           onBackSpent={() => setBack(undefined)}
+          onCreatePasskey={(email, ways) =>
+            setCreation(({ n }) => ({ n: n + 1, open: true, email, ways }))
+          }
+          onPasskeyCreated={readPasskeysAgain}
         />
       )}
       {everywhere.n > 0 && (
         <SignOutEverywhere
-          key={everywhere.n}
+          key={`everywhere-${everywhere.n}`}
           open={everywhere.open}
           email={everywhere.email}
           ways={everywhere.ways}
@@ -93,13 +111,23 @@ export function Profile() {
       )}
       {deletion.n > 0 && (
         <DeleteAccount
-          key={deletion.n}
+          key={`deletion-${deletion.n}`}
           open={deletion.open}
           email={deletion.email}
           ways={deletion.ways}
           arrived={deletion.arrived}
           timing={deletion.timing}
           onClose={() => setDeletion((was) => (was.open ? { ...was, open: false } : was))}
+        />
+      )}
+      {creation.n > 0 && (
+        <CreatePasskey
+          key={`creation-${creation.n}`}
+          open={creation.open}
+          email={creation.email}
+          ways={creation.ways}
+          onClose={() => setCreation((was) => (was.open ? { ...was, open: false } : was))}
+          onCreated={readPasskeysAgain}
         />
       )}
     </>
@@ -117,11 +145,16 @@ function Account({
   onSignOutEverywhere,
   onDelete,
   onBackSpent,
+  onCreatePasskey,
+  onPasskeyCreated,
 }: {
   back: Back | undefined;
   onSignOutEverywhere: (email: string, ways: Ways, arrived?: Arrived) => void;
   onDelete: (email: string, ways: Ways, arrived?: Arrived, timing?: 'now' | 'later') => void;
   onBackSpent: () => void;
+  /** «Створити ключ доступу» behind a sign-in too old for it. */
+  onCreatePasskey: (email: string, ways: Ways) => void;
+  onPasskeyCreated: () => void;
 }) {
   const t = useT();
   // The caller is the load's `/me`, the rest the profile's own read: shown once both have answered.
@@ -196,7 +229,12 @@ function Account({
             </>
           )}
           {/* Held until the account lands, whatever the list has answered. */}
-          <Passkeys list={me === undefined ? undefined : passkeys} held={me === undefined} />
+          <Passkeys
+            list={me === undefined ? undefined : passkeys}
+            held={me === undefined}
+            onReauthenticate={() => me && onCreatePasskey(me.email, ways(me))}
+            onCreated={onPasskeyCreated}
+          />
         </Card>
         {/* Fifth and last. The list above it may still move it, which is accepted
             (`docs/superpowers/specs/2026-11-05-layout-refresh/rail-and-account-foot.md`
@@ -420,9 +458,55 @@ function AccountId({ id }: { id: string }) {
   );
 }
 
-function Passkeys({ list, held }: { list: PasskeyList | undefined; held: boolean }) {
+/** The passkeys and «Створити ключ доступу», which opens the OS sheet itself behind a sign-in inside
+ *  re-authentication's window and asks for the step otherwise, or when the relay does. */
+function Passkeys({
+  list,
+  held,
+  onReauthenticate,
+  onCreated,
+}: {
+  list: PasskeyList | undefined;
+  held: boolean;
+  onReauthenticate: () => void;
+  onCreated: () => void;
+}) {
   const t = useT();
   const f = useFormat();
+  // Held until the first answer, since a Google session has no button; a failed list being read
+  // again takes it from no one.
+  const [answered, setAnswered] = useState(false);
+  if (list !== undefined && !answered) setAnswered(true);
+  const [creating, setCreating] = useState(false);
+  const [said, setSaid] = useState<{ sentence: string; n: number }>();
+  // Each press is a new run, and leaving ends it: its sheet goes, and a late answer lands nowhere.
+  const run = useRef(0);
+  useEffect(
+    () => () => {
+      run.current++;
+      cancelPasskey();
+    },
+    [],
+  );
+
+  async function create() {
+    if (creating) return;
+    setSaid(undefined);
+    const signedInAt = session.authTime();
+    if (signedInAt === undefined || Date.now() / 1000 - signedInAt >= WINDOW_S) {
+      return onReauthenticate();
+    }
+    const mine = ++run.current;
+    const current = () => mine === run.current;
+    setCreating(true);
+    const made = await addPasskey(passkeyDeps, current);
+    if (!current()) return;
+    setCreating(false);
+    if (made === 'created') onCreated();
+    else if (made === 'reauthenticate') onReauthenticate();
+    else setSaid({ sentence: passkeyRefusal(t, made), n: mine });
+  }
+
   // Laid out unseen while a list that answers soon is out, so landing moves nothing it showed.
   const shown = useHold(list === undefined, [passkeysKey]) || held;
   const note =
@@ -430,14 +514,32 @@ function Passkeys({ list, held }: { list: PasskeyList | undefined; held: boolean
       ? t.profile.passkeys.google
       : list?.kind === 'failed'
         ? t.profile.passkeys.failed
-        : list?.kind === 'passkeys' && list.passkeys.length === 0
-          ? t.profile.passkeys.none
-          : '';
+        : '';
   return (
     <>
-      <div className="mb-2.5 text-body font-semibold">{t.profile.passkeys.title}</div>
+      <SettingRow title={t.profile.passkeys.title} helper={t.profile.passkeys.helper}>
+        {held || !answered ? (
+          <Block
+            kind="link"
+            className={`h-10 w-[226px] rounded-[10px] max-md:h-11 max-md:rounded-[11px] ${shown ? '' : 'invisible'}`}
+          />
+        ) : (
+          list?.kind !== 'google' && (
+            // Busy without `disabled`, which would drop focus to the page.
+            <Button
+              variant="outline"
+              className="aria-disabled:pointer-events-none aria-disabled:opacity-70"
+              aria-disabled={creating || undefined}
+              onClick={() => void create()}
+            >
+              <PasskeyMark />
+              {t.auth.addPasskey.create}
+            </Button>
+          )
+        )}
+      </SettingRow>
       {list === undefined ? (
-        <div className={`flex flex-col gap-2 ${shown ? '' : 'invisible'}`}>
+        <div className={`mt-2.5 flex flex-col gap-2 ${shown ? '' : 'invisible'}`}>
           {[0, 1, 2].map((i) => (
             <Block key={i} kind="passkey" className="h-[58px] w-full rounded-[15px]" />
           ))}
@@ -445,7 +547,7 @@ function Passkeys({ list, held }: { list: PasskeyList | undefined; held: boolean
       ) : (
         list.kind === 'passkeys' &&
         list.passkeys.length > 0 && (
-          <ul className="flex flex-col gap-2">
+          <ul className="mt-2.5 flex flex-col gap-2">
             {list.passkeys.map((p, i) => (
               <li
                 key={i}
@@ -468,9 +570,14 @@ function Passkeys({ list, held }: { list: PasskeyList | undefined; held: boolean
         )
       )}
       {/* In place before the list lands, so a note that arrives after the page is announced. */}
-      <div data-passkeys-note role="status" className="text-small text-muted">
+      <div
+        data-passkeys-note
+        role="status"
+        className={`text-small text-muted ${note ? 'mt-2.5' : ''}`}
+      >
         {note}
       </div>
+      {said && <StepAlert n={said.n}>{said.sentence}</StepAlert>}
     </>
   );
 }

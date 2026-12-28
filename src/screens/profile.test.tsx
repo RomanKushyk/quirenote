@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // The profile, rendered through the real router, shell, client and relay over a fake of the user API
-// and the relay's passkey list.
+// and the relay's passkey list, start and completion.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { WebAuthnAbortService } from '@simplewebauthn/browser';
 import { createMemoryRouter } from 'react-router';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,13 +26,16 @@ const rowsOfSeed = () => ({
 });
 
 // The API a page is served by, behind the one `fetch` the page was given; `hold` keeps a route's
-// answer back until the test lets it go, and `fail` answers it 500.
+// answer back until the test lets it go, `fail` answers it 500, and `unreachable` has it throw as a
+// network that does not answer does.
 let api: FakeApi;
 const held = new Map<string, Promise<void>>();
 const failing = new Set<string>();
+const unreachable = new Set<string>();
 vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = new URL(String(input), 'http://localhost').pathname.replace(/^\/relay/, '');
   await held.get(path);
+  if (unreachable.has(path)) throw new TypeError('Failed to fetch');
   if (failing.has(path)) {
     return new Response('{"error":"internal"}', {
       status: 500,
@@ -103,6 +107,15 @@ vi.mock('../auth/app', async (original) => {
   };
 });
 
+// THE OS DIALOG is the one thing faked of the passkey: `passkeyDeps` and the relay behind it are the
+// app's own. What it resolves with is what Complete is sent.
+const webauthn = vi.hoisted(() => ({ startRegistration: vi.fn() }));
+vi.mock('@simplewebauthn/browser', async (original) => ({
+  ...(await original<typeof import('@simplewebauthn/browser')>()),
+  startRegistration: webauthn.startRegistration,
+}));
+const CREDENTIAL = { id: 'cred', rawId: 'cred', response: { attestationObject: 'a' } };
+
 // THE PROOF IS SIGN-IN'S, tested there: here each call answers as a case needs, and the widget's
 // events are driven by hand, as SignIn.test does.
 const signIn = vi.hoisted(() => ({ address: vi.fn(), password: vi.fn() }));
@@ -136,6 +149,7 @@ beforeEach(async () => {
   check.props = undefined;
   signIn.address.mockReset();
   signIn.password.mockReset();
+  webauthn.startRegistration.mockReset().mockResolvedValue(CREDENTIAL);
   writeText.mockReset().mockResolvedValue(undefined);
   await session.respond({});
 });
@@ -144,6 +158,7 @@ afterEach(() => {
   vi.useRealTimers();
   held.clear();
   failing.clear();
+  unreachable.clear();
   // The held answer is the module's: one a failing case left behind would stand over every next one.
   showAnswer(undefined);
 });
@@ -272,11 +287,10 @@ describe('the passkeys', () => {
   });
 
   it.each([
-    ['none', [] as const, p.passkeys.none],
     ['a Google session', 'google' as const, p.passkeys.google],
     ['a failed read', 'failed' as const, p.passkeys.failed],
   ])('says so for %s, in a line that is announced', async (_, answer, note) => {
-    api.passkeys = answer === 'google' || answer === 'failed' ? answer : [];
+    api.passkeys = answer;
     const { main } = await open();
     const line = [...main().querySelectorAll('[role="status"]')].find((s) => text(s) === note);
     expect(line, `no status line reads ${note}`).toBeDefined();
@@ -305,8 +319,11 @@ describe('the passkeys', () => {
     const status = main().querySelector('[data-passkeys-note]');
     expect(status?.getAttribute('role')).toBe('status');
     release();
-    await waitFor(() => expect(text(status!)).toBe(p.passkeys.none));
-    expect(main().querySelectorAll('[data-placeholder="passkey"]')).toHaveLength(0);
+    await waitFor(() =>
+      expect(main().querySelectorAll('[data-placeholder="passkey"]')).toHaveLength(0),
+    );
+    // With no passkey the block is its header and its button: no line says there are none.
+    expect(text(main())).not.toContain('Ключів доступу ще немає.');
   });
 
   // The account first: a list shown under an account still on its way moves the page as it lands.
@@ -339,6 +356,512 @@ describe('the passkeys', () => {
     // Once, not again a moment later.
     await wait(50);
     expect(api.passkeyLists).toBe(2);
+  });
+});
+
+// «Створити ключ доступу» on the «Вхід» card (Wave 40): the OS sheet at once behind a sign-in under
+// five minutes old, the re-authentication step before it otherwise, which stops on its confirmed
+// state so that the press which opens the sheet is the step's own.
+describe('creating a passkey', () => {
+  const C = {
+    helper: 'Вхід відбитком, обличчям або блокуванням екрана замість пароля.',
+    create: 'Створити ключ доступу',
+    title: 'Підтвердьте, що це ви',
+    lead: 'Перш ніж створити ключ доступу, підтвердьте вхід.',
+    confirmedTitle: 'Ви підтвердили, що це ви',
+    confirmedLead: 'Тепер можна створити ключ доступу.',
+    busy: 'Створюємо…',
+  };
+  const HELD_SIZE = ['h-10', 'rounded-[10px]', 'max-md:h-11', 'max-md:rounded-[11px]'];
+  /** What WebAuthn rejects with when the dialog is closed, times out or has nowhere to store one. */
+  const NOT_ALLOWED = Object.assign(new Error('not allowed'), { name: 'NotAllowedError' });
+
+  const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+  const buttonIn = (root: ParentNode | null | undefined, name: string) =>
+    [...(root?.querySelectorAll('button') ?? [])].find((b) => text(b) === name);
+  const press = async (el: HTMLElement | undefined) => {
+    expect(el, 'nothing to press').toBeDefined();
+    el!.focus();
+    await act(async () => void fireEvent.click(el!));
+  };
+  const pass = (token = 'token') => act(() => check.props!.onToken(token));
+  const alerts = () => [...(dialog()?.querySelectorAll('[role="alert"]') ?? [])].map(text);
+  const statuses = () => [...(dialog()?.querySelectorAll('[role="status"]') ?? [])].map(text);
+  /** The «Вхід» card, the first element that opens with its label. */
+  const card = (main: Element) =>
+    [...main.querySelectorAll<HTMLElement>('div')].find((d) =>
+      text(d).startsWith(p.sections.signIn),
+    );
+  /** The element that holds exactly this text and no element. */
+  const leaf = (root: Element | undefined, label: string) =>
+    [...(root?.querySelectorAll('*') ?? [])].find(
+      (el) => el.children.length === 0 && text(el) === label,
+    );
+  const create = (main: Element) => buttonIn(card(main), C.create);
+  const heldBlocks = (main: Element) => [
+    ...(card(main)?.querySelectorAll('[data-placeholder="link"]') ?? []),
+  ];
+  const cardAlerts = (main: Element) => [...main.querySelectorAll('[role="alert"]')].map(text);
+  const following = (before: Node, after: Node) =>
+    Boolean(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  /** Signed in `seconds` ago, as the relay's session check says it. */
+  const signedAgo = async (seconds: number) => {
+    api.account = { ...api.account, authAge: seconds };
+    await session.respond({});
+  };
+  /** A proof the relay took: the sign-in is new, as its next answer says. */
+  const proved = async () => {
+    await signedAgo(0);
+    return { kind: 'signedIn', offerPasskey: false };
+  };
+  /** Past the window, a password proof, and the step stopped on its confirmed state. */
+  async function toTheConfirmed() {
+    signIn.address.mockResolvedValue({ kind: 'password', email: ME_EMAIL });
+    signIn.password.mockImplementation(proved);
+    await signedAgo(400);
+    const view = await open();
+    await press(create(view.main()));
+    pass();
+    await press(buttonIn(dialog(), uk.reauth.continue));
+    await waitFor(() => expect(text(dialog()!)).toContain(uk.auth.password.title));
+    fireEvent.change(dialog()!.querySelector('input[type="password"]')!, {
+      target: { value: 'secret' },
+    });
+    pass();
+    await press(buttonIn(dialog(), uk.reauth.continue));
+    await waitFor(() => expect(text(dialog()!)).toContain(C.confirmedTitle));
+    // The proof stops here: nothing was started, and no sheet was opened.
+    expect(api.passkeyStarts).toEqual([]);
+    expect(webauthn.startRegistration).not.toHaveBeenCalled();
+    return view;
+  }
+
+  it('stands in the «Ключі доступу» block under its helper, an outline button with a mark', async () => {
+    const { main } = await open();
+    const button = create(main());
+    expect(button, 'no «Створити ключ доступу» on the card').toBeDefined();
+    expect(button!.querySelector('svg')).not.toBeNull();
+    const title = leaf(card(main()), p.passkeys.title);
+    const helper = leaf(card(main()), C.helper);
+    expect(title, 'no «Ключі доступу» title').toBeDefined();
+    expect(helper, 'no helper under it').toBeDefined();
+    expect(following(title!, helper!)).toBe(true);
+    expect(following(helper!, button!)).toBe(true);
+  });
+
+  it('draws no line that says there are none, whether the list is empty or not', async () => {
+    const empty = await open();
+    expect(create(empty.main())).toBeDefined();
+    expect(text(document.body)).not.toContain('Ключів доступу ще немає.');
+    cleanup();
+    await act(async () => {});
+    api.passkeys = [{ name: 'Roaming passkey', createdAt: '2026-10-22' }];
+    const one = await open();
+    expect(create(one.main())).toBeDefined();
+    expect(text(document.body)).not.toContain('Ключів доступу ще немає.');
+  });
+
+  // The window is the relay's five minutes, and a sign-in under them skips the step.
+  describe.each([
+    ['a user', 'user'],
+    ['the super-admin', 'super_admin'],
+  ] as const)('inside the window, for %s', (_, role) => {
+    beforeEach(() => {
+      api.role = role;
+    });
+
+    it('opens the OS sheet at once with no step, and the new passkey lands in the list', async () => {
+      const { main } = await open();
+      await press(create(main()));
+      await waitFor(() => expect(main().querySelectorAll('[data-passkey]')).toHaveLength(1));
+      expect(api.passkeyStarts).toEqual([{ sub: ME_USER_ID }]);
+      expect(webauthn.startRegistration).toHaveBeenCalledExactlyOnceWith({
+        optionsJSON: expect.objectContaining({ challenge: 'c' }),
+      });
+      expect(api.passkeyCompletes).toEqual([{ sub: ME_USER_ID, credential: CREDENTIAL }]);
+      expect([...main().querySelectorAll('[data-passkey]')].map(text)).toEqual([
+        `Windows Hello${p.passkeys.created('28.07.2026')}`,
+      ]);
+      expect(dialog()).toBeNull();
+      expect(cardAlerts(main())).toEqual([]);
+    });
+
+    // `disabled` would drop focus to the page: the button is busy by `aria-disabled` alone.
+    it('is busy while the sheet is open by `aria-disabled`, label and focus kept, and a second press sends nothing', async () => {
+      let finish!: (credential: unknown) => void;
+      webauthn.startRegistration.mockImplementationOnce(
+        () => new Promise((resolve) => (finish = resolve)),
+      );
+      const { main } = await open();
+      await press(create(main()));
+      await waitFor(() => expect(webauthn.startRegistration).toHaveBeenCalledOnce());
+      const busy = create(main())!;
+      expect(busy.getAttribute('aria-disabled')).toBe('true');
+      expect(busy.disabled).toBe(false);
+      expect(text(busy)).toBe(C.create);
+      expect(document.activeElement).toBe(busy);
+
+      await press(busy);
+      expect(api.passkeyStarts).toHaveLength(1);
+      expect(webauthn.startRegistration).toHaveBeenCalledOnce();
+
+      await act(async () => finish(CREDENTIAL));
+      await waitFor(() => expect(main().querySelectorAll('[data-passkey]')).toHaveLength(1));
+      expect(create(main())!.getAttribute('aria-disabled')).toBeNull();
+    });
+  });
+
+  describe('past the window', () => {
+    it('opens the re-authentication step at once, sending no start and asking for no confirmation first', async () => {
+      await signedAgo(400);
+      const { main } = await open();
+      await press(create(main()));
+      const panel = dialog()!;
+      expect(text(panel)).toContain(C.title);
+      expect(text(panel)).toContain(C.lead);
+      expect(text(panel)).toContain(ME_EMAIL);
+      expect(panel.querySelector('[data-bot-check]')).not.toBeNull();
+      expect(buttonIn(panel, uk.reauth.continue)).toBeDefined();
+      expect(buttonIn(panel, 'Продовжити')).toBeUndefined();
+      expect(api.passkeyStarts).toEqual([]);
+      expect(webauthn.startRegistration).not.toHaveBeenCalled();
+    });
+
+    // Safari before 17.4 keeps a press's gesture across one fetch, which Start spends: so the proof
+    // never opens the sheet, and the press on the confirmed state does.
+    it.each([
+      [
+        'a password',
+        () => {
+          signIn.address.mockResolvedValue({ kind: 'password', email: ME_EMAIL });
+          signIn.password.mockImplementation(proved);
+        },
+        async () => {
+          await waitFor(() => expect(text(dialog()!)).toContain(uk.auth.password.title));
+          fireEvent.change(dialog()!.querySelector('input[type="password"]')!, {
+            target: { value: 'secret' },
+          });
+          pass();
+          await press(buttonIn(dialog(), uk.reauth.continue));
+        },
+      ],
+      [
+        'a passkey',
+        () =>
+          signIn.address.mockImplementation(
+            async (
+              _: string,
+              __: string,
+              ___: SignInDeps,
+              onPasskey: (email: string) => unknown,
+            ) => {
+              onPasskey(ME_EMAIL);
+              return proved();
+            },
+          ),
+        async () => {},
+      ],
+    ])(
+      'stops %s proof on the confirmed state, and creates the passkey on that press',
+      async (_, prove, then) => {
+        prove();
+        await signedAgo(400);
+        const { main } = await open();
+        await press(create(main()));
+        pass();
+        await press(buttonIn(dialog(), uk.reauth.continue));
+        await then();
+        await waitFor(() => expect(text(dialog()!)).toContain(C.confirmedTitle));
+        expect(text(dialog()!)).toContain(C.confirmedLead);
+        expect(api.passkeyStarts).toEqual([]);
+        expect(webauthn.startRegistration).not.toHaveBeenCalled();
+
+        const release = hold('/auth/passkey/start');
+        await press(buttonIn(dialog(), C.create));
+        const busy = buttonIn(dialog(), C.busy);
+        expect(busy, '«Створити ключ доступу» does not read «Створюємо…»').toBeDefined();
+        expect(busy!.getAttribute('aria-disabled')).toBe('true');
+        release();
+        await waitFor(() => expect(dialog()).toBeNull());
+        await waitFor(() => expect(main().querySelectorAll('[data-passkey]')).toHaveLength(1));
+        expect(api.passkeyStarts).toEqual([{ sub: ME_USER_ID }]);
+        expect(api.passkeyCompletes).toEqual([{ sub: ME_USER_ID, credential: CREDENTIAL }]);
+      },
+    );
+
+    // The window the app counted from its own clock ran out by the relay's: the first state says
+    // nothing is created yet, and the card says nothing.
+    it('opens the first state when the relay refuses a press the app took as inside the window', async () => {
+      api.passkeyStart = 'tooOld';
+      const { main } = await open();
+      await press(create(main()));
+      await waitFor(() => expect(dialog()).not.toBeNull());
+      expect(text(dialog()!)).toContain(C.title);
+      expect(text(dialog()!)).toContain(C.lead);
+      expect(dialog()!.querySelector('[data-bot-check]')).not.toBeNull();
+      expect(api.passkeyStarts).toHaveLength(1);
+      expect(webauthn.startRegistration).not.toHaveBeenCalled();
+      expect(cardAlerts(main())).toEqual([]);
+    });
+
+    it('returns from the confirmed state to the first when the relay says the sign-in is too old', async () => {
+      await toTheConfirmed();
+      api.passkeyStart = 'tooOld';
+      await press(buttonIn(dialog(), C.create));
+      await waitFor(() => expect(statuses()).toContain(uk.reauth.expired));
+      expect(text(dialog()!)).toContain(C.title);
+      expect(text(dialog()!)).toContain(C.lead);
+      expect(text(dialog()!)).not.toContain(C.confirmedTitle);
+      expect(webauthn.startRegistration).not.toHaveBeenCalled();
+    });
+  });
+
+  // THE OFFER'S SENTENCES, where the offer's own button fails: under the block from the card, and
+  // under the row inside the step, whose confirmed state stays for another press.
+  describe.each([
+    [
+      'a dialog that did not finish',
+      () => void webauthn.startRegistration.mockRejectedValue(NOT_ALLOWED),
+      uk.auth.addPasskey.notCreated,
+    ],
+    [
+      'a device that already holds the account’s passkey',
+      () =>
+        void webauthn.startRegistration.mockRejectedValue(
+          Object.assign(new Error('registered'), { name: 'InvalidStateError' }),
+        ),
+      'Цей пристрій уже має ключ доступу до вашого облікового запису.',
+    ],
+    ['a start that fails', () => void (api.passkeyStart = 'failed'), uk.auth.addPasskey.failed],
+    [
+      'a network that does not answer',
+      () => void unreachable.add('/auth/passkey/start'),
+      uk.auth.offline,
+    ],
+  ])('after %s', (_, fail, sentence) => {
+    it('says so from the card, as the one alert of the «Вхід» card, under the block', async () => {
+      fail();
+      api.passkeys = [{ name: 'Roaming passkey', createdAt: '2026-10-22' }];
+      const { main } = await open();
+      await press(create(main()));
+      await waitFor(() => expect(cardAlerts(main())).toEqual([sentence]));
+      const alert = main().querySelector('[role="alert"]')!;
+      expect(card(main())!.contains(alert)).toBe(true);
+      expect(following(create(main())!, alert)).toBe(true);
+      expect(following(main().querySelector('[data-passkey]')!, alert)).toBe(true);
+      expect(create(main())!.getAttribute('aria-disabled')).toBeNull();
+      expect(dialog()).toBeNull();
+    });
+
+    it('says so inside the step, which stays on its confirmed state', async () => {
+      fail();
+      const { main } = await toTheConfirmed();
+      await press(buttonIn(dialog(), C.create));
+      await waitFor(() => expect(alerts()).toEqual([sentence]));
+      expect(text(dialog()!)).toContain(C.confirmedTitle);
+      expect(buttonIn(dialog(), C.create)!.getAttribute('aria-disabled')).toBeNull();
+      expect(cardAlerts(main())).toEqual([]);
+    });
+  });
+
+  it('clears the card’s sentence at the next press', async () => {
+    webauthn.startRegistration.mockRejectedValueOnce(NOT_ALLOWED);
+    const { main } = await open();
+    await press(create(main()));
+    await waitFor(() => expect(cardAlerts(main())).toEqual([uk.auth.addPasskey.notCreated]));
+
+    const release = hold('/auth/passkey/start');
+    await press(create(main()));
+    expect(cardAlerts(main())).toEqual([]);
+    release();
+    await waitFor(() => expect(main().querySelectorAll('[data-passkey]')).toHaveLength(1));
+    expect(cardAlerts(main())).toEqual([]);
+  });
+
+  // A Google session cannot create one (its token lacks the scope), and cannot list them either.
+  it('draws no button for a Google session, and its note stays', async () => {
+    api.passkeys = 'google';
+    const { main } = await open();
+    expect(create(main())).toBeUndefined();
+    expect(buttonIn(card(main()), C.create)).toBeUndefined();
+    expect(text(main().querySelector('[data-passkeys-note]')!)).toBe(p.passkeys.google);
+  });
+
+  // Creating needs no list, so a list that cannot be read takes the button from no one.
+  it('keeps the button for a failed list, beside its note', async () => {
+    api.passkeys = 'failed';
+    const { main } = await open();
+    expect(create(main())).toBeDefined();
+    expect(text(main().querySelector('[data-passkeys-note]')!)).toBe(p.passkeys.failed);
+  });
+
+  // The failed list named no Google session, so the press is the first to hear of it: trying again
+  // could not help, and the note's sentence says why.
+  it('says the Google session when a press behind a failed list meets one', async () => {
+    api.passkeys = 'failed';
+    api.passkeyStart = 'google';
+    const { main } = await open();
+    await press(create(main()));
+    await waitFor(() => expect(cardAlerts(main())).toEqual([p.passkeys.google]));
+    expect(webauthn.startRegistration).not.toHaveBeenCalled();
+  });
+
+  // The step opens on its first state, whose heading takes focus: the opener is recorded first.
+  it('opens the step on its heading and gives focus back to the button, cancelled or created', async () => {
+    await signedAgo(400);
+    const { main } = await open();
+    await press(create(main()));
+    await waitFor(() => expect(text(document.activeElement!)).toBe(C.title));
+    await press(buttonIn(dialog(), 'Скасувати'));
+    await waitFor(() => expect(dialog()).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(create(main())));
+    cleanup();
+    await act(async () => {});
+
+    const again = await toTheConfirmed();
+    await press(buttonIn(dialog(), C.create));
+    await waitFor(() => expect(dialog()).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(create(again.main())));
+  });
+
+  // The page's dialogs are siblings, each keyed by its own count of openings: two at one count
+  // must not share a key, or the second cannot be closed.
+  it.each([
+    ['the passkey step', () => C.create],
+    ['the deletion', () => p.deleteAccount.open],
+  ])('closes «Вийти всюди…» opened after %s', async (_, first) => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await signedAgo(400);
+    const { main } = await open();
+    for (const name of [first(), p.signOutEverywhere.open]) {
+      await press(buttonIn(main(), name));
+      expect(dialog(), name).not.toBeNull();
+      await press(buttonIn(dialog(), 'Скасувати'));
+      await waitFor(() => expect(dialog(), name).toBeNull());
+    }
+    expect(errors.mock.calls.filter(([m]) => String(m).includes('same key'))).toEqual([]);
+    errors.mockRestore();
+  });
+
+  it('keeps the button while that failed list is read again, and its press still sends a start', async () => {
+    api.passkeys = 'failed';
+    webauthn.startRegistration.mockRejectedValue(NOT_ALLOWED);
+    const { main, client } = await open();
+    const release = hold('/auth/passkey/list');
+    await act(async () => void client.invalidateQueries({ queryKey: ['passkeys'] }));
+    expect(client.isFetching({ queryKey: ['passkeys'] })).toBe(1);
+    // The read's start reaches the page a tick later.
+    await wait(50);
+    expect(create(main()), 'the button went while the list was read again').toBeDefined();
+    expect(heldBlocks(main())).toHaveLength(0);
+
+    await press(create(main()));
+    await waitFor(() => expect(cardAlerts(main())).toEqual([uk.auth.addPasskey.notCreated]));
+    // An outcome that follows a failed list stands under its note.
+    expect(
+      following(
+        main().querySelector('[data-passkeys-note]')!,
+        main().querySelector('[role="alert"]')!,
+      ),
+    ).toBe(true);
+    expect(api.passkeyStarts).toHaveLength(1);
+    release();
+    await wait(50);
+    expect(create(main())).toBeDefined();
+  });
+
+  // GOOGLE CANNOT PROVE FOR THIS ACTION: its sign-in would end in a session whose token lacks the
+  // scope, so no way here offers it, whatever else the account holds.
+  it('never offers «Продовжити з Google», an account with no password and Google on included', async () => {
+    google.on = true;
+    api.googleLinked = true;
+    api.passwordSet = false;
+    api.passkeys = [{ name: '', createdAt: '2026-07-01' }];
+    signIn.address.mockImplementation(
+      (_: string, __: string, ___: SignInDeps, onPasskey: (email: string) => unknown) => {
+        onPasskey(ME_EMAIL);
+        return new Promise(() => {});
+      },
+    );
+    await signedAgo(400);
+    const { main } = await open();
+    await press(create(main()));
+    expect(text(dialog()!)).toContain(C.title);
+    expect(dialog()!.querySelector('[data-bot-check]')).not.toBeNull();
+    expect(buttonIn(dialog(), uk.auth.google.continue)).toBeUndefined();
+
+    pass();
+    await press(buttonIn(dialog(), uk.reauth.continue));
+    await waitFor(() => expect(text(dialog()!)).toContain(uk.auth.passkey.title));
+    expect(buttonIn(dialog(), uk.auth.google.continue)).toBeUndefined();
+    expect(buttonIn(dialog(), uk.reauth.passkey.usePassword)).toBeUndefined();
+  });
+
+  // NOTHING MOVES: the held block is the button's own size, so a landing list moves nothing above it.
+  describe('while it is held', () => {
+    it('is one held block of the button’s size while /me/account is out, and no button', async () => {
+      const release = hold('/me/account');
+      const { main } = mount('/profile');
+      await waitFor(() => expect(api.seen.some((r) => r.path === '/me')).toBe(true));
+      await wait(1100);
+      expect(card(main()), 'no «Вхід» card is held').toBeDefined();
+      const [block, ...rest] = heldBlocks(main());
+      expect(rest).toEqual([]);
+      expect(block, 'no held block in the passkeys block').toBeDefined();
+      expect(block.className.split(/\s+/)).toEqual(expect.arrayContaining(HELD_SIZE));
+      expect(following(leaf(card(main()), p.passkeys.title)!, block)).toBe(true);
+      expect(create(main())).toBeUndefined();
+      release();
+      await waitFor(() => expect(create(main())).toBeDefined());
+      expect(heldBlocks(main())).toHaveLength(0);
+    });
+
+    it('is the same block while the first list is out, and a Google answer then draws no button', async () => {
+      api.passkeys = 'google';
+      const release = hold('/auth/passkey/list');
+      const { main } = mount('/profile');
+      await waitFor(() => expect(text(main())).toContain(ME_EMAIL));
+      const [block, ...rest] = heldBlocks(main());
+      expect(rest).toEqual([]);
+      expect(block, 'no held block while the list is out').toBeDefined();
+      expect(block.className.split(/\s+/)).toEqual(expect.arrayContaining(HELD_SIZE));
+      expect(create(main())).toBeUndefined();
+      release();
+      await waitFor(() => expect(text(main())).toContain(p.passkeys.google));
+      expect(heldBlocks(main())).toHaveLength(0);
+      expect(create(main())).toBeUndefined();
+    });
+  });
+
+  // A start answered after the page was left must not open a sheet over whatever is there now.
+  it('opens no OS sheet for a start that answers after the page was left', async () => {
+    const { main } = await open();
+    const release = hold('/auth/passkey/start');
+    await press(create(main()));
+    cleanup();
+    await act(async () => {});
+    release();
+    await wait(50);
+    expect(api.passkeyStarts).toHaveLength(1);
+    expect(webauthn.startRegistration).not.toHaveBeenCalled();
+    expect(api.passkeyCompletes).toEqual([]);
+  });
+
+  it('cancels the OS sheet when the page is left while it is open', async () => {
+    const cancel = vi.spyOn(WebAuthnAbortService, 'cancelCeremony');
+    try {
+      webauthn.startRegistration.mockImplementation(() => new Promise(() => {}));
+      const { main } = await open();
+      await press(create(main()));
+      await waitFor(() => expect(webauthn.startRegistration).toHaveBeenCalledOnce());
+      const before = cancel.mock.calls.length;
+      cleanup();
+      await act(async () => {});
+      expect(cancel.mock.calls.length).toBeGreaterThan(before);
+    } finally {
+      cancel.mockRestore();
+    }
   });
 });
 

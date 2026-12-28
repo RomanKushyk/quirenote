@@ -1,11 +1,13 @@
 import type { SignInOutcome, SignInRefusal } from '../../auth/sign-in';
 
-/** What a step can be told: a sign-in's refusals, the passkey offer's two of its own, a Google flow
+/** What a step can be told: a sign-in's refusals, the passkey offer's four of its own, a Google flow
  *  that came back without a sign-in, and the bot check's three. */
 export type Reason =
   | SignInRefusal
   | 'notCreated'
+  | 'passkeyExists'
   | 'passkeyFailed'
+  | 'passkeyTooOld'
   | 'googleFailed'
   | 'pending'
   | 'botCheckFailed'

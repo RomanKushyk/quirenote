@@ -830,6 +830,32 @@ describe('the passkey offer’s box', () => {
     expect(hold.patchSettings).toHaveBeenCalledExactlyOnceWith({ passkeyOffer: false });
   });
 
+  // A SIGN-IN PAST THE WINDOW A REGISTRATION ASKS (*Auth model*): the relay's refusal is its own
+  // sentence, which sends the account to its profile, and «Не зараз» still leaves.
+  it('says a sign-in too old to create one in its own sentence, the button live, and «Не зараз» still leaves', async () => {
+    hold.addPasskey.mockResolvedValueOnce('reauthenticate');
+    await toTheOffer();
+    await press(CREATE);
+
+    expect(alerts()).toEqual([
+      'Щоб створити ключ доступу, потрібен свіжий вхід. Натисніть «Не зараз» і створіть ключ у профілі.',
+    ]);
+    expect(button(CREATE).disabled).toBe(false);
+    expect(screen.queryByText('home')).toBeNull();
+
+    await press(LATER);
+    expect(await screen.findByText('home')).toBeTruthy();
+    expect(hold.patchSettings).not.toHaveBeenCalled();
+  });
+
+  it('says a device that already holds the account’s passkey as that, the button live', async () => {
+    hold.addPasskey.mockResolvedValueOnce('exists');
+    await toTheOffer();
+    await press(CREATE);
+    expect(alerts()).toEqual(['Цей пристрій уже має ключ доступу до вашого облікового запису.']);
+    expect(button(CREATE).disabled).toBe(false);
+  });
+
   it('stays live while the passkey is being created', async () => {
     let finish: (made: string) => void = () => {};
     hold.addPasskey.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));

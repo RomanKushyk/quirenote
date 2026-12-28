@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { passkeyDeps } from '../auth/app';
 import { listPasskeys, type PasskeyList } from '../auth/passkey';
@@ -23,4 +23,10 @@ export function usePasskeys(): PasskeyList | undefined {
   });
   if (data !== undefined) return data;
   return error === null ? undefined : { kind: 'failed' };
+}
+
+/** Reads the list again, once this page has created a passkey. */
+export function useReadPasskeysAgain(): () => void {
+  const client = useQueryClient();
+  return () => void client.invalidateQueries({ queryKey: passkeysKey });
 }

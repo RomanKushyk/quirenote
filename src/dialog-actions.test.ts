@@ -82,6 +82,7 @@ describe('dialog actions', () => {
         ...Object.keys(FOOTERS),
         // The date sheet below md is the dialogs' sheet; it draws no button row.
         'src/components/ui/DatePicker.tsx',
+        'src/screens/profile/CreatePasskey.tsx',
         'src/screens/profile/DeleteAccount.tsx',
         'src/screens/profile/Reauthentication.tsx',
         'src/screens/profile/SignOutEverywhere.tsx',

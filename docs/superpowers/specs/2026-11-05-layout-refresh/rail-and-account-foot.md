@@ -359,7 +359,7 @@ The rounds: [step 4, the overturned switch](renders/w40s4.jpeg); [step 4 again, 
   - #908 rules whether a proof still fresh skips the step. If it does, the card's button opens the sheet itself, and the busy and outcome states below are the card's, as drawn.
   - While the sheet is open from the card, the button is at its busy 70 % with the label unchanged.
   - Created: the new card lands in the list, and no sentence follows.
-  - Not created or refused, from the card: the offer's sentence, 12 / 16 in `neg`, `role="alert"`, under the block, faded in over 200 ms.
+  - Not created or refused, from the card: the offer's sentence, 12 / 16 in `neg`, `role="alert"`, under the block, faded in over 200 ms. (A device that already holds one: *Auth model*.)
   - A Google session draws no button. The list's note stands as today, naming the Google session, the reason the block can neither list nor create.
   - Held: the button is an `ink` 7 % block of its size, like `/profile`'s other held actions.
   - The list failed to read: the button stays, since creating needs no list, and the note says the list could not be read. An outcome sentence that follows stands under the note.

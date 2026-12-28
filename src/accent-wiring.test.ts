@@ -339,8 +339,8 @@ const REPEATED: [component: string, sites: number, why: string][] = [
   ['screens/profile/Reauthentication.tsx#Primary', 4, "three steps and the caller's confirm step"],
   [
     'screens/profile/Reauthentication.tsx#Reauthentication',
-    2,
-    "/profile's delete and sign-out-everywhere dialogs, one open at a time",
+    3,
+    "/profile's delete, sign-out-everywhere and passkey dialogs, one open at a time",
   ],
   ['screens/archive/Repairs.tsx#ConfirmStart', 2, 'two panels, each its own modal dialog'],
   ['app/Boundaries.tsx#Failed', 2, 'the screen boundary and the app boundary, one at a time'],
