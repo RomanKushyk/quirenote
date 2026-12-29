@@ -312,7 +312,7 @@ const waits = () => frontend.jobs.backend;
 describe('the frontend waits for its backend', () => {
   it('runs between build and deploy', () => {
     expect(waits().needs).toBe('build');
-    expect([frontend.jobs.deploy.needs].flat().sort()).toEqual(['backend', 'build']);
+    expect([frontend.jobs.deploy.needs].flat().sort()).toEqual(['backend', 'build', 'test']);
   });
 
   it('holds actions: read and contents: read alone, no environment and no secret', () => {

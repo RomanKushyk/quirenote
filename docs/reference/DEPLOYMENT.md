@@ -216,7 +216,8 @@ policy is edited. **Never `environment:*`**: GitHub creates an environment a wor
 with no protection rules, and the wildcard would trust it. One role per environment means a job in
 `dev` cannot deploy the production branch. Any step of a job holding `id-token: write` can mint the
 token, which is why the grant sits on the deploying job alone and that job runs no dependency code:
-the install, the suite and the build run one job earlier, with no token, and hand it an artifact.
+the install, the suite and the build run in jobs before it, with no token, and the build hands it an
+artifact.
 Inline permission policy, **named `quirenote-frontend-deploy-<env>Policy`**, with `<branch>` again
 `dev` or `main`:
 

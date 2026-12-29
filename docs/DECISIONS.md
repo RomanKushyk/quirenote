@@ -3007,7 +3007,10 @@ for any tables of its own, and then empties every table with one `TRUNCATE` for 
 catalogue keeps the shape the migrations and that step left. A test that changed that shape, or
 left a transaction open, gets `freshDb`'s reset and the migrations again.
 The suite runs `vitest run`'s default worker count, one fewer than the cores, capped at four, and
-watch mode takes the same. A hook whose answer moves with state it subscribes to is tested mounted, with
+watch mode takes the same. ON GITHUB IT IS SPLIT FOUR WAYS, `pnpm test --shard=1/4` to `4/4`, each
+shard on a runner of its own under that same cap, with `fail-fast` off; `src/suite-shards.test.ts`
+holds the matrix whole and the command free of a path or a filter. A hook whose answer moves with
+state it subscribes to is tested mounted, with
 Testing Library's `renderHook`, in a file that opts into jsdom by its `@vitest-environment` comment;
 the suite stays `node`, and such a test advances a fake clock inside `act`. THE USER-API TRANSPORT IS
 TESTED AGAINST MOCK SERVICE WORKER 2, in node: `src/lib/transport.test.ts` serves the routes with
@@ -3035,7 +3038,12 @@ numbered past `initdb`; it leaves out what PostgreSQL rewrites on its own: `TRUN
 the filenode while preserving the OID", and `VACUUM` and `ANALYZE` update the page and row estimates.
 A worker's memory does not shrink as the cores grow,
 so a count that scales with them spends memory a loaded machine may not have; the one fewer is kept
-for the main thread, whose single Vite server serves every worker. React deprecated
+for the main thread, whose single Vite server serves every worker. The suite's cost is spread over
+its files, so more machines shorten it and a few faster files do not. Vitest sorts the files by a
+hash of their path and cuts that list into consecutive ranges, so each file is in exactly one shard
+and only a shard missing from the workflow can drop one. GitHub skips a job when one it needs
+fails, "unless the jobs use a conditional expression that causes the job to continue", and by default
+cancels the rest of a matrix at the first failure, hiding what the other shards would report. React deprecated
 `react-test-renderer` and points to `@testing-library/react`; TanStack Query's testing guide mounts
 a hook with `renderHook` inside a `QueryClientProvider`, and its suite, like usehooks-ts', runs
 Vitest on jsdom. Testing Library's `waitFor` recognises fake timers only through a `jest` global, so
@@ -3045,7 +3053,9 @@ fails under a version that renames the option, where the request would otherwise
 **Rejected.** Exempting a one-line docs branch: "too small to review" drifts to the size of whatever
 the author is holding. · `vitest related` or `--changed` as a gate: they follow imports, and much
 of the suite reads files as text. · Sharding the suite on one machine: it steps around the worker
-cap below. · Asking the planner (`EXPLAIN` in PGlite) which sort keys are expressions:
+cap, which a runner per shard keeps. · A merged report over the shards: nothing here reads one, and
+`--merge-reports` does not check that every shard's arrived. · Asking the planner (`EXPLAIN` in
+PGlite) which sort keys are expressions:
 `SELECT DISTINCT` and `count(DISTINCT …)` sort on expressions by design, so every query would need
 an approved plan to compare against. · A cluster, or a `clone()`, per test: each keeps its memory. ·
 Refusing a built-in edited in place by hashing every catalogue row: every row `initdb` made would
@@ -3121,10 +3131,13 @@ zip's root, sets the cache rules and the security headers, and the workflow's la
 headers of three pages back from the live host against that file, reaching dev through the
 `dev` environment's `DEV_BASIC_AUTH` secret. THE OIDC TOKEN IS GRANTED TO JOBS THAT RUN NO
 DEPENDENCY CODE: every workflow is read-only at the top level, and `id-token: write` sits on the
-jobs that assume a role. Both deploy workflows install, test, lint and build in a `build` job
-with no token, upload what the deploy needs as an artifact kept one day, and deploy from a job
+jobs that assume a role. Both deploy workflows lint and build in a `build` job with no token, which
+uploads what the deploy needs as an artifact kept one day, and deploy from a job
 that checks out, downloads, assumes the role and runs no dependency code; the
-frontend's header read-back is a third job, holding no token either. The split denies the token,
+frontend's header read-back is a job of its own, holding no token either. THE SUITE RUNS BESIDE
+`build`, IN A `test` JOB OF FOUR SHARDS, a runner each and no token, and every job of
+those two that assumes a role needs it, directly or through `deploy`, with no `if:` that runs past a
+red shard, so the gate is the whole suite. The split denies the token,
 not the payload: a compromised build step still ships its bundle. HSTS is a year with
 `includeSubDomains` and no `preload`; the Permissions-Policy is OWASP's list with both publickey
 features and `clipboard-write` at `(self)`, the last for the profile's copy, which Chromium refuses

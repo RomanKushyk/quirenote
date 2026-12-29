@@ -45,16 +45,16 @@ concurrency:
 # READ-ONLY HERE. `id-token: write` sits on the jobs that assume a role, and those run no dependency
 # code: any step of such a job can mint the token from the runner's environment, pnpm refuses
 # install-time scripts and nothing else, and the suite, the lint plugins, esbuild and the smoke
-# tests all run dependency code. So they run in `build`, which holds no token, and hand `deploy`
-# the bundle as an artifact kept one day. [*Deployment*]
+# tests all run dependency code. So they run in `build` and `test`, which hold no token, and `build`
+# hands `deploy` the bundle as an artifact kept one day. [*Deployment*]
 permissions:
   contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    # The run holds the branch's group while this job works, so a hung test worker would queue every
-    # later push behind it for the six-hour default.
+    # The run holds the branch's group while this job works, so a hung step would queue every later
+    # push behind it for the six-hour default.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,11 +68,8 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # THE WHOLE SUITE, not a path-filtered selection: a hand-kept list of tests drifts from the
-      # tree, and deploy-frontend skips an infra-only push, leaving these tests green but never run.
-      - run: pnpm test
-
-      # Same asymmetry: prettier covers infra/, and an infra-only push runs it nowhere else.
+      # Prettier covers infra/, and an infra-only push, which deploy-frontend skips, runs it nowhere
+      # else.
       - run: pnpm format:check
 
       # AND THE SAME AGAIN, TWICE: root `tsconfig.json` does not include infra/, and esbuild strips
@@ -787,8 +784,35 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # THE WHOLE SUITE, a quarter to a runner, not a path-filtered selection: a hand-kept list of tests
+  # drifts from the tree, and deploy-frontend skips an infra-only push, leaving these tests green
+  # but never run. `deploy` needs all four; `src/suite-shards.test.ts` holds that, the matrix and
+  # the command. [*Review, gates, tests*]
+  test:
+    runs-on: ubuntu-latest
+    # As `build`: a hung test worker holds the branch's group.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false # a red shard must not hide what the others found
+      matrix:
+        shardIndex: [1, 2, 3, 4]
+        shardTotal: [4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
+      - name: Enable pnpm via corepack
+        run: corepack enable
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
+
   deploy:
-    needs: build
+    needs: [build, test]
     runs-on: ubuntu-latest
     # THE ONE GRANT OF THE TOKEN TO A DEPLOYING JOB, and the job runs no dependency code: it checks
     # out the templates, downloads what `build` made, and deploys. `contents: read` is restated
@@ -1130,7 +1154,7 @@ jobs:
   # issue is durable and is this repository's only task list.
   #
   # THE CONDITION IS READ OFF THE RESULTS, NOT `failure()`, and that is not style. GitHub documents
-  # `failure()` as true "if any ancestor job fails" — `build` is an ancestor, and it runs the whole
+  # `failure()` as true "if any ancestor job fails" — `test` is an ancestor, and it runs the
   # suite, so a single failing unit test would open an issue saying the code was live against an
   # unmigrated schema when `sam deploy` had not run at all. The three clauses below say exactly
   # the state worth waking someone for: the stacks deployed, and the schema did not follow.

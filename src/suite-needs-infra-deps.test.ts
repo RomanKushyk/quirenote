@@ -73,10 +73,10 @@ const workflow = (file: string) =>
     jobs: Record<string, { steps?: { name?: string; run?: string }[] }>;
   };
 
-// The `build` job of each: the suite runs where no OIDC token is granted (*Deployment*).
+// The `test` job of each: the suite runs where no OIDC token is granted (*Deployment*).
 const WORKFLOWS = [
-  ['deploy-frontend.yml', 'build'],
-  ['deploy-backend.yml', 'build'],
+  ['deploy-frontend.yml', 'test'],
+  ['deploy-backend.yml', 'test'],
 ] as const;
 
 describe('every workflow that runs the suite installs what the suite imports', () => {
@@ -110,7 +110,7 @@ describe('every workflow that runs the suite installs what the suite imports', (
     const steps = workflow(file).jobs[job]?.steps ?? [];
 
     const install = steps.findIndex((s) => s.run?.includes('pnpm install --frozen-lockfile'));
-    const test = steps.findIndex((s) => s.run?.trim() === 'pnpm test');
+    const test = steps.findIndex((s) => s.run?.trim().startsWith('pnpm test --shard='));
 
     expect(test).toBeGreaterThanOrEqual(0);
     expect(install).toBeGreaterThanOrEqual(0);

@@ -24,8 +24,8 @@ concurrency:
 
 # READ-ONLY HERE. `id-token: write` sits on `deploy` alone, which runs no dependency code: any step
 # of a job holding the grant can mint the token from the runner's environment, and the install,
-# the suite, the lint and the build all run dependency code — so they run in `build`, which holds
-# no token, and hand `deploy` the zip as an artifact kept one day. [*Deployment*]
+# the suite, the lint and the build all run dependency code — so they run in `build` and `test`,
+# which hold no token, and `build` hands `deploy` the zip as an artifact kept one day. [*Deployment*]
 permissions:
   contents: read
 
@@ -42,15 +42,11 @@ jobs:
       - name: Enable pnpm via corepack
         run: corepack enable # honors packageManager: pnpm@11.10.0
 
-      # THE SUITE BELOW REACHES infra/src, so its dependencies are this job's too: several test
-      # files import the migration runner, which imports `pg`. One install covers it because
-      # infra/ is a workspace member — `suite-needs-infra-deps.test.ts` holds that.
       - run: pnpm install --frozen-lockfile
 
       # Everything in this job runs with no AWS credential in reach, so a failing check cannot deploy.
       - run: pnpm lint
       - run: pnpm format:check
-      - run: pnpm test
       - run: pnpm build # already runs tsc --noEmit
 
       # Appended to dist/ on every branch but production: dev is behind Amplify's branch basic
@@ -74,6 +70,32 @@ jobs:
           path: dist.zip
           retention-days: 1
           if-no-files-found: error
+
+  # THE WHOLE SUITE, a quarter to a runner, and `deploy` needs all four. The command names no path
+  # and no filter; `src/suite-shards.test.ts` holds that and the matrix. [*Review, gates, tests*]
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # a red shard must not hide what the others found
+      matrix:
+        shardIndex: [1, 2, 3, 4]
+        shardTotal: [4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26 # must match local Node
+
+      - name: Enable pnpm via corepack
+        run: corepack enable # honors packageManager: pnpm@11.10.0
+
+      # THE SUITE REACHES infra/src, so its dependencies are this job's too: several test files
+      # import the migration runner, which imports `pg`. One install covers it because infra/ is a
+      # workspace member — `suite-needs-infra-deps.test.ts` holds that.
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
 
   # THE SERVER GOES FIRST: a failed or stale backend fails here with the site unchanged
   # [*Deployment*]. Reads runs and history alone: no OIDC grant, no environment.
@@ -103,7 +125,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
 
   deploy:
-    needs: [build, backend]
+    needs: [build, test, backend]
     runs-on: ubuntu-latest
     # THE ONE GRANT OF THE TOKEN, and the job runs no dependency code: it checks out the deploy
     # script, downloads what `build` made, and deploys. `contents: read` is restated because a

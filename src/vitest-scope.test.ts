@@ -6,7 +6,7 @@ import { REPO } from './repo-root';
 import vitestConfig from '../vitest.config';
 import { PARITY } from './scratch-dirs';
 
-// Both workflows run the WHOLE suite as bare `pnpm test`. The backend one dropped
+// Both workflows run the WHOLE suite as `pnpm test --shard`, no path. The backend one dropped
 // its explicit `infra/src` argument, which is right — the suite covers strictly
 // more — but it put all five backend tests on vitest's include, so what this file
 // guards is that the runner's scope still reaches them.

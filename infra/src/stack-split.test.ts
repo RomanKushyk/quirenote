@@ -4004,7 +4004,7 @@ describe('the deploy plans its migration, and a gated job applies it', () => {
     const notify = wf.jobs.notify;
     const step = notify?.steps?.[0];
 
-    // NOT `failure()`: GitHub documents it as true "if any ancestor job fails", and `build` runs
+    // NOT `failure()`: GitHub documents it as true "if any ancestor job fails", and `test` runs
     // the whole suite, so a failing unit test would open an issue. Three clauses, not a literal.
     it('fires on the state it is for, and not on any red run', () => {
       expect(notify?.needs).toEqual(['deploy', 'migrate']);
@@ -4473,10 +4473,13 @@ describe('the OIDC token is granted to jobs that run no dependency code', () => 
     expect(download?.with?.path).toBe('infra');
   });
 
-  // The build job holds the branch's whole-run group too.
-  it('bounds the backend build well under the 360-minute default', () => {
-    const minutes = workflow('deploy-backend.yml').jobs.build['timeout-minutes'] ?? 0;
-    expect(minutes > 30 && minutes < 360).toBe(true);
+  // The build and test jobs hold the branch's whole-run group too.
+  it('bounds the backend build and test well under the 360-minute default', () => {
+    const { jobs } = workflow('deploy-backend.yml');
+    for (const name of ['build', 'test']) {
+      const minutes = jobs[name]?.['timeout-minutes'] ?? 0;
+      expect([name, minutes > 30 && minutes < 360]).toEqual([name, true]);
+    }
   });
 });
 
