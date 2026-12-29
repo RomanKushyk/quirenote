@@ -98,6 +98,7 @@ Wave 2 later puts glass on the content cards, the sidebar and the dock ([glass.m
 - **Dock (M3).** Fixed, 12 from the left, right and bottom (+ safe area); `panel` fill, 1 px `panel-border`; padding 6, gap 2; r18 (item r12 + 6). Five items of 48 × flex: lucide 20 + a label in Manrope 11/600. Active: `accent-tint` + `inset 0 2px 0` `sb-indicator`, label `ink` 700, icon `accent`: the horizontal twin of the sidebar's. A route not in the dock marks «Ще».
   - *Overturned by wave 48: the active tab is the same knob, with no edge on top; a route not in the dock slides it to «Ще» ([current-item.md](current-item.md#signed)).*
 - **Tabs.** «Огляд · Розподіл · Дохідність · Атрибути · Ще». «Ще» holds Котирування, Транзакції, Баланси, Виплати, Сезонність, Портфель, Налаштування, the account and legal. All five labels fit at 360; with the inset, «Котирування» would truncate there.
+  - *Overturned by the owner on #952: «Огляд · Дохідність · Баланси · Виплати · Ще», and «Ще» holds Атрибути and Розподіл in place of Баланси and Виплати ([mobile-bar-and-sheet.md](mobile-bar-and-sheet.md#implementation-amendment-the-docks-tabs-952)).*
 - **Scroll.** Content bottom padding 96, plus `scroll-padding-bottom` ≥ the dock's height + 12 + the safe area, so a focused control never sits under the dock (WCAG 2.4.11).
 
 ### Contrast

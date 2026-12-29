@@ -259,14 +259,14 @@ describe('a drag down on the «Ще» sheet', () => {
   it('drags from the head even when the pointer crosses a scrolled body', async () => {
     const { sheet } = await openSheet();
     Object.defineProperty(viewport(sheet), 'scrollTop', { value: 120, configurable: true });
-    const row = sheet.querySelector('a[href="/balances"]')!;
+    const row = sheet.querySelector('a[href="/attributes"]')!;
     await drag(head(sheet), 60, 1000, { pointerType: 'mouse', on: row, release: false });
     expect(sheet.style.translate).toBe('0px 60px');
   });
 
   it('starts no link drag, which would cancel this one', async () => {
     const { sheet } = await openSheet();
-    const row = sheet.querySelector('a[href="/balances"]')!;
+    const row = sheet.querySelector('a[href="/attributes"]')!;
     expect(fireEvent.dragStart(row), 'the link drag was let through').toBe(false);
   });
 
@@ -333,7 +333,7 @@ describe('a drag down on the body', () => {
   it('leaves the sheet in place while the body is scrolled away from its top', async () => {
     const { sheet } = await openSheet();
     Object.defineProperty(viewport(sheet), 'scrollTop', { value: 120, configurable: true });
-    const row = sheet.querySelector('a[href="/balances"]')!;
+    const row = sheet.querySelector('a[href="/attributes"]')!;
     await drag(row, 200, 100);
     expect(dialog()).toBe(sheet);
     expect(sheet.style.translate).toBe('');
@@ -341,7 +341,7 @@ describe('a drag down on the body', () => {
 
   it('moves the sheet once the body is at its top', async () => {
     const { sheet } = await openSheet();
-    const row = sheet.querySelector('a[href="/balances"]')!;
+    const row = sheet.querySelector('a[href="/attributes"]')!;
     await drag(row, 60, 1000, { release: false });
     expect(sheet.style.translate).toBe('0px 60px');
   });
@@ -350,7 +350,7 @@ describe('a drag down on the body', () => {
 // Every control in the sheet still answers a tap, and a drag that starts on it fires none.
 describe('the controls under a drag', () => {
   const controls = {
-    'a row': (sheet: HTMLElement) => sheet.querySelector('a[href="/balances"]')!,
+    'a row': (sheet: HTMLElement) => sheet.querySelector('a[href="/attributes"]')!,
     'a group label': (sheet: HTMLElement) => sheet.querySelector('button[aria-expanded]')!,
     'the X': (sheet: HTMLElement) => sheet.querySelector('button[aria-label="Закрити навігацію"]')!,
     'a theme radio': (sheet: HTMLElement) =>
@@ -394,7 +394,7 @@ describe('the controls under a drag', () => {
     const row = controls['a row'](sheet);
     await drag(row, 30, 1000, { pointerType: 'mouse' });
     await act(async () => void fireEvent.click(row, { detail: 0 }));
-    expect(router.state.location.pathname).toBe('/balances');
+    expect(router.state.location.pathname).toBe('/attributes');
   });
 
   // A press that never moved the sheet is a click that wandered, and keeps it.
@@ -402,7 +402,7 @@ describe('the controls under a drag', () => {
     const { router, sheet } = await openSheet();
     const row = controls['a row'](sheet);
     await drag(row, -6, 200, { pointerType: 'mouse', click: true });
-    expect(router.state.location.pathname).toBe('/balances');
+    expect(router.state.location.pathname).toBe('/attributes');
   });
 
   // The drag's click comes with its release; an activation a task later is someone's tap.
@@ -412,6 +412,6 @@ describe('the controls under a drag', () => {
     await drag(row, 30, 1000);
     await act(() => new Promise((done) => setTimeout(done)));
     await act(async () => void fireEvent.click(row, { detail: 1 }));
-    expect(router.state.location.pathname).toBe('/balances');
+    expect(router.state.location.pathname).toBe('/attributes');
   });
 });

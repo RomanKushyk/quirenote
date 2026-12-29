@@ -505,17 +505,17 @@ const USER_ROUTES = [
 ];
 const ADMIN_ROUTES = ['/admin/users', '/admin/archive', '/settings', '/profile'];
 // The four the dock holds are in no sheet.
-const DOCKED = ['/overview', '/allocation', '/yield', '/attributes'];
+const DOCKED = ['/overview', '/yield', '/balances', '/payouts'];
 const SHEET_USER = USER_ROUTES.filter((to) => !DOCKED.includes(to));
 const SHEET_ADMIN = ['/settings', '/profile'];
 /** A route each navigation holds, away from the first row and from Settings. */
-const HELD: Record<Kind, string> = { panel: '/yield', rail: '/yield', sheet: '/balances' };
+const HELD: Record<Kind, string> = { panel: '/yield', rail: '/yield', sheet: '/attributes' };
 /** Route changes from `HELD` through every kind of move: between rows, into the foot and within it,
  *  out to a route no row holds, and back in. */
 const SEQUENCE: Record<Kind, string[]> = {
   panel: ['/yield', '/transactions', '/settings', '/profile', '/nowhere', '/overview'],
   rail: ['/yield', '/transactions', '/settings', '/profile', '/nowhere', '/overview'],
-  sheet: ['/payouts', '/transactions', '/settings', '/profile', '/nowhere', '/portfolio'],
+  sheet: ['/seasonality', '/transactions', '/settings', '/profile', '/nowhere', '/portfolio'],
 };
 
 /** The one knob stands in the one current link of `nav`, and in nothing else. */
@@ -664,13 +664,49 @@ describe('the knob stands on the current row', () => {
   });
 
   // The dock holds these four, and a route nothing holds has no row: no knob, and no current link.
-  it.each(['/overview', '/allocation', '/yield', '/attributes', '/nowhere'])(
+  it.each(['/overview', '/yield', '/balances', '/payouts', '/nowhere'])(
     'draws no knob in the sheet on %s, which it holds no row for',
     async (path) => {
       const { nav } = await open(path, 'sheet');
       expectNoKnob(nav);
     },
   );
+
+  // The analytics routes the dock leaves, in the sidebar's order. Read on a route off the group and on
+  // one in it, where its rows stand in three bands.
+  it.each(['/settings', '/seasonality'])(
+    "lists the sheet's analytics group as Атрибути, Сезонність, Портфель, Розподіл on %s",
+    async (path) => {
+      const { nav } = await open(path, 'sheet');
+      const caption = within(nav).getByRole('button', {
+        name: uk.nav.collapseGroup(uk.nav.groupAnalytics),
+      });
+      const rows = [...caption.parentElement!.querySelectorAll('a')].filter(
+        (a) => caption.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+      expect(rows.map((a) => a.textContent)).toEqual([
+        'Атрибути',
+        'Сезонність',
+        'Портфель',
+        'Розподіл',
+      ]);
+    },
+  );
+
+  // On a route the sheet holds, the page's own link in the sheet has `aria-current`, so no tab does.
+  it.each([
+    ['/attributes', true],
+    ['/allocation', true],
+    ['/balances', false],
+    ['/payouts', false],
+  ])("marks the dock's «Ще» current on %s: %s", (path, current) => {
+    mount(path, 'sheet');
+    expect(document.getElementById(NAV_TRIGGER_ID)!.hasAttribute('data-current')).toBe(current);
+    const tab = document.querySelector('[data-dock] a[aria-current="page"]');
+    expect(tab?.getAttribute('href') ?? null, 'the dock marks the wrong tab').toBe(
+      current ? null : path,
+    );
+  });
 
   it.each(['panel', 'rail', 'sheet'] as const)(
     'draws no knob in the %s on a route nothing holds',
@@ -770,7 +806,7 @@ describe('a folded group keeps the knob on its current row', () => {
     'rides the fold in the %s: the same knob, on its row, with no slide, as the group closes and opens',
     async (as) => {
       const path = as === 'panel' ? '/yield' : '/portfolio';
-      const other = as === 'panel' ? '/overview' : '/balances';
+      const other = as === 'panel' ? '/overview' : '/attributes';
       const { nav } = await open(path, as);
       const [knob] = knobs(nav);
       expect(knob, 'no knob to ride the fold').toBeDefined();
@@ -902,8 +938,8 @@ describe('the knob slides to the row chosen', () => {
     ['a move from the address row to a group', '/profile', '/transactions'],
   ];
   const SHEET: [string, string, string][] = [
-    ['a tap on another row of one group', '/balances', '/payouts'],
-    ['a move across the groups', '/transactions', '/balances'],
+    ['a tap on another row of one group', '/attributes', '/seasonality'],
+    ['a move across the groups', '/transactions', '/attributes'],
     ['a move into Settings', '/portfolio', '/settings'],
     ['a move from Settings to the address row', '/settings', '/profile'],
     ['a move from the address row to a group', '/profile', '/seasonality'],
@@ -963,13 +999,14 @@ describe('the knob slides to the row chosen', () => {
     expectSlide(nav, '/yield', '/attributes');
   });
 
-  // Radius-only is a size change too: a place has no other. A rule after the base one sets Payouts'.
+  // Radius-only is a size change too: a place has no other. A rule after the base one sets
+  // Seasonality's.
   it('cross-fades two radii of one size, with a land knob', async () => {
-    const { nav } = await open('/balances', 'sheet');
-    paint(radiusRule('a[href="/payouts"], a[href="/payouts"] *', '20px'));
-    await tap(nav, '/payouts');
-    expectTravel(nav, slides()[0], lands()[0], placed('/balances'), {
-      ...placed('/payouts'),
+    const { nav } = await open('/attributes', 'sheet');
+    paint(radiusRule('a[href="/seasonality"], a[href="/seasonality"] *', '20px'));
+    await tap(nav, '/seasonality');
+    expectTravel(nav, slides()[0], lands()[0], placed('/attributes'), {
+      ...placed('/seasonality'),
       radius: 20,
     });
   });
@@ -1162,13 +1199,13 @@ describe('the knob slides to the row chosen', () => {
   // The sheet's one Scroller holds the track, so the scroll is above it and no row is less.
   it('takes no scroll in the sheet, where the Scroller holds the track', async () => {
     scrolledBy = 30;
-    const { nav } = await open('/balances', 'sheet');
+    const { nav } = await open('/attributes', 'sheet');
     expect(
       tracks(nav)[0]!.closest('[data-radix-scroll-area-viewport]'),
       'the sheet track is not inside its Scroller',
     ).not.toBeNull();
-    await tap(nav, '/payouts');
-    expectSlide(nav, '/balances', '/payouts', 30);
+    await tap(nav, '/seasonality');
+    expectSlide(nav, '/attributes', '/seasonality', 30);
   });
 
   /** How much of the track the traveller is cut from, above and below. */
@@ -1211,8 +1248,8 @@ describe('the knob slides to the row chosen', () => {
   });
 
   it('cuts nothing in the sheet, whose Scroller holds the track', async () => {
-    const { nav } = await open('/balances', 'sheet');
-    await tap(nav, '/payouts');
+    const { nav } = await open('/attributes', 'sheet');
+    await tap(nav, '/seasonality');
     expect(cut(nav)).toBe('');
   });
 
@@ -1380,10 +1417,10 @@ describe('the knob is placed with no slide', () => {
   });
 
   it('on opening the sheet, already on the current row', async () => {
-    mount('/balances', 'sheet');
+    mount('/attributes', 'sheet');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await openSheet();
-    expectKnobOn(root(), '/balances');
+    expectKnobOn(root(), '/attributes');
     expect(knobMotion()).toEqual([]);
   });
 
@@ -1409,20 +1446,20 @@ describe('the knob is placed with no slide', () => {
   });
 
   it('on crossing 768 either way, leaving no stray knob or track', async () => {
-    await open('/balances', 'panel');
-    expectKnobOn(root(), '/balances');
+    await open('/attributes', 'panel');
+    expectKnobOn(root(), '/attributes');
     await answer({ desktop: false });
     // The sheet is closed, so the shell below 768 draws none.
     expect(knobs(document.body)).toHaveLength(0);
     expect(tracks(document.body)).toHaveLength(0);
     kind = 'sheet';
     await openSheet();
-    expectKnobOn(root(), '/balances');
+    expectKnobOn(root(), '/attributes');
     expect(tracks(document.body)).toHaveLength(1);
     await answer({ desktop: true });
     kind = 'panel';
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expectKnobOn(root(), '/balances');
+    expectKnobOn(root(), '/attributes');
     expect(knobs(document.body)).toHaveLength(1);
     expect(tracks(document.body)).toHaveLength(1);
     expect(knobMotion()).toEqual([]);
@@ -1568,7 +1605,7 @@ describe('the knob and its track are drawn as signed', () => {
   it.each(['panel', 'sheet'] as const)(
     'draws the current row of the %s bold and ink, with no fill, shadow or hover',
     async (as) => {
-      for (const path of as === 'panel' ? ['/yield', '/settings', '/profile'] : ['/balances']) {
+      for (const path of as === 'panel' ? ['/yield', '/settings', '/profile'] : ['/attributes']) {
         const { nav } = await open(path, as);
         const current = nav.querySelector('[aria-current="page"]')!;
         expect(classes(current)).toEqual(

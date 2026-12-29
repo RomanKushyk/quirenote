@@ -741,7 +741,7 @@ describe('a route change', () => {
     const router = mount(<Late />);
     await act(() => more().focus());
     await act(() => router.navigate('/balances'));
-    await act(() => screen.getByRole('link', { name: 'Розподіл' }).focus());
+    await act(() => screen.getByRole('link', { name: 'Дохідність' }).focus());
     await act(() => more().focus());
     await answer();
     expect(document.activeElement, 'the late title took focus back').toBe(more());
@@ -1066,7 +1066,7 @@ describe('the dock', () => {
   it("draws a user's four screens and «Ще», the route's own tab current", async () => {
     history.replaceState(null, '', '/overview');
     mount();
-    expect(tabs()).toEqual(['Огляд', 'Розподіл', 'Дохідність', 'Атрибути', 'Ще']);
+    expect(tabs()).toEqual(['Огляд', 'Дохідність', 'Баланси', 'Виплати', 'Ще']);
     expect(screen.getByRole('link', { name: 'Огляд' }).getAttribute('aria-current')).toBe('page');
     expect(more().hasAttribute('data-current'), '«Ще» marked on a dock route').toBe(false);
     expect(placeholders()).toBe(0);
@@ -1075,7 +1075,7 @@ describe('the dock', () => {
   // The current page's link is in the sheet; «Ще» says it holds it, by its look and its name, never
   // by a second `aria-current` (WAI-ARIA 1.2: one current element in a set).
   it('marks «Ще» on a route the dock does not hold', async () => {
-    history.replaceState(null, '', '/balances');
+    history.replaceState(null, '', '/allocation');
     mount();
     expect(dock()!.querySelector('[aria-current]')).toBeNull();
     expect(more().hasAttribute('data-current')).toBe(true);
@@ -1151,7 +1151,7 @@ describe('the dock on scroll', () => {
       Object.defineProperty(window, 'scrollY', { value: y, configurable: true });
       dispatchEvent(new Event('scroll'));
     });
-  const tab = () => screen.getByRole('link', { name: 'Розподіл' });
+  const tab = () => screen.getByRole('link', { name: 'Дохідність' });
 
   beforeEach(() => {
     Object.defineProperty(window, 'innerHeight', { value: 740, configurable: true });

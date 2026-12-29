@@ -13,8 +13,22 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { stripCss } from '../__fixtures__/palette';
 import { RouterProvider } from '../__fixtures__/router';
+import { useSettings } from '../state/settings';
 import { Dock } from './Dock';
 import { NAV_TRIGGER_ID } from './nav-ids';
+
+// The settings store persists as it is set, and this Node has no `localStorage` of its own.
+vi.hoisted(() => {
+  const kept = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => kept.get(k) ?? null,
+      setItem: (k: string, v: string) => void kept.set(k, v),
+      removeItem: (k: string) => void kept.delete(k),
+    },
+  });
+});
 
 // What `GET /me` and the relay have answered, which the dock draws by; `version` and `listeners`
 // let a test answer after the first paint.
@@ -145,11 +159,11 @@ function expectUnder(at: number) {
 // The user's order is DOCKED's, written out; «Ще» is the last of five.
 const USER_PLACES: [string, number][] = [
   ['/overview', 0],
-  ['/allocation', 1],
-  ['/yield', 2],
-  ['/attributes', 3],
-  ['/balances', 4],
-  ['/payouts', 4],
+  ['/yield', 1],
+  ['/balances', 2],
+  ['/payouts', 3],
+  ['/attributes', 4],
+  ['/allocation', 4],
   ['/seasonality', 4],
   ['/portfolio', 4],
   ['/transactions', 4],
@@ -189,9 +203,9 @@ describe('the knob stands under the current tab', () => {
   // A reload is a fresh mount at the same route, so the second `/yield` stands for one.
   it('places the knob on the first paint and on a reload, with no entrance animation', () => {
     for (const [path, at] of [
-      ['/yield', 2],
-      ['/yield', 2],
-      ['/balances', 4],
+      ['/yield', 1],
+      ['/yield', 1],
+      ['/attributes', 4],
     ] as const) {
       mount(path);
       expectUnder(at);
@@ -207,21 +221,21 @@ describe('the knob slides to the tab chosen', () => {
     const el = knob();
     await tap('Дохідність');
     expect(knob(), 'the knob was replaced, so it could not travel').toBe(el);
-    expectUnder(2);
+    expectUnder(1);
     expect(motion(el)).toBe('slide');
-    await tap('Атрибути');
-    expectUnder(3);
+    await tap('Баланси');
+    expectUnder(2);
     expect(motion(el)).toBe('slide');
   });
 
   it('slides on Back as on a tap', async () => {
     const router = mount('/overview');
     await go(router, '/yield');
-    await go(router, '/attributes');
+    await go(router, '/balances');
     const el = knob();
     await back(router);
     expect(knob()).toBe(el);
-    expectUnder(2);
+    expectUnder(1);
     expect(motion(el)).toBe('slide');
   });
 
@@ -229,7 +243,7 @@ describe('the knob slides to the tab chosen', () => {
   it('slides to «Ще» for a sheet route, and from «Ще» to a tab', async () => {
     const router = mount('/yield');
     const el = knob();
-    await go(router, '/balances');
+    await go(router, '/attributes');
     expect(knob()).toBe(el);
     expectUnder(4);
     expect(motion(el)).toBe('slide');
@@ -267,11 +281,11 @@ describe('the knob where no tab or sheet holds the route', () => {
     expect(knob()).toBe(el);
     expect(shown(el), 'the knob stayed on a route nothing holds').toBe(false);
     expect(el.style.translate, 'the knob moved while it faded').toBe(stood);
-    await go(router, '/allocation');
+    await go(router, '/yield');
     expect(knob()).toBe(el);
     expectUnder(1);
     expect(motion(el), 'the knob slid out of hiding').toBe('placed');
-    await go(router, '/yield');
+    await go(router, '/balances');
     expectUnder(2);
     expect(motion(el)).toBe('slide');
   });
@@ -294,7 +308,7 @@ describe('the knob while the role is unknown or answers', () => {
   // The second route is off the first tab, so a slide out of hiding would show as a move.
   it.each([
     ['/overview', 0],
-    ['/attributes', 3],
+    ['/payouts', 3],
   ])('is hidden over the placeholders on %s, then placed when a user answers', async (path, at) => {
     mount(path);
     expect(nav().querySelectorAll('[data-placeholder]')).toHaveLength(4);
@@ -374,7 +388,7 @@ describe('the dock is drawn as signed', () => {
     'forced-colors:[--focus-halo:0_0_#0000]',
   ];
 
-  it.each([['/overview'], ['/balances']])(
+  it.each([['/overview'], ['/attributes']])(
     'fills the knob Highlight under forced colours, and the current tab on %s HighlightText',
     (path) => {
       mount(path);
@@ -389,7 +403,7 @@ describe('the dock is drawn as signed', () => {
     },
   );
 
-  it.each([['/overview'], ['/balances']])(
+  it.each([['/overview'], ['/attributes']])(
     'draws the current tab on %s bold and ink with no fill, the others semibold',
     (path) => {
       mount(path);
@@ -476,5 +490,19 @@ describe('the dock is drawn as signed', () => {
         tab.textContent ?? '',
       ).toEqual([]);
     }
+  });
+});
+
+describe("a user's five tabs are named in either language", () => {
+  afterEach(() => useSettings.setState({ language: 'uk' }));
+
+  // The order is the owner's ruling, so the labels are written out and not read from the messages.
+  it.each([
+    ['uk', ['Огляд', 'Дохідність', 'Баланси', 'Виплати', 'Ще']],
+    ['en', ['Overview', 'Yield', 'Balances', 'Payouts', 'More']],
+  ] as const)('draws %s as %j, in that order', (language, labels) => {
+    useSettings.setState({ language });
+    mount('/overview');
+    expect(tabs().map((tab) => tab.textContent)).toEqual(labels);
   });
 });

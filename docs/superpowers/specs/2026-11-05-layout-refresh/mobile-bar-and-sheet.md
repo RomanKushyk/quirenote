@@ -57,6 +57,7 @@ The top bar: scrolling down sends it away; scrolling up brings the glass bar bac
   - The close X, 18 px in a 40 box with a `TAP_44` hit area.
 - **Body (A3, collapsible),** top to bottom:
   - The sidebar's `NavGroup` «Ввід» (Щоденні котирування, Транзакції) and «Аналітика» (Баланси, Виплати, Сезонність, Портфель). These are the screens not in the dock, with full labels: «Щоденні котирування» is not shortened.
+    - *Overturned by the owner on #952: «Аналітика» holds Атрибути, Сезонність, Портфель and Розподіл ([Implementation amendment](#implementation-amendment-the-docks-tabs-952)).*
   - Rows are 44 px; every link target is at least 44 px tall.
     - *Amended by wave 48: the current row is marked by one glass knob that slides between the rows, Settings and the address row ([current-item.md](current-item.md#signed)).*
   - The group labels are the collapse control, in a 44 px box. The collapse state is the one persisted `collapsedNavGroups` set the desktop sidebar uses. The chevron turns −90° when closed. The fold takes 300 ms open and 220 ms closed on `ease-soft`, and an active row stays visible in a collapsed group.
@@ -158,6 +159,14 @@ The owner's "hide md menu on swipe" on #805, and the release rule this wave left
 - **What it moves.** The drag moves the sheet's `translate`, not its `transform`, which the rise and the leave hold, and the scrim's opacity falls with the distance. A close is the X's close, history marker and focus return included, and its leave runs on from where the finger let go. The spring back takes the rise's 260 ms on `ease-soft`. Under reduced motion the sheet still follows the finger, and the close and the spring back land in one frame through the global kill-switch.
 - **Taps.** A drag that moved the sheet fires no click on the control it started on: a mouse sends one where it is released, and Chrome sends one after a touch drag inside its tap slop, which is wider than the drag's. Only the click that comes with the release is swallowed. A press that never moved the sheet keeps its click, and a keyboard click is never swallowed. A link's native drag is not started, so a mouse can drag from a row.
 - **The twin.** The X stays the single-pointer way to close (WCAG 2.2, 2.5.7).
+
+## Implementation amendment: the dock's tabs (#952)
+
+The owner's ruling on #952: on the phone the order is "огляд, дохідність, баланси, виплати".
+
+- **The dock.** A user's tabs are «Огляд · Дохідність · Баланси · Виплати · Ще», in place of wave 1's «Огляд · Розподіл · Дохідність · Атрибути · Ще» ([shell.md](shell.md#mobile-below-768)). Four tabs stay four, so the set changes with the order.
+- **The sheet.** «Аналітика» holds the screens the dock leaves, in the sidebar's order: Атрибути, Сезонність, Портфель, Розподіл. It keeps four rows, so the sheet's height does not change. «Ще» is the current tab on those four, and no longer on /balances or /payouts.
+- **What holds.** The sidebar and the collapsed rail keep their own order, and the super-admin's dock its tabs. A tab's size, glyph, knob and motion are as signed. The renders above draw wave 1's tabs.
 
 ## Wave 39: the legal line with the sheet closed
 

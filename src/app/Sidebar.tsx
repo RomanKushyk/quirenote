@@ -66,8 +66,8 @@ export const ANALYTICS = [
 ] as const;
 
 /** The four a user's dock holds below md, in its order; the «Ще» sheet holds the rest
- *  (mobile-bar-and-sheet.md § Signed). */
-export const DOCKED = ['/overview', '/allocation', '/yield', '/attributes'] as const;
+ *  (mobile-bar-and-sheet.md § Implementation amendment: the dock's tabs). */
+export const DOCKED = ['/overview', '/yield', '/balances', '/payouts'] as const;
 const docked = (to: string) => (DOCKED as readonly string[]).includes(to);
 
 // The plate's corner is round(side × 0.26) (*Shape system*) and the «q» is 22/40 of the side.
