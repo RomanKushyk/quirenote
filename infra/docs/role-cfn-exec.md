@@ -26,7 +26,7 @@ The inline permission policies are the files, applied as written:
 - [`infra/iam/quirenote-backend-cfn-exec-prod.json`](../iam/quirenote-backend-cfn-exec-prod.json)
 
 `src/stack-split.test.ts` holds each file to the services the resource types that environment
-deploys name in their schema handlers, three statements to one action each while a template still
+deploys name in their schema handlers, four statements to one action each while a template still
 needs it, the Deny statements to a closed list, and every statement the two files share to the same
 actions — the resources and the conditions are where they differ, by design. Production alone
 carries `StateMachine`, for the archive operations' workflow, a service no type dev deploys uses.
@@ -227,12 +227,19 @@ handlers name, on the name prefix of each function that caps its event age: the 
 so a late event never runs after CloudFormation has stopped waiting, and the capture's, so a late
 one never runs past Inzhur's refresh.
 
-**A grant is for a call a declared resource type's schema handlers name, or it is one of three
+**`ReadTheGoogleSecret` is what a `{{resolve:secretsmanager:…}}` reference takes.** CloudFormation
+resolves it as the execution role; without the grant the Google provider fails with that role "not
+authorized to perform: secretsmanager:GetSecretValue". The resource is the environment's own secret by
+name. Secrets Manager ends every ARN with six random characters, so the pattern is `google-??????`: a
+`google-*` would also match a longer name. The secret is under the AWS managed key, so no `kms` grant
+goes with it.
+
+**A grant is for a call a declared resource type's schema handlers name, or it is one of four
 statements:** `InvokeTheGrantProvider` for the custom resource, `ApplyTheSamTransform` for the
-transform and `ApiGatewayServiceLinkedRole` for the regional domain. `src/stack-split.test.ts`
-holds every other statement's services to what those handlers name, and each of the three to its
-one action while a template the environment deploys still needs it. It reads services and actions,
-never a resource or a condition.
+transform, `ApiGatewayServiceLinkedRole` for the regional domain and `ReadTheGoogleSecret` for the
+secret reference. `src/stack-split.test.ts` holds every other statement's services to what those
+handlers name, and each of the four to its one action while a template the environment deploys still
+needs it. It also holds `ReadTheGoogleSecret`'s resource to the secrets the templates name.
 
 **Account setup:** `bash infra/scripts/bootstrap-account.sh`, idempotent, run in AWS CloudShell,
 then the boundaries and the roles above. Set each environment's `AWS_BACKEND_ROLE_ARN` secret to

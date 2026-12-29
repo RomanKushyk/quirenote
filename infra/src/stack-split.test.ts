@@ -2870,9 +2870,40 @@ describe('each execution role grants only services the resource types it deploys
     'AWS::Serverless::StateMachine': ['AWS::StepFunctions::StateMachine', 'AWS::IAM::Role'],
   };
 
-  // THE THREE STATEMENTS NO DECLARED TYPE ACCOUNTS FOR, each held to its one action and to a
+  /** The secret ids a template's `{{resolve:secretsmanager:…}}` references name, read off its
+   *  scalars: a comment that quotes one is not a reference. */
+  const secretIds = (doc: Document) => {
+    const found: string[] = [];
+    // A `${Environment}` inside the reference holds a `}` of its own, which the group steps over.
+    const reference = /\{\{resolve:secretsmanager:((?:\$\{[^}]*\}|[^}])*)\}\}/g;
+    visit(doc, {
+      Scalar: (_, node) => {
+        if (typeof node.value !== 'string') return;
+        for (const [, inner] of node.value.matchAll(reference)) {
+          if (inner.startsWith('arn:')) throw new Error(`${inner}: a secret named by its ARN`);
+          found.push(inner.split(':')[0]);
+        }
+      },
+    });
+    return found;
+  };
+
+  /** What an environment's role has to grant to read them: the ids with `Environment` resolved to
+   *  the environment under test, and the six characters Secrets Manager adds to a name. */
+  const secretArns = (env: Env) => {
+    const named = deployed(env)
+      .flatMap(([, doc]) => secretIds(doc))
+      .map((id) => id.replaceAll('${Environment}', env));
+    for (const id of named)
+      if (id.includes('${')) throw new Error(`${id}: a secret named by more than the environment`);
+    return [
+      ...new Set(named.map((id) => `arn:aws:secretsmanager:eu-north-1:*:secret:${id}-??????`)),
+    ].sort();
+  };
+
+  // THE FOUR STATEMENTS NO DECLARED TYPE ACCOUNTS FOR, each held to its one action and to a
   // template the environment deploys that still needs it. Their resources and conditions are the
-  // file's, not read here.
+  // file's, not read here; the secret's resource is read below.
   const NEEDS: Record<string, { action: string; needed: (env: Env) => boolean }> = {
     // CloudFormation invokes the custom resource's function as this role.
     InvokeTheGrantProvider: {
@@ -2909,6 +2940,11 @@ describe('each execution role grants only services the resource types it deploys
                   (r.Properties as Record<string, unknown> | undefined)?.Domain !== undefined),
             ),
         ),
+    },
+    // CloudFormation resolves a secret reference as this role.
+    ReadTheGoogleSecret: {
+      action: 'secretsmanager:GetSecretValue',
+      needed: (env) => deployed(env).some(([, doc]) => secretIds(doc).length > 0),
     },
   };
 
@@ -2978,6 +3014,41 @@ describe('each execution role grants only services the resource types it deploys
       expect([...new Set(offenders)]).toEqual([]);
     },
   );
+
+  // The positive control for the reader the two below depend on: an empty read would pass them.
+  it('finds a secret reference in a template’s scalars, and in no comment or other resolver', () => {
+    const sample = parseDocument(
+      [
+        '# {{resolve:secretsmanager:quirenote/dev/commented:SecretString:k}}',
+        "A: !Sub '{{resolve:secretsmanager:quirenote/${Environment}/google:SecretString:client_id}}'",
+        "B: '{{resolve:ssm:/quirenote/dev/other}}'",
+        'C: plain',
+      ].join('\n'),
+    );
+    expect(secretIds(sample)).toEqual(['quirenote/${Environment}/google']);
+  });
+
+  // THE ENVIRONMENT'S OWN PREFIX, asserted on what is derived: a template referencing the other
+  // environment's secret would have it granted along with the rest and pass the comparison.
+  it.each(ENVS)('%s: may read the secrets its templates reference, and no other', (env) => {
+    const named = secretArns(env);
+    expect(named.length).toBeGreaterThan(0);
+    for (const arn of named) expect(arn).toContain(`:secret:quirenote/${env}/`);
+    const grant = policy(env).find((s) => s.Sid === 'ReadTheGoogleSecret');
+    expect(grant, `${env}: no ReadTheGoogleSecret statement`).toBeDefined();
+    expect([grant?.Effect, grant?.Action]).toEqual(['Allow', 'secretsmanager:GetSecretValue']);
+    expect([grant?.Resource].flat().map(String).sort()).toEqual(named);
+  });
+
+  it.each(ENVS)('%s: grants a secretsmanager action in that one statement alone', (env) => {
+    const granting = policy(env)
+      .filter((s) => s.Effect !== 'Deny')
+      .filter((s) =>
+        [s.Action].flat().some((a) => String(a).toLowerCase().startsWith('secretsmanager:')),
+      )
+      .map((s) => s.Sid);
+    expect(granting).toEqual(['ReadTheGoogleSecret']);
+  });
 
   // The custom resource and both capped functions live in the archive, which production never deploys.
   it('grants the custom resource’s invoke and the async invocation’s configuration to dev alone', () => {
@@ -3648,7 +3719,7 @@ describe('deploy-backend.yml deploys one stack set per branch', () => {
 
   // `sam deploy` SENDS `UsePreviousValue` FOR EVERY PARAMETER IT IS NOT PASSED, so an edit to a
   // default it never submits deploys green and never lands. Read off the text: a submission behind
-  // an `if`, as the Google pair's is, counts as one.
+  // a branch, as the Google switch's is, counts as one.
   it('names every parameter either template gives a default in the deploy that ships it', () => {
     const [userStack, archiveStack] = deploys;
     const stacks = [
@@ -3680,31 +3751,121 @@ describe('deploy-backend.yml deploys one stack set per branch', () => {
     }
   });
 
-  // THREE ARMS: both halves switch Google on, neither switches it off — left out, the switch keeps
-  // its previous value — and ONE HALF FAILS THE RUN, or a misspelt secret turns Google off, green.
-  it('switches Google on with both halves, fails on one, and switches it off on neither', () => {
+  // THE SWITCH GOES EVERY TIME, AS ONE OF ITS TWO VALUES: left out it keeps its previous value, and
+  // an unset variable renders empty, which would otherwise reach the template's own refusal after
+  // the build. Run, not read: the step under `bash -e`, `sam` printing the arguments it is given.
+  describe('passes the Google switch on every run, and fails before deploying on any other value', () => {
     const [userStack] = deploys;
-    const lines = (userStack.run ?? '').split('\n').map((line) => line.trim());
-    const start = lines.indexOf(
-      'if [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ]; then',
+    const posix = (p: string) => p.replaceAll('\\', '/');
+
+    /** The exit status, what `sam` was given (none when it never ran), and what the step printed. A
+     *  missing step or a bash that never ran throws. `undefined` leaves the variable out of the
+     *  environment altogether, as an unset one is. */
+    const run = (value: string | undefined) => {
+      const script = userStack?.run;
+      if (script === undefined) throw new Error('no step deploys the user stack');
+      const dir = mkdtempSync(join(tmpdir(), 'google-switch-'));
+      const printed = join(dir, 'args.txt');
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        ENVIRONMENT: 'dev',
+        AUTH_CERTIFICATE_ARN: 'arn:aws:acm:us-east-1:123456789012:certificate/abc',
+        API_CERTIFICATE_ARN: 'arn:aws:acm:eu-north-1:123456789012:certificate/def',
+        ARCHIVE_CLUSTER_ID: 'abc123',
+        CAPTURE_FUNCTION_NAME: CAPTURE_NAME,
+        AWS_REGION: 'eu-north-1',
+        AWS_ACCOUNT_ID: '123456789012',
+        ARGS: posix(printed),
+      };
+      delete env.OPEN_REGISTRATION;
+      delete env.GOOGLE_SIGN_IN;
+      if (value !== undefined) env.GOOGLE_SIGN_IN = value;
+      const stub = 'sam() { printf \'%s\\n\' "$@" > "$ARGS"; }\n';
+      try {
+        let status = 0;
+        let stdout = '';
+        try {
+          stdout = execFileSync(BASH, ['--noprofile', '--norc', '-e', '-c', stub + script], {
+            env,
+            encoding: 'utf8',
+            stdio: 'pipe',
+          });
+        } catch (err) {
+          const { status: code, stdout: out } = err as { status?: unknown; stdout?: unknown };
+          if (typeof code !== 'number') throw err;
+          status = code;
+          stdout = String(out ?? '');
+        }
+        const given = existsSync(printed) ? readFileSync(printed, 'utf8').split('\n') : undefined;
+        return { status, stdout, given: given?.filter((line) => line !== '') };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    it('reads the switch from the environment’s variable, and no Google credential', () => {
+      expect(userStack?.env?.GOOGLE_SIGN_IN).toBe('${{ vars.GOOGLE_SIGN_IN }}');
+      const google = Object.keys(userStack?.env ?? {}).filter((key) => key.startsWith('GOOGLE'));
+      expect(google).toEqual(['GOOGLE_SIGN_IN']);
+    });
+
+    it.each(['enabled', 'disabled'])(
+      'sends %s to the deploy, once, among its overrides',
+      (value) => {
+        const { status, given } = run(value);
+        expect(status).toBe(0);
+        expect(given?.[0]).toBe('deploy');
+        const from = (given ?? []).indexOf('--parameter-overrides');
+        expect(from).toBeGreaterThan(0);
+        const rest = (given ?? []).slice(from + 1);
+        const next = rest.findIndex((arg) => arg.startsWith('--'));
+        const overrides = next < 0 ? rest : rest.slice(0, next);
+        expect(overrides.filter((arg) => arg.startsWith('GoogleSignIn='))).toEqual([
+          `GoogleSignIn=${value}`,
+        ]);
+      },
     );
-    expect(start).toBeGreaterThanOrEqual(0);
-    const block = lines.slice(start + 1, lines.indexOf('fi', start));
-    const half = block.indexOf(
-      'elif [ -n "$GOOGLE_CLIENT_ID" ] || [ -n "$GOOGLE_CLIENT_SECRET" ]; then',
+
+    // UNSET AND EMPTY ARE ONE CASE ON THE RUNNER: a variable nobody set renders as the empty string.
+    // The message is what tells a refusal from a step that died on something else.
+    it.each([undefined, '', 'true', 'Enabled', 'on'])(
+      'refuses %j, and never calls sam',
+      (value) => {
+        const { status, stdout, given } = run(value);
+        expect([value, status === 0, stdout.includes('::error::'), given]).toEqual([
+          value,
+          false,
+          true,
+          undefined,
+        ]);
+      },
     );
-    const neither = block.indexOf('else');
-    expect([half >= 0, neither > half]).toEqual([true, true]);
-    const on = block.slice(0, half).join('\n');
-    const failing = block.slice(half + 1, neither).join('\n');
-    const off = block.slice(neither + 1).join('\n');
-    expect(on).toContain('"GoogleSignIn=enabled"');
-    expect(on).toContain('"GoogleClientId=${GOOGLE_CLIENT_ID}"');
-    expect(on).toContain('"GoogleClientSecret=${GOOGLE_CLIENT_SECRET}"');
-    expect(failing).toMatch(/^exit 1$/m);
-    expect(failing).not.toContain('overrides');
-    expect(off).toContain('"GoogleSignIn=disabled"');
-    expect(off).not.toContain('GoogleClient');
+  });
+});
+
+// NO RUN SEES A GOOGLE CREDENTIAL: the template reads the client from Secrets Manager itself, so a
+// deploy handed one would carry a second copy nothing uses. EVERY FILE UNDER `.github`, since an
+// action carries a reference as a workflow does.
+describe('no file under .github names a Google secret', () => {
+  const files = readdirSync(join(REPO, '.github'), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map(
+      (entry) => `${entry.parentPath.replaceAll('\\', '/').slice(REPO.length + 1)}/${entry.name}`,
+    );
+  // Both spellings of a secret's name in an expression; the context's names are case-blind.
+  const NAMING = /\bsecrets\s*(?:\.\s*|\[\s*['"])google/i;
+
+  it('is actually looking: it reaches the workflows and the action, and both spellings match', () => {
+    expect(files).toContain('.github/workflows/deploy-backend.yml');
+    expect(files).toContain(ACTION_FILE);
+    expect(NAMING.test('${{ secrets.GOOGLE_CLIENT_ID }}')).toBe(true);
+    expect(NAMING.test("${{ secrets['GOOGLE_CLIENT_SECRET'] }}")).toBe(true);
+    expect(NAMING.test('${{ secrets.AWS_ACCOUNT_ID }}')).toBe(false);
+    expect(NAMING.test('${{ vars.GOOGLE_SIGN_IN }}')).toBe(false);
+  });
+
+  it('names none', () => {
+    expect(files.filter((file) => NAMING.test(actionText(file)))).toEqual([]);
   });
 });
 

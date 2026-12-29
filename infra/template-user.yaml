@@ -58,30 +58,12 @@ Parameters:
     # UNDO IT: every account created meanwhile keeps its Cognito profile, so what still holds the
     # line is the `status`/`role` check the API makes on every request.
 
-  # A SWITCH RATHER THAN THE PAIR'S EMPTINESS: `sam deploy` resends an absent parameter's
-  # previous value, so a deleted secret never reaches `''`. Not `on`/`off`: YAML 1.1 booleans.
+  # Passed on every deploy: `sam deploy` resends an absent parameter's previous value. Not
+  # `on`/`off`: YAML 1.1 booleans.
   GoogleSignIn:
     Type: String
     AllowedValues: [disabled, enabled]
     Default: disabled
-  GoogleClientId:
-    Type: String
-    Default: ''
-  GoogleClientSecret:
-    Type: String
-    Default: ''
-    NoEcho: true
-
-# FOR A HAND-RUN DEPLOY; the workflow never passes `enabled` without the pair. Enforced as a
-# change set EXECUTES, before any resource moves. Restates `HasGoogle`, which a rule cannot read.
-Rules:
-  GoogleNeedsBothHalves:
-    RuleCondition: !Equals [!Ref GoogleSignIn, enabled]
-    Assertions:
-      - Assert: !Not [!Equals [!Ref GoogleClientId, '']]
-        AssertDescription: GoogleSignIn=enabled needs GoogleClientId
-      - Assert: !Not [!Equals [!Ref GoogleClientSecret, '']]
-        AssertDescription: GoogleSignIn=enabled needs GoogleClientSecret
 
 Conditions:
   IsProd: !Equals [!Ref Environment, prod]
@@ -265,7 +247,7 @@ Resources:
         RetryGracePeriodSeconds: 60
       EnableTokenRevocation: true
       # `!Ref` ON THE PROVIDER, NOT THE LITERAL STRING `Google`, AND THAT IS THE ORDERING: a literal
-      # derives no edge, so on the deploy where the credentials FIRST arrive CloudFormation would be
+      # derives no edge, so on the deploy that switches Google ON CloudFormation would be
       # free to update this client before creating the provider. A `DependsOn` naming a conditional
       # resource is an error in its own right, which is why the reference sits inside the arm.
       SupportedIdentityProviders: !If [HasGoogle, [COGNITO, !Ref GoogleIdentityProvider], [COGNITO]]
@@ -291,9 +273,11 @@ Resources:
       UserPoolId: !Ref UserPool
       ProviderName: Google
       ProviderType: Google
+      # CloudFormation resolves both as the execution role, and only when this resource changes: a
+      # new value alone never reaches the pool (`docs/reference/DEPLOYMENT.md` §8).
       ProviderDetails:
-        client_id: !Ref GoogleClientId
-        client_secret: !Ref GoogleClientSecret
+        client_id: !Sub '{{resolve:secretsmanager:quirenote/${Environment}/google:SecretString:client_id}}'
+        client_secret: !Sub '{{resolve:secretsmanager:quirenote/${Environment}/google:SecretString:client_secret}}'
         authorize_scopes: openid email profile
       # `email_verified` IS MAPPED ON PURPOSE: unmapped, the claim reaches the trigger as undefined,
       # which reads as unverified — so Google sign-in would stop linking and make second accounts.

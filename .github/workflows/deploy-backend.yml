@@ -946,16 +946,15 @@ jobs:
           # fail rather than resolve.
           overrides=("Environment=${ENVIRONMENT}" "AuthCertificateArn=${AUTH_CERTIFICATE_ARN}" "ApiCertificateArn=${API_CERTIFICATE_ARN}" "ArchiveClusterId=${ARCHIVE_CLUSTER_ID}" "CaptureFunctionName=${CAPTURE_FUNCTION_NAME}")
           # THE GOOGLE SWITCH GOES EVERY TIME, like `OpenRegistration` below: left out, it keeps its
-          # previous value. The PAIR goes only when set, as `sam deploy` REFUSES an empty value.
-          if [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ]; then
-            overrides+=("GoogleSignIn=enabled" "GoogleClientId=${GOOGLE_CLIENT_ID}" "GoogleClientSecret=${GOOGLE_CLIENT_SECRET}")
-          # ONE HALF IS A MISTAKE, NOT A CHOICE: switching off here would drop Google sign-in, green.
-          elif [ -n "$GOOGLE_CLIENT_ID" ] || [ -n "$GOOGLE_CLIENT_SECRET" ]; then
-            echo "::error::GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set together, or neither to switch Google sign-in off"
-            exit 1
-          else
-            overrides+=("GoogleSignIn=disabled")
-          fi
+          # previous value. UNSET FAILS: read as off, a forgotten variable would drop Google, green.
+          case "$GOOGLE_SIGN_IN" in
+            enabled) overrides+=("GoogleSignIn=enabled") ;;
+            disabled) overrides+=("GoogleSignIn=disabled") ;;
+            *)
+              echo "::error::GOOGLE_SIGN_IN must be set to enabled or disabled in this environment's variables"
+              exit 1
+              ;;
+          esac
           # ALWAYS PASSED, AND THE `else` IS THE POINT: `sam deploy` sends `UsePreviousValue`
           # for any parameter absent once the stack exists, so clearing the variable would
           # leave the stack `open`, pool and trigger still admitting strangers.
@@ -987,8 +986,8 @@ jobs:
           API_CERTIFICATE_ARN: ${{ secrets.API_CERTIFICATE_ARN }}
           # A VARIABLE, NOT A SECRET: which environment runs `open` is not worth hiding.
           OPEN_REGISTRATION: ${{ vars.OPEN_REGISTRATION }}
-          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          # The switch alone: the template reads the client from Secrets Manager itself.
+          GOOGLE_SIGN_IN: ${{ vars.GOOGLE_SIGN_IN }}
           ARCHIVE_CLUSTER_ID: ${{ steps.archive-id.outputs.cluster-id }}
           CAPTURE_FUNCTION_NAME: ${{ steps.capture-name.outputs.function-name }}
 

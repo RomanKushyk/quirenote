@@ -259,13 +259,12 @@ an empty value rather than an error that names it.
 | Variable | `AMPLIFY_APP_ID` | `d17m4jf400my6` | both |
 | Variable | `AWS_REGION` | `eu-north-1` | both |
 | Variable | `OPEN_REGISTRATION` | `open`, to admit sign-ups | neither — unset deploys `closed` |
+| Variable | `GOOGLE_SIGN_IN` | `enabled` or `disabled`, Google sign-in's switch (§8) | both — anything else, unset included, fails the deploy |
 | Secret | `AWS_ACCOUNT_ID` | the account number | both |
 | Secret | `AWS_FRONTEND_ROLE_ARN` | `arn:aws:iam::<account-id>:role/quirenote-frontend-deploy-<env>` | both, each its own role |
 | Secret | `AWS_BACKEND_ROLE_ARN` | `arn:aws:iam::<account-id>:role/quirenote-backend-deploy-<env>` | both, each its own role (`infra/docs/role-deploy.md`) |
 | Secret | `AUTH_CERTIFICATE_ARN` | the ACM certificate for both `auth.` hosts, in **us-east-1** | both |
 | Secret | `API_CERTIFICATE_ARN` | the ACM certificate for both `api.` hosts, in `eu-north-1` | both |
-| Secret | `GOOGLE_CLIENT_ID` | the Google OAuth client's id | both — with its secret or not at all: one alone fails the deploy, neither switches Google sign-in off |
-| Secret | `GOOGLE_CLIENT_SECRET` | that client's secret | both — as above |
 | Secret | `TURNSTILE_SECRET` | the environment's Turnstile widget secret, which every backend deploy writes to the SecureString `/quirenote/<env>/turnstile-secret` | both, each its own widget — unset fails the deploy |
 | Secret | `BOT_CHECK_BYPASS` | the dev API's test bypass, which the backend deploy writes to the SecureString `/quirenote/dev/bot-check-bypass` and the dev server's proxy sends from `~/.quirenote/bot-check-bypass.txt` (`infra/README.md`) | dev only, never prod — unset, shorter than the relay's floor or holding whitespace fails the dev deploy |
 | Secret | `DEV_BASIC_AUTH` | dev's basic-auth pair as `user:pass`, for the header check (§3.2) | `dev` only — re-set it whenever the pair is changed in the console |
@@ -284,7 +283,7 @@ policy and no `AWS_BACKEND_ROLE_ARN`.
 **Deployment branches and tags** → *Selected branches and tags* → the one branch that environment
 deploys. Each trust policy pins that branch as well (§3.3), so a job on another branch gets no AWS
 credentials either way. The branch policy is what keeps the environment's other secrets off
-other branches, such as the certificate ARNs and the Google client secret, so set it when an
+other branches, such as the certificate ARNs and the Turnstile secret, so set it when an
 environment is created. Every `gh` call here runs with `GH_CONFIG_DIR="$HOME/.quirenote/gh-config"`, and **`gh auth
 switch` is forbidden** (*Git model*): two accounts share one keyring.
 
@@ -417,9 +416,9 @@ registration adds, and has datapoints only once somebody signs up.
 
 Google asks for a project per deployment tier
 ([OAuth 2.0 Policies](https://developers.google.com/identity/protocols/oauth2/policies)), so each
-environment has its own project, its own client and its own secret in AWS Secrets Manager. **Nothing
-reads the two secrets yet:** the deploy still passes the pair in §4, which belongs to an older client
-in another project.
+environment has its own project, its own client and its own secret in AWS Secrets Manager. The user
+stack's template reads that secret by reference, as the environment's execution role, so it has to exist
+before `GOOGLE_SIGN_IN` (§4) says `enabled`. Why it is kept there: `docs/DECISIONS.md`, *Auth model*.
 
 | | dev | production |
 |---|---|---|
@@ -474,8 +473,64 @@ Once per environment, by hand, in this order:
 ```
 
 Check it with `aws secretsmanager describe-secret --region eu-north-1 --secret-id quirenote/<env>/google`,
-which prints no value. To correct a stored pair, run the block with `put-secret-value --secret-id` in
-place of `create-secret --name` and without `--description`: `create-secret` refuses a name that exists.
+which prints no value. `create-secret` refuses a name that exists: a stored pair is changed as below.
+
+### Changing the secret in one environment
+
+**A new value in Secrets Manager alone never reaches Cognito**, and neither does a deploy that leaves the
+provider as it was: "Updating only the secret value in Secrets Manager doesn't automatically cause
+CloudFormation to retrieve the new value"
+([dynamic references](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-secretsmanager.html)).
+So the pair is stored and sent to that environment's pool by hand, and the other environment's secret and
+pool are never named. Sign-in keeps working throughout: Google accepts both secrets "until you manually
+disable them" ([Manage OAuth Clients](https://support.google.com/cloud/answer/15549257)).
+
+1. **Google.** The environment's client → **Add secret**. A client holds two at most, so delete a disabled
+   one first.
+2. **AWS**, in CloudShell. It overwrites, so it asks for the environment instead of assuming one. The
+   client ID is the same one unless the client itself was replaced:
+
+```sh
+(
+  set -e
+  read -rp 'Environment (dev or prod): ' E
+  case "$E" in dev | prod) ;; *) echo 'dev or prod only' && exit 1 ;; esac
+  F=$(mktemp)
+  D=$(mktemp)
+  trap 'shred -u "$F" "$D"' EXIT
+  read -rp 'Client ID: ' ID
+  read -rsp 'New client secret: ' SECRET
+  echo
+  [ -n "$ID" ] && [ -n "$SECRET" ] || { echo 'both are needed' && exit 1; }
+  ID=$ID SECRET=$SECRET jq -n \
+    '{client_id: env.ID, client_secret: env.SECRET}' > "$F"
+  jq '. + {authorize_scopes: "openid email profile"}' "$F" > "$D"
+  POOL=$(aws cloudformation describe-stack-resource \
+    --region eu-north-1 \
+    --stack-name "quirenote-backend-user-$E" \
+    --logical-resource-id UserPool \
+    --query StackResourceDetail.PhysicalResourceId --output text)
+  aws secretsmanager put-secret-value \
+    --region eu-north-1 \
+    --secret-id "quirenote/$E/google" \
+    --secret-string "file://$F" \
+    --query Name
+  aws cognito-idp update-identity-provider \
+    --region eu-north-1 \
+    --user-pool-id "$POOL" \
+    --provider-name Google \
+    --provider-details "file://$D" \
+    --query IdentityProvider.ProviderName
+)
+```
+
+   Both calls are needed: without the first, the next deploy that changes the provider puts the old pair
+   back. Keep each `--query`, since Cognito's answer carries the secret in plain text. The scopes are the
+   template's, and the attribute mapping, left out, stays as it is.
+3. **Check** a Google sign-in on that environment.
+4. **Google.** **Disable** the old secret, which goes invalid "shortly" rather than at once, and check
+   again later: only then is it certain that the new one signs in. If it fails, enable the old secret and
+   repeat step 2. Delete the old one last, since that cannot be undone.
 
 **Google deletes a client left unused for six months**, after an email a month ahead. A deleted client
 can be restored for 30 days ([Manage OAuth Clients](https://support.google.com/cloud/answer/15549257)).

@@ -2176,7 +2176,18 @@ that reads it loads on that first read, which the relay's other routes never mak
 of the secret retrieves the secret"; Parameter Store's standard tier costs nothing and is meant for
 "secrets for low-risk environments", and the secret mints no token. The three stores refused for
 the Cognito secret fall away for this one: written by the deploy, the parameter is no hand copy; it
-carries no monthly charge; and it is not held in the function's configuration. THE API ANSWERS ON
+carries no monthly charge; and it is not held in the function's configuration. GOOGLE'S CLIENT IS THE
+ONE SECRET IN SECRETS MANAGER, a fixed monthly charge the owner accepts for it alone. Cognito's own
+provider reads it, not a function, so it has to arrive in the template, and the free SecureString
+cannot: `ssm-secure` works only in the properties CloudFormation lists, and no Cognito resource is
+among them. The template names each environment's own secret, which CloudFormation resolves as that
+environment's execution role, so no workflow and no function reads it. OWASP: "keep application runtime
+secrets out of the pipeline". The deploy passes a switch, the variable `GOOGLE_SIGN_IN`, and fails on
+anything but its two values: read as off, a forgotten one would drop Google sign-in on a green run. A
+NEW VALUE REACHES THE POOL BY HAND, in one environment, because CloudFormation reads a secret again
+only when the resource naming it changes and both environments share the template
+(`docs/reference/DEPLOYMENT.md` §8); the pool then holds what the reference resolves to, so a later
+deploy keeps it. THE API ANSWERS ON
 ITS OWN HOST ALONE: CORS names the deployed hosts the app maps — the apex, `www` and `dev` — and no
 other origin, and the generated `execute-api` endpoint is disabled, so every call arrives at the
 host the relay's `__Host-` cookies are set on.
@@ -2490,7 +2501,11 @@ holding the session in front of the API: two functions for every call, where the
 read the row. · The secret in an SSM SecureString, which CloudFormation cannot create, so a
 hand copy per environment; in Secrets Manager under a key of its own, a fixed monthly charge on the
 standing "no" list; or in an environment variable, where AWS points to Secrets Manager instead. ·
-The Turnstile secret in the function's environment, through a NoEcho parameter as Google's travels:
+Google's client as GitHub secrets the deploy passes in NoEcho parameters: every run would hold a
+credential only Cognito uses. · Rotating it by a version pinned in the template: a version belongs to
+one environment's secret, so each rotation is a commit with an arm per environment, and production's
+waits for a release; AWS says to use versioned references "sparingly". ·
+The Turnstile secret in the function's environment, through a NoEcho parameter:
 it reads back in plain text to anyone who may describe the function, where AWS and OWASP point to a
 store the function reads; or in Secrets Manager, the same monthly charge. ·
 Managed login as the sign-in surface, the redirect RFC 10017 §7.3 asks for: the owner ruled for the

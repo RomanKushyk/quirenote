@@ -24,14 +24,7 @@ type Resource = {
   Properties?: Record<string, unknown>;
 };
 type Template = {
-  Parameters?: Record<
-    string,
-    { Type: string; Default?: string; AllowedValues?: string[]; NoEcho?: boolean }
-  >;
-  Rules?: Record<
-    string,
-    { RuleCondition?: unknown; Assertions?: { Assert: unknown; AssertDescription?: string }[] }
-  >;
+  Parameters?: Record<string, { Type: string; Default?: string; AllowedValues?: string[] }>;
   Conditions?: Record<string, unknown>;
   Resources: Record<string, Resource>;
   Outputs?: Record<string, unknown>;
@@ -265,12 +258,10 @@ describe('three sign-in methods reach the pool', () => {
     ]);
   });
 
-  // Google's credentials are not in this repository — it is public — so the provider exists only
-  // when the deploy switches it on: a pair left out keeps its previous values, never reaching `''`.
+  // The provider exists only when the deploy switches it on, and it is the one resource that reads
+  // the Google secret.
   it('adds Google only when the switch says so', () => {
     expect(user.Resources.GoogleIdentityProvider?.Condition).toBe('HasGoogle');
-    expect(user.Parameters?.GoogleClientSecret?.NoEcho).toBe(true);
-    expect(user.Parameters?.GoogleClientId?.Default).toBe('');
     expect(user.Conditions?.HasGoogle).toEqual(['GoogleSignIn', 'enabled']);
     // The parameter AS THE INTRINSIC: a literal `GoogleSignIn` reads identically through `toJS()`
     // and compares two constant strings, so Google would be off everywhere.
@@ -291,33 +282,19 @@ describe('three sign-in methods reach the pool', () => {
     expect(p?.AllowedValues).toEqual(['disabled', 'enabled']);
   });
 
-  // A HAND-RUN DEPLOY IS REFUSED as its change set executes, before any resource moves. Creating the
-  // change set still succeeds, so a probe that only creates one cannot see this rule.
-  it('refuses the switch on without both halves of the pair', () => {
-    const rule = user.Rules?.GoogleNeedsBothHalves;
-    // A rule cannot read a Condition, so it restates `HasGoogle` and is held equal to it.
-    expect(rule?.RuleCondition).toEqual(user.Conditions?.HasGoogle);
-    // Each description beside its own assertion: swapped, the refusal names the half that is set.
-    expect(rule?.Assertions).toEqual([
-      {
-        Assert: [['GoogleClientId', '']],
-        AssertDescription: 'GoogleSignIn=enabled needs GoogleClientId',
-      },
-      {
-        Assert: [['GoogleClientSecret', '']],
-        AssertDescription: 'GoogleSignIn=enabled needs GoogleClientSecret',
-      },
-    ]);
-    const path = ['Rules', 'GoogleNeedsBothHalves'];
-    expect(intrinsicAt(doc, ...path, 'RuleCondition', 0)).toEqual({
-      tag: '!Ref',
-      value: 'GoogleSignIn',
-    });
-    for (const [i, name] of ['GoogleClientId', 'GoogleClientSecret'].entries())
-      expect(intrinsicAt(doc, ...path, 'Assertions', i, 'Assert', 0, 0)).toEqual({
-        tag: '!Ref',
-        value: name,
+  // THE CLIENT IS READ FROM ITS OWN ENVIRONMENT'S SECRET, BY REFERENCE: the `!Sub` is what puts the
+  // environment into the name, and a plain string spelt the same reads `${Environment}` literally,
+  // which `toJS()` cannot tell apart. The switch is the only Google parameter and no rule is left.
+  it('reads the client from its own environment’s secret, and takes no credential as a parameter', () => {
+    const details = ['Resources', 'GoogleIdentityProvider', 'Properties', 'ProviderDetails'];
+    for (const key of ['client_id', 'client_secret'])
+      expect(intrinsicAt(doc, ...details, key)).toEqual({
+        tag: '!Sub',
+        value: `{{resolve:secretsmanager:quirenote/\${Environment}/google:SecretString:${key}}}`,
       });
+    const named = Object.keys(user.Parameters ?? {}).filter((name) => /google/i.test(name));
+    expect(named).toEqual(['GoogleSignIn']);
+    expect(doc.has('Rules')).toBe(false);
   });
 
   // An unmapped `email_verified` arrives as `undefined`, which the trigger treats as unverified,

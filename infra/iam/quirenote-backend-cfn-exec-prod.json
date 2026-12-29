@@ -331,6 +331,12 @@
       "Resource": "arn:aws:cloudformation:eu-north-1:aws:transform/Serverless-2016-10-31"
     },
     {
+      "Sid": "ReadTheGoogleSecret",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": "arn:aws:secretsmanager:eu-north-1:*:secret:quirenote/prod/google-??????"
+    },
+    {
       "Sid": "NoResourceLevelSupport",
       "Effect": "Allow",
       "Action": [
