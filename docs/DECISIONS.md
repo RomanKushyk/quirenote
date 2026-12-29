@@ -2836,12 +2836,12 @@ Its link stands first wherever the notice's and the terms' stand side by side, o
 (`LEGAL_LINKS`) drawing them all; the profile's «Ваші дані» names the two documents alone.
 SUPPORT IS ONE QUIET LINK AND BUYS NOTHING. «Підтримати проєкт» opens the owner's monobank jar in a new
 tab, from one constant (`src/app/jar.ts`); the app embeds nothing of the bank's, sends it no request and
-records no donation. In a user's shell it stands after Settings in the panel and the rail, and at each
-screen's end below md, with its word beside it or in the rail's tooltip, and never as a dialog, a toast,
-a banner or a timed prompt; the super-admin's shell has none. `/about` says what support is for, and the
-terms' operator section that it is voluntary, no payment for the service, and gives no right, feature or
-priority. The terms say the service is free with or without it, and never that it stays free. It is
-called neither «пожертва», whose purpose is set in advance and whose donor controls its use (Civil Code,
+records no donation. In a user's shell it stands after Settings, in the panel, the rail and the «Ще»
+sheet, which scrolls on a short phone for it, with its word beside it or in the rail's tooltip, and never
+as a dialog, a toast, a banner or a timed prompt; the super-admin's shell has none. `/about` says what
+support is for, and the terms' operator section that it is voluntary, no payment for the service, and
+gives no right, feature or priority. The terms say the service is free with or without it, and never that
+it stays free. It is called neither «пожертва», whose purpose is set in advance and whose donor controls its use (Civil Code,
 Articles 729 and 730), nor anything charitable (donate.md).
 `/terms` shares `/privacy`'s frame. «Умови» stands beside «Конфіденційність» under every signed-out
 card and on the panel's and the «Ще» sheet's links line, and as its own row after the privacy row in the

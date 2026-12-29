@@ -45,6 +45,7 @@ The top bar: scrolling down sends it away; scrolling up brings the glass bar bac
   - `--drawer-band-h`, if it is still used.
 - **Geometry.** Fixed at left/right 12 and bottom `calc(12px + env(safe-area-inset-bottom))`. Radius 19: the rows' r11 plus the sheet's 8 padding. `max-height: calc(100dvh − 80px)`, with the body in `Scroller`. At 360 × 740 nothing overflows. It grows upward from the dock line and covers the dock while open.
   - *Overturned by the owner on #721: radius 20, the sidebar's r12 rows plus the 8 padding; and the cap keeps the top at 68 or lower with insets, the signed 80 without ([Implementation amendment](#implementation-amendment-the-sheet-over-the-scrim-721)).*
+  - *Amended by wave 53: at 360 × 740 the body scrolls ([donate.md](donate.md#wave-53-the-row-in-the-ще-sheet)).*
 - **Material.** The wave-4 glass (card 80 %, `blur(30px) saturate(180%)`, bevel + sheen). The fallbacks are wave 2's opaque cards.
   - *Overturned in light by wave 15: the light fill is `card` 70 %, with the lit edge ([glass-light.md](glass-light.md#signed)).*
   - *Overturned by the owner on #721: the sheet takes the dialogs' fill, `card` 90 % light and 92 % dark ([Implementation amendment](#implementation-amendment-the-sheet-over-the-scrim-721)).*
@@ -125,6 +126,7 @@ Two values the owner ruled on once the build measured them, and two the build fo
 - **The radius.** The rows the sheet reuses are the sidebar's, drawn at r12 (shell.md § Signed, G1), so the sheet is r20: the rows plus its 8 padding.
 - **The pitch, as the user's frame draws it.** Below md the groups stand on a 44 pitch, with no rule between them and no gap between rows, and the foot starts 8 under the last row: the segments' `TAP_44` reach. At 360 × 740 the body then fits whole.
   - *Moved by wave 42: the segments are 24 px in a 5 px well, so the reach and this offset are re-derived and the fit checked again ([controls.md](controls.md#wave-42-one-look-for-toggles)).*
+  - *Amended by wave 53: the support row stands under Settings, and the sheet fits whole from a 781 window ([donate.md](donate.md#wave-53-the-row-in-the-ще-sheet)).*
 - **The cap, with insets.** The sheet's top never rises above 68: `max-height: calc(100dvh − 68px − its bottom offset)`, which is the signed `100dvh − 80px` where the bottom safe area is 0, and keeps the head clear of a notch where it is not, as the M2 sheet holds it ([forms-and-dialogs.md](forms-and-dialogs.md#settled-in-implementation-715)).
   - *Amended by wave 36: while a toast stands over the sheet, its top also stays at least 12 below the toast ([notices-and-toasts.md](notices-and-toasts.md#wave-36-a-toast-over-an-open-sheet)).*
 
@@ -173,6 +175,7 @@ The round: [step 3, M1, M2 and M3 on /overview and /balances](renders/w39s3.jpeg
 
 - **The place (step 3, M3).** The line stands 16 under the end of each screen's content, so at a page's end it stands above the 96 and the bottom safe area that `main` keeps for the returned dock. The states are those at md and up: signed out, the line stands at the top of a screen behind the view, which draws nothing, and at the end of /settings and the not-found screen.
   - *Amended by wave 50: in the user's shell the support link stands 16 under the content, and the line 28 under that, on /balances too ([donate.md](donate.md#signed)).*
+  - *Overturned by wave 53: the support link left the screens' ends, and the line stands 16 under the content again ([donate.md](donate.md#wave-53-the-row-in-the-ще-sheet)).*
 - **/balances below md** is the one exception. There it loads more rows as the window nears its end, so the line stands 16 under the chart and 16 above the rows. From md up its rows scroll in their own box, and the line keeps its end.
 - **The line** is wave 39's A3: «Конфіденційність» · «Умови» · `v` + the `package.json` version, 12 / 16 in `muted`, each link with its 44 hit area.
   - *Amended by wave 49: «Про Quirenote» stands first, and at 320 the line takes a second line in Ukrainian ([about.md](about.md#signed)).*

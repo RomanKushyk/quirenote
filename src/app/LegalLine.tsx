@@ -2,10 +2,7 @@ import { Fragment } from 'react';
 import { NavLink } from 'react-router';
 
 import { TAP_44 } from '../components/ui/tap-target';
-import { useHeldRole } from '../hooks/queries';
-import { useIsDesktop } from '../hooks/useIsDesktop';
 import { useT } from '../i18n/useT';
-import { ScreenJarLink } from './JarLink';
 import { useScreenLegalLine } from './legal-line';
 import { LEGAL_LINKS } from './legal-links';
 
@@ -61,18 +58,11 @@ export function LoneLegalLine() {
   ) : null;
 }
 
-function UserJarLink() {
-  return useHeldRole() === 'user' ? <ScreenJarLink /> : null;
-}
-
-/** The line at a screen's end in the portfolio shell, when `useScreenLegalLine` says so, under a
- *  user's support link below md; from md up the panel and the rail hold that (donate.md). A block of
+/** The line at a screen's end in the portfolio shell, when `useScreenLegalLine` says so. A block of
  *  the screen's own, so it arrives and enters with the content. */
 export function ScreenLegalLine({ className = 'mt-4' }: { className?: string }) {
-  const desktop = useIsDesktop();
   return useScreenLegalLine() ? (
     <div className={className}>
-      {!desktop && <UserJarLink />}
       <LegalLine />
     </div>
   ) : null;

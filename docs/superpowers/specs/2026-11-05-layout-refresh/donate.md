@@ -34,7 +34,9 @@ The rounds:
   - **The panel:** a row right after Settings, over the hairline, in Settings' recipe: 44 at r12, the outline heart 18 in `sb-icon`, the label in `sb-item`, and the external-link glyph 14 in `sb-icon` at the row's right edge. It is no route, so it never takes the knob.
   - **The rail:** the heart 20 in the rail's 44 item, right after Settings, with the label as its tooltip.
   - **Below md:** a centred link 16 under the screen's content, 12 / 16 in `muted`: the heart 14, the label underlined at offset 2, the external-link glyph 12, 6 apart. The legal line stands 28 under it, so the two 44 hit areas meet and do not overlap. On /balances the pair keeps the legal line's place, between the chart and the rows.
+    - *Overturned by wave 53: the panel's row, in the «Ще» sheet ([Wave 53](#wave-53-the-row-in-the-ще-sheet)).*
   - **Not in the «Ще» sheet**, which fits 360 × 740 with no room to spare.
+    - *Overturned by wave 53 ([Wave 53](#wave-53-the-row-in-the-ще-sheet)).*
   - The super-admin's shell has none, and neither have the signed-out pages.
 - **The cost, accepted.** The panel shows every row from a 928 window, where it was 884. The rail's fit point is 741, where it was 697 ([current-item.md](current-item.md#signed)). Below either, the routes' band scrolls, as before.
 - **The look (step 1, E).** The colours of the neighbours at rest and on hover. No filled heart, no colour of its own, no motion, no count and no badge.
@@ -60,6 +62,7 @@ The rounds:
 
 - **Step 1.**
   - A, the row in the panel and the sheet, nothing at a screen's end: the sheet starts to scroll at 360 × 740, and below md the control stands behind «Ще».
+    - *Picked by the owner in wave 53 ([Wave 53](#wave-53-the-row-in-the-ще-sheet)).*
   - B and F, one link over the legal links everywhere: while the rail is collapsed it is seen only at a screen's end.
   - C and D, a heart with no word in the header: a heart alone is often misread, and a tooltip does not reach a touch screen.
 - **Step 2.**
@@ -78,3 +81,19 @@ The rounds:
 - **Apart from the description.** JetBrains Marketplace: donation links "should not be included within the plugin description".
 - **No card needed.** monobank's jar page: «Картка mono не потрібна».
 - **Not known.** No test was found for a one-person free app, for Ukrainian wording or for "Support" against "Donate".
+
+## Wave 53: the row in the «Ще» sheet
+
+Issue #995. The owner's ruling: below md the support link stands where the panel has it, under Settings. This is step 1's variant A.
+
+The built sheet on /overview at 360 × 740, dark in Ukrainian and light in English:
+
+![The «Ще» sheet with the support row under Settings, dark, in Ukrainian](renders/w53f1.jpeg)
+
+![The «Ще» sheet with the support row under Settings, light, in English](renders/w53f1b.jpeg)
+
+- **The place.** In the «Ще» sheet, right after Settings and over the hairline, the panel's row unchanged: its recipe, its label, its new tab. While the role is unknown its place is held unseen; the super-admin's sheet has none.
+- **Nothing at a screen's end.** The legal line is 16 under the content again, and on /balances 16 from the chart and from the rows.
+- **The cost, accepted.** The sheet is 44 taller. It fits whole from a 781 window, where it was 737. At 360 × 740 «Вийти» stays in view, and the links line and the version are reached by a scroll of 41. The link stands behind «Ще», no longer in the open.
+- **A sheet opened before the role is known** is short, without the routes, and its foot moves down 41 when they arrive at 360 × 740. Windows under 737 did this already; it now reaches those under 781.
+- **A press leaves the sheet open** behind the new tab: the page under it has not changed.

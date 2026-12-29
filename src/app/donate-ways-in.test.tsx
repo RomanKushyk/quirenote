@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // Wave 50's one way to support the project (donate.md), through the real router and shells: a link
-// to the owner's jar in the user's shell, in the open panel and the collapsed rail right after
-// Settings, and below md at each screen's end right over the legal line. Never in the «Ще» sheet,
-// for the super-admin or on a signed-out page, and it raises nothing: no dialog, toast or banner.
+// to the owner's jar in the user's shell, right after Settings in the open panel, the collapsed rail
+// and, below md, the «Ще» sheet (§ Wave 53). Never at a screen's end, for the super-admin or on a
+// signed-out page, and it raises nothing: no dialog, toast or banner.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, type RouteObject } from 'react-router';
@@ -90,7 +90,7 @@ const LANGUAGES = [
 const PLACES = [
   ['the open panel', 'panel'],
   ['the collapsed rail', 'rail'],
-  ['the screen’s end below md', 'below'],
+  ['the «Ще» sheet below md', 'below'],
 ] as const;
 type Place = (typeof PLACES)[number][1];
 
@@ -191,20 +191,22 @@ const stops = (root: ParentNode) =>
     .filter((el) => !el.closest('[inert]') && !el.matches(':disabled'))
     .filter((el) => el.getAttribute('tabindex') !== '-1');
 
-/** What stands in the document between `a` and `b`, the parts of neither and the boxes around them. */
-function between(a: Element, b: Element) {
-  return [...document.querySelectorAll('*')].filter(
-    (el) =>
-      !a.contains(el) &&
-      !el.contains(b) &&
-      (a.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
-      (b.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING) !== 0,
-  );
+/** The «Ще» sheet, opened from the dock. */
+async function openSheet() {
+  await act(async () => void fireEvent.click(document.getElementById(NAV_TRIGGER_ID)!));
+  return waitFor(() => {
+    const found = document.querySelector('[role="dialog"]');
+    expect(found).not.toBeNull();
+    return found!;
+  });
 }
 
-/** Settings is the one such link in the shell, and `link` is the stop after it. */
-function expectRightAfterSettings(link: Element) {
-  const order = stops(sidebar()!);
+/** What holds the shell's foot at `place`: the panel or the rail, or the sheet once it is opened. */
+const foot = async (place: Place) => (place === 'below' ? openSheet() : sidebar()!);
+
+/** Settings is the one such link in `root`, and `link` is the stop after it. */
+function expectRightAfterSettings(link: Element, root: ParentNode = sidebar()!) {
+  const order = stops(root);
   const settings = order.filter((el) => el.getAttribute('href') === '/settings');
   expect(settings, 'the shell has one link to /settings').toHaveLength(1);
   expect(order[order.indexOf(settings[0]!) + 1]).toBe(link);
@@ -313,33 +315,35 @@ describe('the collapsed rail', () => {
 });
 
 describe('below md', () => {
-  it.each(USER)('%s carries it once, in main, right over the legal line', async (path) => {
+  it.each(USER)('%s carries none, and its legal line stands alone', async (path) => {
     arrange('below');
     await open(path);
     const line = await lineIn(main());
-    const found = donates();
-    expect(found).toHaveLength(1);
-    expect(main().contains(found[0]!)).toBe(true);
-    expect(shown(found[0]!)).toBe(true);
-    expect(line.contains(found[0]!)).toBe(false);
-    expect(found[0]!.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(between(found[0]!, line)).toEqual([]);
+    expect(donates()).toEqual([]);
+    expect([...line.parentElement!.children]).toEqual([line]);
     expect(sidebar()).toBeNull();
     expectQuiet();
   });
 
-  it.each(['/overview', '/settings'])('%s: «Ще» holds Settings and no control', async (path) => {
-    arrange('below');
-    await open(path);
-    await act(async () => void fireEvent.click(document.getElementById(NAV_TRIGGER_ID)!));
-    const dialog = await waitFor(() => {
-      const found = document.querySelector('[role="dialog"]');
-      expect(found).not.toBeNull();
-      return found!;
-    });
-    expect(dialog.querySelectorAll('a[href="/settings"]')).toHaveLength(1);
-    expect(donates(dialog)).toEqual([]);
-  });
+  it.each(['/overview', '/settings'])(
+    '%s: «Ще» holds it once, right after Settings, on the panel’s row',
+    async (path) => {
+      arrange('panel');
+      await open(path);
+      const row = donates()[0]!.outerHTML;
+      cleanup();
+
+      arrange('below');
+      await open(path);
+      const sheet = await openSheet();
+      const found = donates();
+      expect(found).toHaveLength(1);
+      expect(sheet.contains(found[0]!)).toBe(true);
+      expect(shown(found[0]!)).toBe(true);
+      expectRightAfterSettings(found[0]!, sheet);
+      expect(found[0]!.outerHTML).toBe(row);
+    },
+  );
 });
 
 // Each place's control, as the one link it is: its name, where it goes and how it opens.
@@ -347,7 +351,7 @@ describe.each(PLACES)('the control in %s', (_, place) => {
   it('goes to the jar, in a new tab, with the opener and the referrer kept back', async () => {
     arrange(place);
     await open('/settings');
-    const [link] = donates();
+    const [link] = donates(await foot(place));
     expect(link?.tagName).toBe('A');
     expect(link?.getAttribute('href')).toBe(JAR_URL);
     expect(link?.getAttribute('target')).toBe('_blank');
@@ -362,7 +366,7 @@ describe.each(PLACES)('the control in %s', (_, place) => {
       // On the account too, whose answer on load would undo the device's.
       api.settings = JSON.stringify({ language, sidebarCollapsed: place === 'rail' });
       await open('/settings');
-      const [link] = donates();
+      const [link] = donates(await foot(place));
       expect(link, 'no control to the jar').toBeDefined();
       const name = `${t.nav.donate} ${t.privacy.newTab}`;
       // What the name is made of: the link's own label, or else its words with the sr-only note.
@@ -379,7 +383,7 @@ describe.each(PLACES)('the control in %s', (_, place) => {
   it('is followed by the browser alone: the app asks for nothing', async () => {
     arrange(place);
     const router = await open('/settings');
-    const [link] = donates();
+    const [link] = donates(await foot(place));
     expect(link).toBeDefined();
     expect(fetched.filter((url) => url.includes('monobank'))).toEqual([]);
     expect(document.querySelectorAll('[src*="monobank"], link[href*="monobank"]')).toHaveLength(0);
@@ -404,6 +408,8 @@ describe.each(PLACES)('the control in %s', (_, place) => {
     expect(api.seen).toEqual(seen);
     expect(fetched).toEqual(asked);
     expect(router.state.location.pathname).toBe('/settings');
+    // The page has not changed, so the sheet it was pressed in stays.
+    if (place === 'below') expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   });
 });
 
@@ -421,14 +427,17 @@ describe('while the role is unknown', () => {
     );
     await waitFor(() => expect(fetched.some((url) => url.endsWith('/me'))).toBe(true));
     await waitFor(() => expect(document.querySelector('main')).not.toBeNull());
-    if (place !== 'below') expect(sidebar()!.querySelector('a[href="/settings"]')).not.toBeNull();
+    const root = await foot(place);
+    expect(root.querySelector('a[href="/settings"]')).not.toBeNull();
+    // Held: it is there, unseen.
+    expect(donates(root)).toHaveLength(1);
     expect(donates().filter(shown)).toEqual([]);
   });
 
-  // The screen that reports the failed read ends on the same line, and a reader of the role mounted
-  // there would ask again: the shell would come back round a screen that still says it failed.
+  // A reader of the role mounted on the screen that reports the failed read would ask again: the
+  // shell would come back round a screen that still says it failed. Counted before the sheet opens.
   it.each(PLACES)(
-    '%s shows none after a failed read, and asks for it no more',
+    '%s shows none after a failed read, and the screen asks for it no more',
     async (_, place) => {
       meFails = true;
       arrange(place);
@@ -443,6 +452,7 @@ describe('while the role is unknown', () => {
       await screen.findByText(uk.boundary.failed.lead);
       await act(async () => void (await new Promise((done) => setTimeout(done, 50))));
       expect(fetched.filter((url) => url.endsWith('/me'))).toHaveLength(1);
+      await foot(place);
       expect(donates().filter(shown)).toEqual([]);
     },
   );
@@ -451,6 +461,7 @@ describe('while the role is unknown', () => {
     arrange(place);
     // The app's own client: the sign-out forgets the account there.
     await open('/settings', queryClient as QueryClient);
+    await foot(place);
     expect(donates().filter(shown)).toHaveLength(1);
     await act(async () => void (await session.signOut()));
     await waitFor(() => expect(donates().filter(shown)).toEqual([]));
@@ -466,7 +477,7 @@ describe('the super-admin’s shell', () => {
       await open(path);
       if (place === 'below') {
         await lineIn(main());
-        expect(document.querySelector('nav[aria-label="Навігація"]')).not.toBeNull();
+        expect((await openSheet()).querySelector('a[href="/settings"]')).not.toBeNull();
       } else {
         await waitFor(() =>
           expect(sidebar()!.querySelector('a[href="/admin/users"]')).not.toBeNull(),

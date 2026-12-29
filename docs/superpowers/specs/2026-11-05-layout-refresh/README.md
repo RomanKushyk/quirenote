@@ -102,5 +102,6 @@ Wave 26 is on the same page, above wave 25, and wave 27 above both. Wave 28 is o
 | 50 | Supporting the project: a quiet link to the owner's monobank jar after Settings in the panel and the rail and at each screen's end below md, a section on /about that says it buys nothing, and the same in the terms | [donate.md](donate.md) | [the control, 1280 and 360](renders/w50f1.jpeg) |
 | 51 | The passkey offer is made once in a browser: «Більше не питати» goes, and a muted line under «Не зараз» says a passkey can be created later in the profile | [signed-out.md](signed-out.md#wave-51-the-passkey-offer-is-made-once-and-its-box-goes) | [the offer, 1280](renders/w51f1.jpeg) |
 | 52 | Deleting a passkey on /profile: «Видалити…» on each card, a confirmation that shows the passkey's own card and warns on the last one, a fresh sign-in past five minutes, a failure said in the dialog and a toast at the end | [rail-and-account-foot.md](rail-and-account-foot.md#wave-52-deleting-a-passkey-on-profile), [the email](../2026-11-07-email/README.md#passkey-removed--passkey-removed) | [the card, 1280](renders/w52f1.jpeg) |
+| 53 | Below md the support link is the panel's row under Settings in the «Ще» sheet, and no longer at each screen's end | [donate.md](donate.md#wave-53-the-row-in-the-ще-sheet) | [the sheet, 360](renders/w53f1.jpeg) |
 
 Each file shows all of its wave's frames.

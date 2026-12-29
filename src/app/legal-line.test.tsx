@@ -447,8 +447,8 @@ describe('the shell below md, «Ще» closed', () => {
     expect(found[0].nextElementSibling?.querySelector('[role="status"]')).not.toBeNull();
   });
 
-  // Its placeholder holds the line, and the support link over it (donate.md), unseen, so the rows do
-  // not move when the view lands, at a width where the line takes two rows either.
+  // Its placeholder holds the line, unseen, so the rows do not move when the view lands, at a width
+  // where the line takes two rows either.
   it('/balances’ placeholder holds the line’s room between the chart and the rows', async () => {
     breakpoint.desktop = false;
     await open('/balances');

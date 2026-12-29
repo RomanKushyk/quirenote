@@ -280,7 +280,7 @@ function PortfolioNav({ sheet = false }: { sheet?: boolean }) {
       {/* A caption says a group begins; this says the one above it ENDED, which a
           gap cannot. A border and never an SVG — see `Mark`. Below md, in the «Ще» sheet, the
           rows stand on a 44 pitch with neither (mobile-bar-and-sheet.md § Signed, the user's
-          frame), or the sheet outgrows 360 × 740. */}
+          frame), so the sheet stays short. */}
       <div className="mx-3 my-2 border-t border-hairline max-md:hidden" />
 
       <NavGroup groupKey="analytics" label={t.nav.groupAnalytics}>
@@ -358,7 +358,7 @@ function SidebarPanel({ variant }: { variant: 'panel' | 'sheet' }) {
         <KnobTrack>
           {nav}
           {/* 5 under the last row: the segments' `TAP_44` reach, 10 past a 24 segment 5 inside its
-              well, and the row drawn 44 with none, so the sheet fits 360 × 740 whole. */}
+              well, and the row drawn 44 with none. */}
           <PanelFoot className={nav === null ? '' : 'mt-[5px]'} held={held} />
         </KnobTrack>
       </Scroller>
@@ -381,7 +381,7 @@ function SidebarPanel({ variant }: { variant: 'panel' | 'sheet' }) {
       <Scroller>{nav}</Scroller>
 
       {/* ── band 3 — the foot, pinned ─────────────────────────────────── */}
-      <PanelFoot className="mt-[14px] px-1" held={held} panel />
+      <PanelFoot className="mt-[14px] px-1" held={held} />
     </KnobTrack>
   );
 }
@@ -391,15 +391,7 @@ function SidebarPanel({ variant }: { variant: 'panel' | 'sheet' }) {
  * (rail-and-account-foot.md § Signed, A2). In the panel `px-1` is `Scroller`'s focus-ring
  * allowance, so the foot's glyphs stand under the nav's; in the sheet it is inside the Scroller.
  */
-function PanelFoot({
-  className,
-  held,
-  panel = false,
-}: {
-  className: string;
-  held: boolean;
-  panel?: boolean;
-}) {
+function PanelFoot({ className, held }: { className: string; held: boolean }) {
   const t = useT();
   // A GLANCE AND A PREFERENCE SIDE BY SIDE, the one place the foot's two tracks
   // differ: `setCurrency` writes the session value only, so reading one KPI in `$` is
@@ -474,9 +466,9 @@ function PanelFoot({
       </PanelLink>
 
       {/* A user's one way to support the project, in Settings' recipe and held as the tracks are
-            (donate.md). It is no route, so it never takes the knob, and the «Ще» sheet has no room
-            for it at 360 × 740: below md it stands at each screen's end. */}
-      {panel && !admin && (
+            (donate.md). It is no route, so it never takes the knob. In the sheet too, which
+            scrolls at 360 × 740 for it (§ Wave 53). */}
+      {!admin && (
         <JarLink className={`${ROW({ isActive: false })} ${held ? 'invisible' : ''}`}>
           <NavItem Icon={Heart} label={t.nav.donate} isActive={false} external />
         </JarLink>
