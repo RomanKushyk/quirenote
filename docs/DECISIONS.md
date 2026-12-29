@@ -2952,8 +2952,8 @@ is read, explored and planned in plan mode, every plan item tied to a criterion 
 check, and the plan is approved before the first write for it — the board move, the branch —
 however small the diff. Inside an issue the session is the one writer: a Sonnet test writer drafts
 the failing tests from the criteria alone while the session writes nothing, the review and the
-checks of its claims only read, and the gates, the review and the browser check start together on
-the committed change. Delete, never archive; a figure lives in a test or not at
+checks of its claims only read, and the gates, started by the push, the review and the browser check
+run together on the committed change. Delete, never archive; a figure lives in a test or not at
 all; `CLAUDE.md` is rules.
 **Why.** A task list in two places disagrees with itself. An issue with no milestone has no place in
 that order, and the sort decays one triage at a time; an observation waits for its day, not its
@@ -2984,13 +2984,23 @@ holding, the way "too small to review" did.
 included; findings are fixed, or declined in the squash commit body with the reason. One round is
 the norm and three is the cap; a fourth means the branch is wrong, so a root-cause comment on the
 issue comes first. The gates are lint, typecheck, test, `format:check`, which skips Markdown on purpose,
-and `tsc --noEmit -p infra`, run together by `pnpm gates`, each read by its own exit code. A green
+and `tsc --noEmit -p infra`. THEY RUN ONCE PER TREE, ON GITHUB: `gates.yml` runs on a push to every
+branch but `dev` and `main`, and its green run on the branch's pushed tip is what a merge needs. So a
+branch is rebased on `dev` and pushed before its merge, and deleted after it. A deploy looks for that
+run and skips its own gates only for one that is `gates.yml`'s, from a push, in this repository,
+successful, on the deployed commit's exact tree, and begun the same UTC day; it links the run in its
+summary. The day is the lookup's: a deploy job re-run after midnight keeps the answer its run already
+had, on the same tree. Finding none, or unable to look, it calls `gates.yml` and waits. No job that
+assumes a role starts without one or the other: `scripts/gates-workflow.test.ts` runs each deploy's conditions over
+every outcome of its jobs. `pnpm gates` runs the same list on the PC, a test holding the two equal,
+each gate read by its own exit code. It is for local use, and for a change to the fund import, which
+`infra/src/fund-history.local.test.ts` compares with workbooks no runner has. A green local
 run is recorded only from a committed, clean tree, and an edit during such a run makes it red; it is
 reused under the same tree, ignored files (a whole ignored directory and any `.claude/` aside), Node,
 installed packages, gate environment, owner's workbooks and day. A dirty tree's run is never reused,
 and a second edit to a file it already changed goes unseen, so the session commits before it runs
-the gates. The gates read the live tree, so an edit undone before a run ends is not seen: nothing
-writes to the tree while they run, and the review beside them is read-only. Both typechecks
+the gates. A local run reads the live tree, so an edit undone before it ends is not seen: nothing
+writes to the tree while it runs. The review is read-only. Both typechecks
 keep their caches under `node_modules/.cache`; lint and Prettier keep none. A site that
 DISPATCHES on a transaction type answers for every type or it does not compile, and a suite iterates
 a `Record<TxType, …>` rather than a literal array; `unnamedType` returns its fallback rather than
@@ -3019,7 +3029,17 @@ one test sends such a request to keep the option live. `src/lib/writes.test.ts` 
 user API the same way, which applies the ops with core's schemas and merge patch, a request landing
 whole or not at all, so that a list the builders make is read back from the day or the export.
 **Why.** These documents carry figures, contracts and instructions no type checker reads, and a gate
-whose verdict moves with whether an agent happens to be running is not a gate. Bazel and Nx reuse a
+whose verdict moves with whether an agent happens to be running is not a gate. Fowler wants every
+commit verified in a reference environment, which is a runner and not a PC. Google's SRE book
+recommends "creating releases at the revision number (version) of the last continuous test build that
+successfully completed all tests", and re-runs them where the release differs from what was tested. A
+squash keeps its branch's tree only while `dev` has not moved since the rebase; when it has, the lookup
+misses and the gates run on the combination nobody tested. The record is GitHub's own list of runs,
+each carrying its commit's `tree_id`; a fork's pull request runs stand in that list under the same
+path, so the event and the repository are checked too. The day is read off `created_at`, because a
+re-run moves `run_started_at` and keeps the jobs it did not repeat. In a called workflow
+`github.workflow` is the caller's name, so the cancelling group holds it: the two deploys share a ref
+and must not cancel each other's gates. Bazel and Nx reuse a
 result only when every input hashes the same: untracked and ignored files are inputs because census
 tests walk the directories and Vite loads `.env*` into the suite, the owner's workbooks because a
 local suite reads them, and the day because tests read the clock. ESLint's cache key leaves out the
@@ -3042,15 +3062,24 @@ for the main thread, whose single Vite server serves every worker. The suite's c
 its files, so more machines shorten it and a few faster files do not. Vitest sorts the files by a
 hash of their path and cuts that list into consecutive ranges, so each file is in exactly one shard
 and only a shard missing from the workflow can drop one. GitHub skips a job when one it needs
-fails, "unless the jobs use a conditional expression that causes the job to continue", and by default
-cancels the rest of a matrix at the first failure, hiding what the other shards would report. React deprecated
+fails or is skipped, "unless the jobs use a conditional expression that causes the job to continue",
+and a skip reaches "all jobs in the dependency chain from the point of failure or skip onwards": the
+jobs after a skipped gate, `migrate` and `verify` among them, each name what lets them start. By default
+it cancels the rest of a matrix at the first failure, hiding what the other shards would report. React deprecated
 `react-test-renderer` and points to `@testing-library/react`; TanStack Query's testing guide mounts
 a hook with `renderHook` inside a `QueryClientProvider`, and its suite, like usehooks-ts', runs
 Vitest on jsdom. Testing Library's `waitFor` recognises fake timers only through a `jest` global, so
 under Vitest's it polls on a clock nothing advances. Vitest's guide recommends Mock Service Worker and
 shows `onUnhandledRequest: 'error'`, which halts a request no handler names; the test that sends one
 fails under a version that renames the option, where the request would otherwise go through.
-**Rejected.** Exempting a one-line docs branch: "too small to review" drifts to the size of whatever
+**Rejected.** The Actions cache as the record of a green run: `dev` cannot read a feature branch's. · An
+uploaded artifact: a fork's run can put any name in the list, and the run has to be read anyway. · A
+commit status: it belongs to a SHA, and the squash has a new one. · An attestation or a git ref: each
+needs a write permission on every branch push. · `fkirc/skip-duplicate-actions`: it compares runs of its
+own workflow alone and does not check what triggered them. · A merge queue: it needs an organization's
+repository. · A required status check on `dev`: it refuses a squash made locally, whose SHA has no checks
+yet. · Retrying the suite: it hides the flaky test it passes. · A dependency cache: the install is
+short, and a cache written by a job that runs dependency code can reach a deploy. · Exempting a one-line docs branch: "too small to review" drifts to the size of whatever
 the author is holding. · `vitest related` or `--changed` as a gate: they follow imports, and much
 of the suite reads files as text. · Sharding the suite on one machine: it steps around the worker
 cap, which a runner per shard keeps. · A merged report over the shards: nothing here reads one, and
@@ -3131,13 +3160,15 @@ zip's root, sets the cache rules and the security headers, and the workflow's la
 headers of three pages back from the live host against that file, reaching dev through the
 `dev` environment's `DEV_BASIC_AUTH` secret. THE OIDC TOKEN IS GRANTED TO JOBS THAT RUN NO
 DEPENDENCY CODE: every workflow is read-only at the top level, and `id-token: write` sits on the
-jobs that assume a role. Both deploy workflows lint and build in a `build` job with no token, which
+jobs that assume a role. Both deploy workflows build in a `build` job with no token, which
 uploads what the deploy needs as an artifact kept one day, and deploy from a job
 that checks out, downloads, assumes the role and runs no dependency code; the
-frontend's header read-back is a job of its own, holding no token either. THE SUITE RUNS BESIDE
-`build`, IN A `test` JOB OF FOUR SHARDS, a runner each and no token, and every job of
-those two that assumes a role needs it, directly or through `deploy`, with no `if:` that runs past a
-red shard, so the gate is the whole suite. The split denies the token,
+frontend's header read-back is a job of its own, holding no token either. EVERY JOB THAT INSTALLS
+DEPENDENCIES HOLDS `contents: read` ALONE, with no environment and no secret, so the read-back, which
+holds dev's basic-auth pair, installs nothing: its script imports `node:` alone and reads the header
+file by its one documented shape, refusing any other. THE GATES RUN BESIDE `build`, only when no green
+run of the same tree is found (*Review, gates, tests*), and every job of those two that assumes a role
+waits for that proof or for them. The split denies the token,
 not the payload: a compromised build step still ships its bundle. HSTS is a year with
 `includeSubDomains` and no `preload`; the Permissions-Policy is OWASP's list with both publickey
 features and `clipboard-write` at `(self)`, the last for the profile's copy, which Chromium refuses

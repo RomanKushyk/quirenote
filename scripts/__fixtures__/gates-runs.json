@@ -1,0 +1,45 @@
+{
+  "total_count": 2,
+  "workflow_runs": [
+    {
+      "conclusion": "success",
+      "created_at": "2026-12-29T19:25:54Z",
+      "event": "push",
+      "head_branch": "infra/gates-once-per-tree",
+      "head_commit": {
+        "id": "16ef909b3689f50c8a244ce9ec942a77a9da3bf5",
+        "tree_id": "4869b5bec8254473732dadf43d89251bd5869c99"
+      },
+      "head_repository": { "full_name": "RomanKushyk/quirenote" },
+      "head_sha": "16ef909b3689f50c8a244ce9ec942a77a9da3bf5",
+      "html_url": "https://github.com/RomanKushyk/quirenote/actions/runs/52596193615",
+      "id": 52596193615,
+      "name": "Gates",
+      "path": ".github/workflows/gates.yml",
+      "repository": { "full_name": "RomanKushyk/quirenote" },
+      "run_attempt": 1,
+      "run_started_at": "2026-12-29T19:25:54Z",
+      "status": "completed"
+    },
+    {
+      "conclusion": "cancelled",
+      "created_at": "2026-12-29T19:24:01Z",
+      "event": "push",
+      "head_branch": "infra/gates-once-per-tree",
+      "head_commit": {
+        "id": "e242c9a82ed479770f4c2ec7b6e140f658393cba",
+        "tree_id": "1aa0c5f219192a4e9a95aa4a65007f580ce08be9"
+      },
+      "head_repository": { "full_name": "RomanKushyk/quirenote" },
+      "head_sha": "e242c9a82ed479770f4c2ec7b6e140f658393cba",
+      "html_url": "https://github.com/RomanKushyk/quirenote/actions/runs/52595856662",
+      "id": 52595856662,
+      "name": "Gates",
+      "path": ".github/workflows/gates.yml",
+      "repository": { "full_name": "RomanKushyk/quirenote" },
+      "run_attempt": 1,
+      "run_started_at": "2026-12-29T19:24:01Z",
+      "status": "completed"
+    }
+  ]
+}

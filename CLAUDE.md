@@ -4,20 +4,20 @@ Single-user tracker for Ukrainian government bonds (ОВДП) and Inzhur funds. 
 
 ## Commands
 - `pnpm dev` — port and `strictPort` live in `vite.config.ts`, nowhere else. It refuses to boot on a conflict instead of drifting: check what holds the port, attach if it is this app, else `pnpm dev --port N`. The owner usually has one running.
-- Gates, all before any merge: `pnpm gates` — lint, typecheck, test, `format:check` and `tsc --noEmit -p infra`, at once, each by its own exit code; a green run is reused only for the same clean tree, inputs and day.
-- The infra typecheck is in it because the root typecheck does not cover `infra/`, and the two configs disagree on purpose — a DOM type in the package passes one and fails the other.
+- Gates, all before any merge: lint, typecheck, test, `format:check` and `tsc --noEmit -p infra`. The `Gates` workflow runs them on every branch push, and its green run on the pushed tip is the gate; a deploy of the same tree the same UTC day takes that run and skips its own. `pnpm gates` runs the same list on the PC, for local use, and before the merge of a change to the fund import, whose workbooks only the PC has.
+- The infra typecheck is in the list because the root typecheck does not cover `infra/`, and the two configs disagree on purpose — a DOM type in the package passes one and fails the other.
 - From PowerShell, Git's `usr\bin` must be on PATH: the infra tests run workflow steps in Git's bash with the caller's PATH, and their stubs call `cp`. Without it a step exits 127, a red that is the shell's, not the code's; Git Bash always has it.
 
 ## Workflow
 1. Triage is its own run, the `triage-issue` skill, when the owner asks for it. Cards waiting in `Triage` block no work; nothing is coded against an untriaged issue, because only a `Ready` one is picked.
 2. Pick a `Ready` issue with no open blocker — from the lowest open version milestone, or an `observation` once the date in its title has come, whatever its milestone, and never before; the topmost such card on the board is the pick. Read it, explore and plan in plan mode; the plan's approval is the gate, and the move to `In progress` — that column must be empty before, or hold that issue as a resume — is the first write after it. One issue at a time. A multi-part ask that will not fit one issue goes through the `plan-epic` skill first and lands as an epic with `Ready` sub-issues to pick from.
 3. Branch `<type>/<kebab-title>` from `dev`. Always a branch, however small the diff; `dependabot/…` is the one naming exception.
-4. Failing test first, then the change, committed; then the gates, the review and the browser check start together.
+4. Failing test first, then the change, committed; then the push, which starts the gates, and with it the review and the browser check.
 5. `/code-review` on the branch diff. One round is the norm. A second or third only when a fix changed behaviour in `packages/core/**`, `src/lib/repository.ts`, `infra/**` or `.github/workflows/**`, or the review found a defect class. Three is the cap; a fourth wanted means the branch is wrong — write a root-cause comment on the issue, then split or redesign.
-6. Squash-merge into `dev` with `Closes #N` in the body; push `dev`. The `work-issue` skill is this list as a procedure.
+6. Rebase on `origin/dev`, push, and wait for green `Gates` on that tip; squash-merge into `dev` with `Closes #N` in the body; push `dev`; delete the branch, on `origin` too. The `work-issue` skill is this list as a procedure.
 
 ## Definition of Done
-Every acceptance criterion ticked · a behaviour change has a test, a bug fix started from a failing one · gates green · UI verified in the browser at desktop and 360 · `navigation-map.md` updated if a route's expected values changed · a changed decision rewritten in `docs/DECISIONS.md` in the same branch · reviewed within the cap · squash-merged with `Closes #N`, `dev` pushed.
+Every acceptance criterion ticked · a behaviour change has a test, a bug fix started from a failing one · `Gates` green on the merged tip · UI verified in the browser at desktop and 360 · `navigation-map.md` updated if a route's expected values changed · a changed decision rewritten in `docs/DECISIONS.md` in the same branch · reviewed within the cap · squash-merged with `Closes #N`, `dev` pushed.
 
 ## Git
 - `dev` integrates and deploys to dev.quirenote.com. `main` is production (quirenote.com) and moves only by fast-forward from `dev` when a version is cut. Never branch from `main`; never push to it directly.

@@ -1,92 +1,75 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseDocument } from 'yaml';
+
+import { GATES } from '../scripts/gates.ts';
 import { REPO } from './repo-root';
 
-// The suite runs as four shards in a job of its own, and every job that assumes a role waits on
-// that job: a shard that fails, or never ran, must stop the deploy.
+// The suite runs as four shards in the `test` job of `gates.yml`, which a branch push runs and both
+// deploys call, and nowhere else: its command is `pnpm gates`' own with the shard suffix added.
+// What lets a deploy start, with the shards or without them, is `gates-workflow.test.ts`'s.
 
-type Step = { run?: string };
+type Step = { run?: string; if?: unknown; 'continue-on-error'?: unknown };
 type Job = {
-  needs?: string | string[];
-  if?: string;
-  'continue-on-error'?: boolean;
+  if?: unknown;
+  'continue-on-error'?: unknown;
   strategy?: unknown;
-  permissions?: Record<string, string>;
-  environment?: unknown;
   steps?: Step[];
 };
-type Workflow = { permissions?: Record<string, string>; jobs: Record<string, Job> };
-
-// The jobs holding `id-token: write`: a new one has to be added here, so it is checked too.
-const WORKFLOWS = [
-  ['deploy-frontend.yml', ['deploy']],
-  ['deploy-backend.yml', ['deploy', 'migrate']],
-] as const;
+type Workflow = { jobs: Record<string, Job> };
 
 const STRATEGY = { 'fail-fast': false, matrix: { shardIndex: [1, 2, 3, 4], shardTotal: [4] } };
-const SHARD = { run: 'pnpm test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}' };
+const SUFFIX = ' --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}';
 
+const DIR = join(REPO, '.github/workflows');
+
+// Read inside each `it`, so a workflow with no `test` job fails its cases and not the collection.
 const workflow = (file: string) =>
-  parseDocument(readFileSync(join(REPO, '.github/workflows', file), 'utf8')).toJS() as Workflow;
+  parseDocument(readFileSync(join(DIR, file), 'utf8')).toJS() as Workflow;
+const workflows = () =>
+  readdirSync(DIR)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .sort()
+    .map((file): [string, Workflow] => [file, workflow(file)]);
 
-// Inside the `it`, so a workflow with no `test` job fails its cases and not the collection.
-const shards = (wf: Workflow) => {
-  const job = wf.jobs.test;
-  if (!job) throw new Error('the workflow has no `test` job');
+const shards = () => {
+  const job = workflow('gates.yml').jobs.test;
+  if (!job) throw new Error('gates.yml has no `test` job');
   return job;
 };
 
-/** A job's own block replaces the workflow's. */
-const permissionsOf = (wf: Workflow, job: Job) => job.permissions ?? wf.permissions ?? {};
+/** The `test` gate of `pnpm gates`, sharded. */
+const shardStep = (): Step => {
+  const gate = GATES.find((g) => g.name === 'test');
+  if (!gate) throw new Error('`pnpm gates` has no `test` gate');
+  return { run: gate.command + SUFFIX };
+};
 
 const runsSuite = (step: Step) => /\b(pnpm\s+(run\s+)?test|vitest)\b/.test(step.run ?? '');
 
-/** A job keeps a failure of what it needs from starting it, unless it asks to run past one. */
-const holdsBack = (job: Job) => !/\b(always|failure|cancelled|success)\s*\(/i.test(job.if ?? '');
-
-const gatedOnShards = (wf: Workflow, id: string): boolean => {
-  const job = wf.jobs[id];
-  if (!job || !holdsBack(job) || job['continue-on-error']) return false;
-  return id === 'test' || [job.needs ?? []].flat().some((need) => gatedOnShards(wf, need));
-};
-
-describe.each(WORKFLOWS)('%s', (file, roles) => {
-  const wf = workflow(file);
+describe('the suite', () => {
+  // The step is compared whole, so a path, a filter, an `if` or a `continue-on-error` fails it.
+  it('runs in exactly one step in every workflow: the shard command of the `test` gate, alone', () => {
+    const steps = workflows().flatMap(([file, wf]) =>
+      Object.entries(wf.jobs).flatMap(([id, job]) =>
+        (job.steps ?? []).filter(runsSuite).map((step) => [file, id, step]),
+      ),
+    );
+    expect(steps).toEqual([['gates.yml', 'test', shardStep()]]);
+  });
 
   // `fail-fast` off, so one red shard does not hide what the others found.
-  it('runs the suite as a matrix of four shards, each index once', () => {
-    expect(shards(wf).strategy).toEqual(STRATEGY);
+  it('runs as a matrix of four shards, each index once', () => {
+    expect(shards().strategy).toEqual(STRATEGY);
   });
 
-  // The step is compared whole, so a path, a filter, an `if` or a `continue-on-error` fails it.
-  it('runs the suite in exactly one step, the shard command alone', () => {
-    const steps = Object.entries(wf.jobs).flatMap(([id, job]) =>
-      (job.steps ?? []).filter(runsSuite).map((step) => [id, step]),
-    );
-    expect(steps).toEqual([['test', SHARD]]);
-  });
-
-  it('holds contents: read alone, with no id-token and no environment', () => {
-    expect(permissionsOf(wf, shards(wf))).toEqual({ contents: 'read' });
-    expect(shards(wf).environment).toBeUndefined();
-  });
-
-  it('has no `if` and no `continue-on-error`, so a red shard stays red', () => {
-    expect(shards(wf).if).toBeUndefined();
-    expect(shards(wf)['continue-on-error']).toBeUndefined();
-  });
-
-  it('holds the OIDC token in the jobs expected and in no other', () => {
-    const holders = Object.entries(wf.jobs)
-      .filter(([, job]) => permissionsOf(wf, job)['id-token'] === 'write')
-      .map(([id]) => id);
-    expect(holders).toEqual(roles);
-  });
-
-  it.each(roles)('%s cannot start unless every shard succeeded', (id) => {
-    expect([id, gatedOnShards(wf, id)]).toEqual([id, true]);
+  it('has no `if` and no `continue-on-error`, on the job or a step, so a red shard stays red', () => {
+    const job = shards();
+    expect([job.if, job['continue-on-error']]).toEqual([undefined, undefined]);
+    for (const step of job.steps ?? []) {
+      expect([step.if, step['continue-on-error']]).toEqual([undefined, undefined]);
+    }
   });
 });
 

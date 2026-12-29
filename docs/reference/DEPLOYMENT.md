@@ -169,8 +169,9 @@ cached copy keeps pointing at a hashed chunk the next deploy removed, a blank pa
 redeploys.
 
 **Every deploy reads the headers back.** The workflow's last job, `verify`, runs `scripts/check-headers.ts`
-against the host its branch serves — a job of its own, holding no OIDC token, because the script
-runs node on a dependency and the deploying job runs none. It fetches `/`, `/sign-in` and `/auth/callback`, derives what
+against the host its branch serves — a job of its own, since the deploying job, which holds the OIDC
+token, runs no node. It holds dev's basic-auth secret, so it installs nothing: the script imports
+`node:` alone and refuses a `customHttp.yml` that leaves the one shape it reads. It fetches `/`, `/sign-in` and `/auth/callback`, derives what
 each must carry from the file itself, and fails on a missing, wrong or forbidden header. It also
 reads each page's scripts against the policy: any external script, an inline script the policy's
 `'sha256-…'` sources do not admit, or a hash no script carries fails the deploy, so a stale hash and
@@ -216,7 +217,7 @@ policy is edited. **Never `environment:*`**: GitHub creates an environment a wor
 with no protection rules, and the wildcard would trust it. One role per environment means a job in
 `dev` cannot deploy the production branch. Any step of a job holding `id-token: write` can mint the
 token, which is why the grant sits on the deploying job alone and that job runs no dependency code:
-the install, the suite and the build run in jobs before it, with no token, and the build hands it an
+the install, the gates and the build run in other jobs, with no token, and the build hands it an
 artifact.
 Inline permission policy, **named `quirenote-frontend-deploy-<env>Policy`**, with `<branch>` again
 `dev` or `main`:

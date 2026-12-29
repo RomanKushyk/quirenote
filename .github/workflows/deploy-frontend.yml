@@ -23,13 +23,49 @@ concurrency:
   cancel-in-progress: true
 
 # READ-ONLY HERE. `id-token: write` sits on `deploy` alone, which runs no dependency code: any step
-# of a job holding the grant can mint the token from the runner's environment, and the install,
-# the suite, the lint and the build all run dependency code — so they run in `build` and `test`,
-# which hold no token, and `build` hands `deploy` the zip as an artifact kept one day. [*Deployment*]
+# of a job holding the grant can mint the token from the runner's environment, and the install, the
+# gates and the build all run dependency code — so they run in `build` and `gates`, which hold no
+# token, and `build` hands `deploy` the zip as an artifact kept one day. [*Deployment*]
 permissions:
   contents: read
 
 jobs:
+  # THE GATES ARE NOT RUN TWICE ON ONE TREE: this looks for a green run of `gates.yml` on the tree
+  # being deployed, begun the same UTC day, and links it in the summary. A lookup that finds nothing or
+  # cannot look answers an empty `run`, and `gates` runs. [*Review, gates, tests*]
+  proof:
+    name: Look for a green gates run of this tree
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.lookup.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26 # must match local Node
+
+      - id: lookup
+        run: node scripts/gates-proof.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+  gates:
+    needs: proof
+    if: needs.proof.outputs.run == ''
+    # Stated, since a call that names none hands over the repository's default token.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gates.yml
+
+  # Beside the gates, not after them: `deploy` waits for both.
   build:
     runs-on: ubuntu-latest
     steps:
@@ -44,10 +80,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # Everything in this job runs with no AWS credential in reach, so a failing check cannot deploy.
-      - run: pnpm lint
-      - run: pnpm format:check
-      - run: pnpm build # already runs tsc --noEmit
+      - run: pnpm build
 
       # Appended to dist/ on every branch but production: dev is behind Amplify's branch basic
       # auth and production carries none, so the page must be ABSENT from it, not unlinked.
@@ -70,32 +103,6 @@ jobs:
           path: dist.zip
           retention-days: 1
           if-no-files-found: error
-
-  # THE WHOLE SUITE, a quarter to a runner, and `deploy` needs all four. The command names no path
-  # and no filter; `src/suite-shards.test.ts` holds that and the matrix. [*Review, gates, tests*]
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false # a red shard must not hide what the others found
-      matrix:
-        shardIndex: [1, 2, 3, 4]
-        shardTotal: [4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26 # must match local Node
-
-      - name: Enable pnpm via corepack
-        run: corepack enable # honors packageManager: pnpm@11.10.0
-
-      # THE SUITE REACHES infra/src, so its dependencies are this job's too: several test files
-      # import the migration runner, which imports `pg`. One install covers it because infra/ is a
-      # workspace member — `suite-needs-infra-deps.test.ts` holds that.
-      - run: pnpm install --frozen-lockfile
-
-      - run: pnpm test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
 
   # THE SERVER GOES FIRST: a failed or stale backend fails here with the site unchanged
   # [*Deployment*]. Reads runs and history alone: no OIDC grant, no environment.
@@ -125,7 +132,17 @@ jobs:
           GH_REPO: ${{ github.repository }}
 
   deploy:
-    needs: [build, test, backend]
+    needs: [proof, gates, build, backend]
+    # SKIPPED GATES WOULD SKIP THIS TOO, so the condition lists what lets it start: every need green,
+    # or the gates skipped with a proof in hand. Never `always()`, which would pass a red gate.
+    # `scripts/gates-workflow.test.ts` runs it over every outcome.
+    if: >-
+      !cancelled() &&
+      needs.proof.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.backend.result == 'success' &&
+      (needs.gates.result == 'success' ||
+      (needs.gates.result == 'skipped' && needs.proof.outputs.run != ''))
     runs-on: ubuntu-latest
     # THE ONE GRANT OF THE TOKEN, and the job runs no dependency code: it checks out the deploy
     # script, downloads what `build` made, and deploys. `contents: read` is restated because a
@@ -157,10 +174,12 @@ jobs:
           AMPLIFY_BRANCH: ${{ github.ref_name }}
 
   # The headers live in public/customHttp.yml; this reads the live site back against it. A job of
-  # its own because the check runs node on a dependency, which `deploy` must not: it takes the
-  # environment for dev's secret and no token.
+  # its own because `deploy`, which holds the token, runs no node: it takes the environment for dev's
+  # secret, so it installs nothing and the script imports `node:` alone.
   verify:
     needs: deploy
+    # A skip reaches the whole chain below it, so the gates' would stop this after a green deploy.
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
     environment:
       name: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
@@ -170,11 +189,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26 # must match local Node
-
-      - name: Enable pnpm via corepack
-        run: corepack enable # honors packageManager: pnpm@11.10.0
-
-      - run: pnpm install --frozen-lockfile
 
       # Dev's basic-auth pair is a secret: GetBranch answers a transformed password that dev refuses.
       - name: Check the deployed security headers

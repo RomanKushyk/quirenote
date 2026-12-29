@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseDocument } from 'yaml';
 
 // Reads a deployed site's headers back against public/customHttp.yml, the file Amplify applies,
-// so the check holds no second list (*Deployment*).
+// so the check holds no second list (*Deployment*). The job holds dev's secret and installs nothing,
+// so this imports `node:` alone.
 const HERE = fileURLToPath(import.meta.url);
 const SOURCE = resolve(dirname(HERE), '../public/customHttp.yml');
 
@@ -18,13 +18,35 @@ export const CSP_KEYS = ['content-security-policy', 'content-security-policy-rep
 
 type Entry = { pattern: string; headers: { key: string; value: string }[] };
 
+// The one shape AWS documents, each value quoted and whole on its line. Neither quoting may hold an
+// escape, so the text between the quotes is the value.
+const QUOTED = `(?:'[^'\n]*'|"[^"\\\\\n]*")`;
+const HEADER = `      - key: ${QUOTED}\n        value: ${QUOTED}\n`;
+const FILE = new RegExp(
+  `^customHeaders:\n(?:  - pattern: ${QUOTED}\n    headers:\n(?:${HEADER})+)+$`,
+);
+
+/** The file's entries, read without a YAML parser. A file with any line outside that shape is refused
+ *  whole, since a line passed over is a header nobody checks. */
+export function parseHeaders(source: string): Entry[] {
+  const lines = source.split(/\r?\n/).filter((line) => !/^\s*(#.*)?$/.test(line));
+  const text = lines.map((line) => `${line}\n`).join('');
+  if (!FILE.test(text)) throw new Error('customHttp.yml is not in the one shape this reads');
+  const entries: Entry[] = [];
+  for (const [, name, , value] of text.matchAll(/(pattern|key|value): (['"])(.*)\2\n/g)) {
+    if (name === 'pattern') entries.push({ pattern: value, headers: [] });
+    else if (name === 'key') entries.at(-1)!.headers.push({ key: value, value: '' });
+    else entries.at(-1)!.headers.at(-1)!.value = value;
+  }
+  return entries;
+}
+
 /** The headers `path` must carry: every `**` or exact entry, in file order, a later one winning.
  *  `/` is served as `/index.html` and takes its entry, as measured on the live host. Any other
  *  pattern names no probed path, unless it is a glob this cannot evaluate. */
 export function expected(source: string, path: string): Record<string, string> {
-  const { customHeaders } = parseDocument(source).toJS() as { customHeaders: Entry[] };
   const out: Record<string, string> = {};
-  for (const { pattern, headers } of customHeaders) {
+  for (const { pattern, headers } of parseHeaders(source)) {
     if (pattern !== '**' && pattern !== path && !(path === '/' && pattern === '/index.html')) {
       // A literal is another page's, and so is a glob whose literal prefix the path lacks; any
       // other glob might be this one's, so refuse to guess.

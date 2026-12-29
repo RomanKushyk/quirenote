@@ -11,6 +11,7 @@ import {
   hashMismatches,
   inlineScriptHashes,
   mismatches,
+  parseHeaders,
   parsePolicy,
   scriptMismatches,
 } from './check-headers.ts';
@@ -26,6 +27,38 @@ const yaml = (entries: { pattern: string; headers: [string, string][] }[]) =>
         e.headers.map(([k, v]) => `      - key: '${k}'\n        value: '${v}'\n`).join(''),
     )
     .join('');
+
+// The deploy's job installs nothing, so the script reads the file by line; the reading is held to a
+// YAML parse of the real file, and a line it does not know stops it rather than being passed over.
+describe('the file Amplify reads, read without a YAML parser', () => {
+  it('is what a YAML parse of it gives', () => {
+    const { customHeaders } = parseDocument(SOURCE).toJS() as { customHeaders: unknown[] };
+    expect(customHeaders.length).toBeGreaterThan(0);
+    expect(parseHeaders(SOURCE)).toEqual(customHeaders);
+    expect(parseHeaders(SOURCE.replace(/\r?\n/g, '\r\n'))).toEqual(customHeaders);
+  });
+
+  const HEAD = "customHeaders:\n  - pattern: '**'\n    headers:\n";
+  const PAIR = "      - key: 'X-A'\n        value: 'a'\n";
+
+  it.each([
+    ['an unquoted value', `${HEAD}      - key: 'X-A'\n        value: a\n`],
+    ['a comment after a value', `${HEAD}      - key: 'X-A'\n        value: 'a' # why\n`],
+    ['an escaped quote', `${HEAD}      - key: 'X-A'\n        value: 'it''s'\n`],
+    ['a backslash escape', `${HEAD}      - key: 'X-A'\n        value: "a\\tb"\n`],
+    ['a folded value', `${HEAD}      - key: 'X-A'\n        value: >-\n          a\n`],
+    ['a key with no value', `${HEAD}      - key: 'X-A'\n${PAIR}`],
+    ['a key with no value at the end', `${HEAD}${PAIR}      - key: 'X-B'\n`],
+    ['a value with no key', `${HEAD}        value: 'a'\n`],
+    ['a header under no pattern', `customHeaders:\n${PAIR}`],
+    ['a pattern with no headers list', `customHeaders:\n  - pattern: '**'\n${PAIR}`],
+    ['another key', `${HEAD}${PAIR}    status: '200'\n`],
+    ['a file with no headers', 'customHeaders:\n'],
+    ['an empty file', ''],
+  ])('refuses %s', (_what, source) => {
+    expect(() => parseHeaders(source)).toThrow(/customHttp\.yml/);
+  });
+});
 
 describe('the expected headers come from the file Amplify reads', () => {
   it('applies `**` and the exact path in file order, a later entry winning', () => {

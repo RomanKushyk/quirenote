@@ -5,15 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { parseDocument } from 'yaml';
 import { REPO } from './repo-root';
 
-// BOTH WORKFLOWS RUN THE WHOLE SUITE, so both need what the whole suite imports.
+// THE GATES WORKFLOW RUNS THE WHOLE SUITE, so it needs what the whole suite imports.
 //
 // `vitest-scope.test.ts` guards that the runner still REACHES `infra/src`. This guards
 // the other half, which is the half that broke: that a workflow running the suite can
 // RUN what it reaches. Three test files import `infra/src/migrate.ts`, which imports
-// `infra/src/dsql.ts`, which imports `@aws-sdk/dsql-signer` and `pg`. `deploy-frontend.yml`
-// installed neither from the day the migration runner landed, and failed every run for five
-// hours without anyone noticing, because a red deploy on `dev` is in nobody's path. v1.11.0
-// shipped its backend and not its SPA.
+// `infra/src/dsql.ts`, which imports `@aws-sdk/dsql-signer` and `pg`.
 //
 // ONE INSTALL COVERS IT NOW, and that is exactly why the guard has to move with it: the
 // second installer this used to watch for — `npm ci` in `infra/` — is gone, and a step that
@@ -73,11 +70,8 @@ const workflow = (file: string) =>
     jobs: Record<string, { steps?: { name?: string; run?: string }[] }>;
   };
 
-// The `test` job of each: the suite runs where no OIDC token is granted (*Deployment*).
-const WORKFLOWS = [
-  ['deploy-frontend.yml', 'test'],
-  ['deploy-backend.yml', 'test'],
-] as const;
+// Its one place: a branch push runs it and both deploys call it (*Review, gates, tests*).
+const WORKFLOWS = [['gates.yml', 'test']] as const;
 
 describe('every workflow that runs the suite installs what the suite imports', () => {
   // An anchor: the import chain this exists for. If `infra/src` stops reaching the AWS

@@ -45,13 +45,16 @@ gh pr checkout <n>
 git fetch origin
 git rebase origin/dev
 pnpm install --frozen-lockfile
-pnpm gates && pnpm build
+pnpm build
+git push --force-with-lease         # starts `Gates` on the rebased tip
+gh run watch --exit-status "$(gh run list --workflow gates.yml --commit "$(git rev-parse HEAD)" --json databaseId --jq '.[0].databaseId')"
 # /code-review <n>                 <- the PR number, not the local branch; see below
 git checkout dev && git pull --ff-only          # <- NOT optional; see below
-git merge-base --is-ancestor dev @{-1}   || echo 'STOP: dev moved since the rebase — rebase again and re-run the gates'
+git merge-base --is-ancestor dev @{-1}   || echo 'STOP: dev moved since the rebase — rebase and push again, and wait for its gates'
 git merge --squash -               # `-` = the branch you were just on; see below
 git commit -F <message-file>       # subject + body, and `Closes #<n>` on its own line
 git push origin dev
+git push origin --delete "$(git rev-parse --abbrev-ref @{-1})"
 git branch -D @{-1}                # NOT `-`; see below
 pnpm install --frozen-lockfile
 ```
@@ -61,11 +64,12 @@ Steps that fail silently if skipped, not merely redundant:
 - `git fetch` + `git rebase origin/dev` — without it the gates run against a stale base; `pnpm-lock.yaml` is where that diverges.
 - The `pnpm install --frozen-lockfile` right after checkout — without it `node_modules` still holds the pre-bump tree and every gate passes green against the version being replaced.
 - `git merge-base --is-ancestor dev @{-1}` — without it, if `dev` moved while the gates ran, the squash silently becomes a three-way merge no gate has seen.
-- `pnpm build` in the gate line — it is not one of the repo gates; an `exports`/ESM shape change passes lint/typecheck/test/format and breaks only at build, after the merge.
+- `git push --force-with-lease` and the watch — the green `Gates` run on the pushed tip is the gate, and the deploy takes it as its proof. An empty run id means GitHub has not listed the run yet: ask again.
+- `pnpm build` before the push — it is not one of the repo gates; an `exports`/ESM shape change passes lint/typecheck/test/format and breaks only at build, after the merge.
 - The final `pnpm install --frozen-lockfile` — without it `node_modules` can still hold the branch's tree rather than `dev`'s lockfile, the same mismatch in the opposite direction.
 - `git branch -D @{-1}`, not `git branch -D -` — `git branch -D -` does not work; `@{-1}` is what `-` expands to elsewhere.
 
-`pnpm gates` includes `tsc --noEmit -p infra`, which the root typecheck does not cover, so a `pg` or `@aws-sdk/*` bump is typechecked too. The install above already covers those trees: they are workspace members.
+The gates include `tsc --noEmit -p infra`, which the root typecheck does not cover, so a `pg` or `@aws-sdk/*` bump is typechecked too. The install above already covers those trees: they are workspace members.
 
 ## Without a PR
 

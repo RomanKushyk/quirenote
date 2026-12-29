@@ -134,7 +134,7 @@ const backendWorkflow = parseDocument(
   readFileSync(join(REPO, '.github/workflows/deploy-backend.yml'), 'utf8'),
 ).toJS() as {
   on: { push: { paths: string[] } };
-  jobs: Record<string, { 'timeout-minutes'?: number }>;
+  jobs: Record<string, { uses?: string; 'timeout-minutes'?: number }>;
 };
 
 describe('backendRange', () => {
@@ -312,7 +312,12 @@ const waits = () => frontend.jobs.backend;
 describe('the frontend waits for its backend', () => {
   it('runs between build and deploy', () => {
     expect(waits().needs).toBe('build');
-    expect([frontend.jobs.deploy.needs].flat().sort()).toEqual(['backend', 'build', 'test']);
+    expect([frontend.jobs.deploy.needs].flat().sort()).toEqual([
+      'backend',
+      'build',
+      'gates',
+      'proof',
+    ]);
   });
 
   it('holds actions: read and contents: read alone, no environment and no secret', () => {
@@ -360,9 +365,18 @@ describe('the frontend waits for its backend', () => {
   // Pending time counts against no job's timeout, so a queued backend run can outlast their sum:
   // the wait takes the hosted runner's ceiling, which the sum must stay under.
   it("outlasts the backend run's jobs, at the hosted runner's ceiling", () => {
-    const budgets = Object.values(backendWorkflow.jobs).map((j) => j['timeout-minutes']);
-    expect(budgets.every((m) => typeof m === 'number')).toBe(true);
-    const sum = budgets.reduce<number>((a, m) => a + (m ?? 0), 0);
+    // A calling job takes no `timeout-minutes`: the called workflow's jobs, which start together,
+    // bound it by the longest.
+    const budget = (job: { uses?: string; 'timeout-minutes'?: number }): number => {
+      if (!job.uses) return job['timeout-minutes'] ?? NaN;
+      const called = parseDocument(readFileSync(join(REPO, job.uses), 'utf8')).toJS() as {
+        jobs: Record<string, { needs?: unknown; 'timeout-minutes'?: number }>;
+      };
+      expect(Object.values(called.jobs).filter((j) => j.needs !== undefined)).toEqual([]);
+      return Math.max(...Object.values(called.jobs).map(budget));
+    };
+    const sum = Object.values(backendWorkflow.jobs).reduce((a, job) => a + budget(job), 0);
+    expect(sum).toBeGreaterThan(0);
     expect(waits()['timeout-minutes']).toBe(360);
     expect(sum).toBeLessThan(360);
   });

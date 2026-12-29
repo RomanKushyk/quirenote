@@ -3364,7 +3364,7 @@ describe('deploy-backend.yml deploys one stack set per branch', () => {
   });
 
   // `.github/**` WHOLE, as the frontend's filter skips `**/*.md`: narrowed to a list, a push that
-  // touches only `.github/WORKFLOWS.md` matches no workflow and runs no gate at all.
+  // touches only `.github/WORKFLOWS.md` matches no deploy, and a tree no branch proved goes ungated.
   it('fires on every file under .github, and takes no path back out', () => {
     expect(wf.on.push?.paths).toContain('.github/**');
     // No `!` pattern at all: one aimed elsewhere can still reach `.github`, as `!.*/**` does.
@@ -4004,7 +4004,7 @@ describe('the deploy plans its migration, and a gated job applies it', () => {
     const notify = wf.jobs.notify;
     const step = notify?.steps?.[0];
 
-    // NOT `failure()`: GitHub documents it as true "if any ancestor job fails", and `test` runs
+    // NOT `failure()`: GitHub documents it as true "if any ancestor job fails", and `gates` runs
     // the whole suite, so a failing unit test would open an issue. Three clauses, not a literal.
     it('fires on the state it is for, and not on any red run', () => {
       expect(notify?.needs).toEqual(['deploy', 'migrate']);
@@ -4473,12 +4473,17 @@ describe('the OIDC token is granted to jobs that run no dependency code', () => 
     expect(download?.with?.path).toBe('infra');
   });
 
-  // The build and test jobs hold the branch's whole-run group too.
-  it('bounds the backend build and test well under the 360-minute default', () => {
-    const { jobs } = workflow('deploy-backend.yml');
-    for (const name of ['build', 'test']) {
-      const minutes = jobs[name]?.['timeout-minutes'] ?? 0;
-      expect([name, minutes > 30 && minutes < 360]).toEqual([name, true]);
+  // The jobs before the deploy hold the branch's whole-run group too, the called gates' included.
+  it('bounds the lookup, the build and the gates well under the 360-minute default', () => {
+    const backend = workflow('deploy-backend.yml').jobs;
+    const before = [
+      ['proof', backend.proof],
+      ['build', backend.build],
+      ...Object.entries(workflow('gates.yml').jobs),
+    ] as [string, Job | undefined][];
+    for (const [name, job] of before) {
+      const minutes = job?.['timeout-minutes'] ?? 0;
+      expect([name, minutes > 0 && minutes <= 60]).toEqual([name, true]);
     }
   });
 });

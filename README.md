@@ -15,6 +15,8 @@ pnpm install
 pnpm dev                                                    # http://localhost:3300
 pnpm gates                                                  # lint, typecheck, test, format:check, infra tsc
 ```
+A push to any branch but `dev` and `main` runs the same gates on GitHub (`.github/workflows/gates.yml`), and that run, green, is what a merge needs. A deploy of the same tree on the same UTC day skips its own.
+
 The portfolio lives on the server, so the app needs an account: `pnpm dev` proxies `/relay` to the dev API, and a signed-in account that has no data opens to an empty portfolio that nothing seeds. `/settings → Data` imports a backup or erases the data; `navigation-map.md` says how to import the reference seed.
 
 ## Layout

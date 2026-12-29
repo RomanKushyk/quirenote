@@ -1,0 +1,83 @@
+name: Gates
+
+# ONCE PER TREE: a branch push runs the gates, and a deploy of the same tree on the same day takes that
+# run as its proof (`scripts/gates-proof.ts`) or, finding none, calls this file and waits for it.
+# [*Review, gates, tests*]
+on:
+  push:
+    # The two that deploy call it instead, so a push there never runs the gates twice.
+    branches-ignore: [dev, main]
+  workflow_call:
+
+# A newer push to a branch cancels the older run. IN A CALLED RUN `github.workflow` IS THE CALLER'S
+# NAME, which is what keeps the two deploys, on one ref, from cancelling each other's gates.
+concurrency:
+  group: gates-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Every job here runs dependency code, so none holds more than this. [*Deployment*]
+permissions:
+  contents: read
+
+jobs:
+  # `GATES` in `scripts/gates.ts` but for the suite, name and command: a test holds the two equal.
+  checks:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    # A backend deploy that calls this holds its branch's group, so a hung step would queue every
+    # later push behind it for the six-hour default.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # a red gate must not hide what the others found
+      matrix:
+        include:
+          - name: lint
+            command: pnpm lint
+          - name: typecheck
+            command: pnpm typecheck
+          - name: format:check
+            command: pnpm format:check
+          # The root typecheck does not cover infra/. `pnpm exec`, since infra resolves typescript
+          # from the root tree.
+          - name: infra
+            command: pnpm exec tsc --noEmit -p infra --incremental --tsBuildInfoFile node_modules/.cache/tsc/infra.tsbuildinfo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26 # must match local Node
+
+      - name: Enable pnpm via corepack
+        run: corepack enable # honors packageManager: pnpm@11.10.0
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: ${{ matrix.command }}
+
+  # THE WHOLE SUITE, a quarter to a runner. The command names no path and no filter;
+  # `src/suite-shards.test.ts` holds that and the matrix.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # as `checks`
+    strategy:
+      fail-fast: false # a red shard must not hide what the others found
+      matrix:
+        shardIndex: [1, 2, 3, 4]
+        shardTotal: [4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26 # must match local Node
+
+      - name: Enable pnpm via corepack
+        run: corepack enable # honors packageManager: pnpm@11.10.0
+
+      # THE SUITE REACHES infra/src, so its dependencies are this job's too: several test files
+      # import the migration runner, which imports `pg`. One install covers it because infra/ is a
+      # workspace member — `suite-needs-infra-deps.test.ts` holds that.
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}

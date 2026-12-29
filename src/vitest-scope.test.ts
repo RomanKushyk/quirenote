@@ -6,10 +6,8 @@ import { REPO } from './repo-root';
 import vitestConfig from '../vitest.config';
 import { PARITY } from './scratch-dirs';
 
-// Both workflows run the WHOLE suite as `pnpm test --shard`, no path. The backend one dropped
-// its explicit `infra/src` argument, which is right — the suite covers strictly
-// more — but it put all five backend tests on vitest's include, so what this file
-// guards is that the runner's scope still reaches them.
+// The gates run the WHOLE suite as `pnpm test --shard`, no path, so the backend tests run only
+// because vitest's include reaches them: this file guards that it still does.
 //
 // It reads the CONFIG OBJECT, not the file's text. An earlier version grepped for
 // an `include:`/`exclude:` key and failed the moment `exclude` was legitimately
@@ -37,8 +35,7 @@ describe('the suite still reaches infra/src', () => {
     // The ways to lose `infra/src` WITHOUT touching include/exclude. `dir: 'src'`
     // added to speed the suite up, or a `projects` entry scoping it, leaves every
     // other assertion in this file green while all five backend tests silently stop
-    // running in both workflows — the precise gap `deploy-backend.yml` carries a
-    // comment about after dropping its explicit `infra/src` argument.
+    // running, on GitHub as on the PC.
     expect(cfg.dir).toBeUndefined();
     expect(cfg.projects).toBeUndefined();
     // `root` twice: vitest reads `test.root`, and Vite's TOP-LEVEL `root` moves the
