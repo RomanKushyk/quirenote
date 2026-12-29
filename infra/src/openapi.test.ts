@@ -52,6 +52,8 @@ import {
   PASSKEY_BODY,
   PASSKEY_COMPLETE_BODY,
   PASSKEY_COMPLETE_ROUTE,
+  PASSKEY_DELETE_BODY,
+  PASSKEY_DELETE_ROUTE,
   PASSKEY_LIST_ROUTE,
   PASSKEY_START_ROUTE,
   RESPOND_BODY,
@@ -492,6 +494,7 @@ describe('each operation publishes its own route’s answers', () => {
       [PASSKEY_LIST_ROUTE, PASSKEY_BODY],
       [PASSKEY_START_ROUTE, PASSKEY_BODY],
       [PASSKEY_COMPLETE_ROUTE, PASSKEY_COMPLETE_BODY],
+      [PASSKEY_DELETE_ROUTE, PASSKEY_DELETE_BODY],
       [MUTATIONS_ROUTE, MUTATIONS_BODY],
       [BEGIN_ROUTE, BEGIN_BODY],
       [PART_ROUTE, PART_BODY],
@@ -573,10 +576,11 @@ describe('the routes, the session they ask for, and the routes that ask for none
     PASSKEY_LIST_ROUTE,
     PASSKEY_START_ROUTE,
     PASSKEY_COMPLETE_ROUTE,
+    PASSKEY_DELETE_ROUTE,
     SESSION_ROUTE,
   ];
 
-  it('declares the thirty-eight routes and no others', () => {
+  it('declares the thirty-nine routes and no others', () => {
     expect(specRoutes(spec).sort()).toEqual(
       [
         APPLY_ROUTE,
@@ -620,7 +624,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
 
   // WRITTEN OUT HERE TOO: the document, the walk of the gate and the terms walk all read this list, so
   // a route added to it by mistake would leave every one of them at once.
-  it('lists the application and the relay’s ten as the public routes, and nothing else', () => {
+  it('lists the application and the relay’s eleven as the public routes, and nothing else', () => {
     expect([...PUBLIC_ROUTES].sort()).toEqual([APPLY_ROUTE, ...RELAY].sort());
   });
 
@@ -711,7 +715,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
         ),
       })),
     );
-    expect(asked).toHaveLength(38);
+    expect(asked).toHaveLength(39);
     for (const { route, shared } of asked) {
       const wanted =
         route === APPLY_ROUTE ? [] : RELAY.includes(route) ? ASKING_FOR_THE_HEADER : SIGNED_IN;

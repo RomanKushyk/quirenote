@@ -398,6 +398,24 @@ passkey sheet and signed in. The origin travels inside `clientDataJSON`, which t
 and Cognito does not ask who carried it. So the relay can make these calls
 (`infra/src/auth-relay.ts`).
 
+**`DeleteWebAuthnCredential` answers alike for every ID the user does not hold.** The API reference
+lists `ResourceNotFoundException` and ties it to no case. Two throwaway users on the dev pool, made by
+`AdminCreateUser` with `SUPPRESS`, were given software passkeys made in Node, and one user's access
+token made every call:
+
+| `CredentialId` | Answer |
+|---|---|
+| one it holds | 200, `{}` |
+| the same one again | `ResourceNotFoundException`, "The credential does not exist" |
+| never issued; malformed text; the other user's | the same |
+| one it holds, spelled in padded base64 | the same |
+
+The other user's passkey was still listed afterwards. The same token still listed the user's passkeys
+after a delete, the last one included. `CredentialId` is the browser's own `id` for the credential,
+unpadded base64url, so a page can name it to the browser as it was listed. A token with a broken
+signature answered `NotAuthorizedException`. Both users were deleted afterwards, and `AdminGetUser`
+answered `UserNotFoundException`.
+
 **`DeleteUser` refuses an ID token.** A password sign-in's ID token, given to
 `aws cognito-idp delete-user --access-token`, answered `NotAuthorizedException`, "Invalid Access
 Token", and `AdminGetUser` still found the user, confirmed and enabled.

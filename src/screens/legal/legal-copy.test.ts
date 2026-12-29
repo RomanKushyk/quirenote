@@ -306,7 +306,7 @@ describe('the legal copy names the mail an account receives', () => {
       kinds: [
         /welcome/,
         /verification codes/,
-        /new passkey/,
+        /a new passkey or a deleted one/,
         /disabled/,
         /active again/,
         /deletion scheduled, cancelled or done/,
@@ -323,7 +323,7 @@ describe('the legal copy names the mail an account receives', () => {
       kinds: [
         /вітання/,
         /коди підтвердження/,
-        /новий ключ доступу/,
+        /новий ключ доступу чи видалення наявного/,
         /вимкнення/,
         /повторну активацію/,
         /заплановане, скасоване чи завершене видалення/,

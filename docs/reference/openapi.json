@@ -3068,6 +3068,7 @@
                     "value": {
                       "passkeys": [
                         {
+                          "id": "<base64url>",
                           "name": "Windows Hello",
                           "createdAt": "2026-10-24"
                         }
@@ -3339,6 +3340,136 @@
                   "registered": {
                     "value": {
                       "status": "registered"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": "invalid_request"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  },
+                  "insufficient_user_authentication": {
+                    "value": {
+                      "error": "insufficient_user_authentication"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "insufficient_scope": {
+                    "value": {
+                      "error": "insufficient_scope"
+                    }
+                  },
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "internal": {
+                    "value": {
+                      "error": "internal"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/passkey/delete": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "postAuthPasskeyDelete",
+        "summary": "POST /auth/passkey/delete",
+        "parameters": [
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sub",
+                  "id"
+                ],
+                "properties": {
+                  "sub": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "deleted": {
+                    "value": {
+                      "status": "deleted"
                     }
                   }
                 }

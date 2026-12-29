@@ -439,7 +439,7 @@ Resources:
         'GET /admin/archive/operations/{id}':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
-        # The relay's ten. A ceiling per route bounds its requests, not the concurrency they share.
+        # The relay's eleven. A ceiling per route bounds its requests, not the concurrency they share.
         'POST /auth/start':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
@@ -465,6 +465,9 @@ Resources:
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
         'POST /auth/passkey/complete':
+          ThrottlingRateLimit: 2
+          ThrottlingBurstLimit: 5
+        'POST /auth/passkey/delete':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
         'POST /auth/session':
@@ -624,7 +627,7 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /applications
-            # PUBLIC, as the relay's ten are: this endpoint creates the row every other route is
+            # PUBLIC, as the relay's eleven are: this endpoint creates the row every other route is
             # checked against, so there is nothing to check it with (`PUBLIC_ROUTES`, `openapi.ts`).
 
   ApplicationsLogGroup:
@@ -1132,6 +1135,12 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /auth/passkey/complete
+        PasskeyDelete:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PublicApi
+            Method: POST
+            Path: /auth/passkey/delete
         Session:
           Type: HttpApi
           Properties:

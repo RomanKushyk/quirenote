@@ -106,6 +106,31 @@ export const PASSKEY_ADDED = {
   },
 } satisfies Record<Lang, unknown>;
 
+export const PASSKEY_REMOVED = {
+  uk: {
+    subject: 'Ключ доступу видалено',
+    preheader: (day: string, time: string) =>
+      `${day} о ${time}. Якщо це були Ви, нічого робити не потрібно.`,
+    removed: (day: string, time: string) =>
+      `${day} о ${time} за київським часом з Вашого облікового запису видалено ключ доступу. Увійти ним більше не можна.`,
+    ifYou: 'Якщо це були Ви, нічого робити не потрібно.',
+    noteLead: 'Це були не Ви?',
+    note: 'Якнайшвидше напишіть на support@quirenote.com — ми тимчасово вимкнемо обліковий запис, щоб захистити Ваші дані.',
+    footer: FOOTER_ACCOUNT.uk,
+  },
+  en: {
+    subject: 'A passkey was deleted',
+    preheader: (day: string, time: string) =>
+      `On ${day} at ${time}. If this was you, no action is needed.`,
+    removed: (day: string, time: string) =>
+      `On ${day} at ${time} Kyiv time, a passkey was deleted from your account. It can no longer be used to sign in.`,
+    ifYou: 'If this was you, no action is needed.',
+    noteLead: 'Wasn’t you?',
+    note: 'Write to support@quirenote.com as soon as possible, and we’ll temporarily disable the account to protect your data.',
+    footer: FOOTER_ACCOUNT.en,
+  },
+} satisfies Record<Lang, unknown>;
+
 export const WELCOME = {
   uk: {
     subject: 'Ласкаво просимо до Quirenote',

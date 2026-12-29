@@ -1385,7 +1385,7 @@ export const en = {
         [
           'To review your application and send the invitation in the language of the page you applied on — steps before a contract, at your request (Law, Article 11(1)(3); GDPR Article 6(1)(b)).',
           'To sign you in, keep, compute and show your portfolio, keep a record of our agreement (which version of the terms of use you accepted and when), and answer your messages — performing the contract (the same articles).',
-          'To write to you about your account: a welcome once it is live, verification codes, a new passkey, the account disabled or active again, and its deletion scheduled, cancelled or done — performing the contract (the same articles).',
+          'To write to you about your account: a welcome once it is live, verification codes, a new passkey or a deleted one, the account disabled or active again, and its deletion scheduled, cancelled or done — performing the contract (the same articles).',
           'To protect the service from bots and abuse: Cloudflare’s check, logs, backups — our legitimate interest in network and information security (Law, Article 11(1)(6); GDPR Article 6(1)(f) and Recital 49).',
         ],
         'We do not ask for consent, because no processing rests on it. We send no advertising, build no profiles and make no automated decisions with legal effects on you: Cloudflare only checks that a person is sending the form, and a person reviews the application.',
@@ -3085,7 +3085,7 @@ export const uk: Dict = {
         [
           'Розглянути заявку й надіслати запрошення мовою сторінки, на якій ви подали заявку, — дії перед укладенням договору на ваше прохання (пункт 3 частини першої статті 11 Закону; стаття 6(1)(b) GDPR).',
           'Дати вам вхід, зберігати, рахувати й показувати портфель, зберігати запис договору (яку версію Умов користування ви прийняли й коли) і відповідати на звернення — виконання договору (ті самі статті).',
-          'Писати вам про обліковий запис: вітання, коли він запрацює, коди підтвердження, новий ключ доступу, вимкнення облікового запису й повторну активацію, а також заплановане, скасоване чи завершене видалення — виконання договору (ті самі статті).',
+          'Писати вам про обліковий запис: вітання, коли він запрацює, коди підтвердження, новий ключ доступу чи видалення наявного, вимкнення облікового запису й повторну активацію, а також заплановане, скасоване чи завершене видалення — виконання договору (ті самі статті).',
           'Захищати сервіс від ботів і зловживань: перевірка Cloudflare, журнали, резервні копії — наш законний інтерес у безпеці мережі й інформації (пункт 6 частини першої статті 11 Закону; стаття 6(1)(f) і пункт 49 преамбули GDPR).',
         ],
         'Згоди ми не просимо, бо не обробляємо даних на її підставі. Ми не надсилаємо реклами, не будуємо профілів і не ухвалюємо автоматизованих рішень, які мають для вас правові наслідки: Cloudflare лише перевіряє, що форму надсилає людина, а заявку розглядає людина.',

@@ -20,6 +20,7 @@ import {
   GOOGLE_BEGIN_ROUTE,
   GOOGLE_COMPLETE_ROUTE,
   PASSKEY_COMPLETE_ROUTE,
+  PASSKEY_DELETE_ROUTE,
   PASSKEY_LIST_ROUTE,
   PASSKEY_START_ROUTE,
   RESPOND_ROUTE,
@@ -243,10 +244,10 @@ describe('the route is throttled below the stage it sits in', () => {
   });
 });
 
-describe('the relay: ten public POSTs, reading its two secrets', () => {
+describe('the relay: eleven public POSTs, reading its two secrets', () => {
   const relay = ['Resources', 'AuthRelayFunction', 'Properties', 'Policies', 0, 'Statement'];
 
-  it('routes the five sign-in routes, sign-out everywhere, the three passkey calls and the session at the relay', () => {
+  it('routes the five sign-in routes, sign-out everywhere, the four passkey calls and the session at the relay', () => {
     const routes = declaredRoutes().filter((r) => r.fn === 'AuthRelayFunction');
     expect(routes.map((r) => r.key)).toEqual([
       START_ROUTE,
@@ -258,6 +259,7 @@ describe('the relay: ten public POSTs, reading its two secrets', () => {
       PASSKEY_LIST_ROUTE,
       PASSKEY_START_ROUTE,
       PASSKEY_COMPLETE_ROUTE,
+      PASSKEY_DELETE_ROUTE,
       SESSION_ROUTE,
     ]);
     for (const route of routes) {
@@ -293,7 +295,7 @@ describe('the relay: ten public POSTs, reading its two secrets', () => {
   // TWO ACTIONS ON ONE POOL — the secret's read, pool-wide by the accepted cost of storing it nowhere,
   // and sign-out everywhere, which a Google token's scope cannot authorize — and the one bot-check
   // parameter; the passkey calls take the user's access token, which Cognito checks alone. The user
-  // cluster is where its sessions are, and the mail function is asked for the two notices the relay
+  // cluster is where its sessions are, and the mail function is asked for the three notices the relay
   // is the only producer of.
   it('may read the client secret and end a user’s sessions in this pool, read its bot-check secret, reach the user cluster, ask for a notice, and do nothing else', () => {
     const policies = props('AuthRelayFunction').Policies as {

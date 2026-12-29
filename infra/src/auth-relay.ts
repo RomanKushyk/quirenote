@@ -10,6 +10,7 @@ import {
   AdminUserGlobalSignOutCommand,
   CognitoIdentityProviderClient,
   CompleteWebAuthnRegistrationCommand,
+  DeleteWebAuthnCredentialCommand,
   DescribeUserPoolClientCommand,
   GetUserCommand,
   InitiateAuthCommand,
@@ -78,6 +79,7 @@ export const GOOGLE_COMPLETE_ROUTE = 'POST /auth/google/complete';
 export const PASSKEY_LIST_ROUTE = 'POST /auth/passkey/list';
 export const PASSKEY_START_ROUTE = 'POST /auth/passkey/start';
 export const PASSKEY_COMPLETE_ROUTE = 'POST /auth/passkey/complete';
+export const PASSKEY_DELETE_ROUTE = 'POST /auth/passkey/delete';
 /** WHO IS SIGNED IN HERE, by the session's cookie alone. */
 export const SESSION_ROUTE = 'POST /auth/session';
 
@@ -243,6 +245,13 @@ export const PASSKEY_COMPLETE_BODY = {
   },
 };
 
+/** And which passkey: its ID, as the list answers it. */
+const DELETE_KEYS = [...ACCOUNT_KEYS, 'id'] as const;
+export const PASSKEY_DELETE_BODY = {
+  required: true,
+  content: { 'application/json': { schema: exactObject(DELETE_KEYS) } },
+};
+
 const SIGNED_IN = derived({
   statusCode: 200,
   name: 'signed_in',
@@ -298,13 +307,15 @@ const FLOW_SPENT = derived({
   example: { error: 'not_authorized' },
 });
 
-/** The account's passkeys, each Cognito's name for it and its Kyiv creation day: the profile lists
- *  them, and the offer follows a password sign-in while there are none. */
+/** The account's passkeys, each its ID, which a delete names, Cognito's name for it and its Kyiv
+ *  creation day: the profile lists them, and the offer follows a password sign-in while there are none. */
 const PASSKEYS = derived({
   statusCode: 200,
   name: 'passkeys',
   headers: ['cache-control'],
-  example: { passkeys: [{ name: 'Windows Hello', createdAt: '2026-10-24' }] },
+  example: {
+    passkeys: [{ id: '<base64url>', name: 'Windows Hello', createdAt: '2026-10-24' }],
+  },
 });
 /** `StartWebAuthnRegistration`'s options, for the OS dialog; its challenge is single-use. */
 const CREATION_OPTIONS = derived({
@@ -314,6 +325,7 @@ const CREATION_OPTIONS = derived({
   example: { options: { challenge: '<base64url>', rp: { id: '<apex>', name: '<apex>' } } },
 });
 const REGISTERED = json(200, '{"status":"registered"}');
+const DELETED = json(200, '{"status":"deleted"}');
 /** `authAge`, the seconds since the sign-in and never the time of it: the page counts back from the
  *  answer's arrival, so its own clock moves nothing. `viaGoogle` is this sign-in's; `google` says
  *  whether Google is on, as this relay's other answers do. */
@@ -415,6 +427,15 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
     CSRF,
     INTERNAL,
   ],
+  [PASSKEY_DELETE_ROUTE]: [
+    DELETED,
+    NOT_AUTHORIZED,
+    INSUFFICIENT_USER_AUTHENTICATION,
+    INSUFFICIENT_SCOPE,
+    INVALID,
+    CSRF,
+    INTERNAL,
+  ],
   [SESSION_ROUTE]: [SESSION_HELD, NO_SESSION, CSRF, INTERNAL],
 };
 
@@ -490,7 +511,7 @@ type Answer = {
   AuthenticationResult?: Tokens;
 };
 
-/** Narrowed to the ten calls this file makes, so a test injects a double rather than the SDK. */
+/** Narrowed to the eleven calls this file makes, so a test injects a double rather than the SDK. */
 export type IdentityClient = {
   describeUserPoolClient(input: { UserPoolId: string; ClientId: string }): Promise<{
     UserPoolClient?: {
@@ -512,7 +533,7 @@ export type IdentityClient = {
   }): Promise<Answer>;
   /** `/oauth2/token`, which no SDK command covers; a refusal throws under its OAuth `error`. */
   redeemCode(input: RedeemInput): Promise<CodeTokens>;
-  /** The three passkey calls, which the user's access token authorizes: no secret, and no IAM. */
+  /** The four passkey calls, which the user's access token authorizes: no secret, and no IAM. */
   listWebAuthnCredentials(input: {
     AccessToken: string;
     MaxResults: number;
@@ -525,6 +546,7 @@ export type IdentityClient = {
     AccessToken: string;
     Credential: unknown;
   }): Promise<unknown>;
+  deleteWebAuthnCredential(input: { AccessToken: string; CredentialId: string }): Promise<unknown>;
   /** IAM-authorized, as a Google sign-in's token lacks the scope `GlobalSignOut` takes. */
   adminUserGlobalSignOut(input: { UserPoolId: string; Username: string }): Promise<unknown>;
   /** Whether Cognito still takes a token: `GetUser` for an API sign-in's, which carries the admin
@@ -1121,7 +1143,7 @@ export const createRelay = (
     const asked = exactly(parsed(event), ACCOUNT_KEYS);
     if (asked === undefined) return Promise.resolve(INVALID);
     return withToken(event, PASSKEY_LIST_ROUTE, asked.sub, async (token) => {
-      const passkeys: { name: string; createdAt: string }[] = [];
+      const passkeys: { id: string; name: string; createdAt: string }[] = [];
       // Twenty is both the page's limit and the pool's per user, yet the token is the contract.
       let next: string | undefined;
       const seen = new Set<string>();
@@ -1137,18 +1159,25 @@ export const createRelay = (
           return INTERNAL;
         }
         for (const c of page.Credentials as ({
+          CredentialId?: unknown;
           FriendlyCredentialName?: unknown;
           CreatedAt?: unknown;
         } | null)[]) {
           if (
-            typeof c?.FriendlyCredentialName !== 'string' ||
+            typeof c?.CredentialId !== 'string' ||
+            c.CredentialId === '' ||
+            typeof c.FriendlyCredentialName !== 'string' ||
             !(c.CreatedAt instanceof Date) ||
             Number.isNaN(c.CreatedAt.getTime())
           ) {
             console.error('auth-relay: Cognito listed a credential it cannot describe');
             return INTERNAL;
           }
-          passkeys.push({ name: c.FriendlyCredentialName, createdAt: kyivDateIso(c.CreatedAt) });
+          passkeys.push({
+            id: c.CredentialId,
+            name: c.FriendlyCredentialName,
+            createdAt: kyivDateIso(c.CreatedAt),
+          });
         }
         next = page.NextToken;
         // A token that comes back again would page until the function times out, with no reason logged.
@@ -1199,6 +1228,29 @@ export const createRelay = (
       const params = { addedAt: new Date(now()).toISOString() };
       await notify(mailer, { kind: 'passkey-added', userId: asked.sub, params });
       return REGISTERED;
+    });
+  };
+
+  const deletePasskey = (event: ApiEvent) => {
+    const asked = exactly(parsed(event), DELETE_KEYS);
+    if (asked === undefined) return Promise.resolve(INVALID);
+    return withToken(event, PASSKEY_DELETE_ROUTE, asked.sub, async (token, authenticatedAt) => {
+      // A WAY IN GOES BEHIND A FRESH SIGN-IN, as one comes (*Auth model*), judged after the scope too.
+      if (now() / 1000 - authenticatedAt >= REAUTHENTICATED_SECONDS) {
+        return INSUFFICIENT_USER_AUTHENTICATION;
+      }
+      try {
+        await idp.deleteWebAuthnCredential({ AccessToken: token, CredentialId: asked.id });
+      } catch (err) {
+        // ALREADY GONE IS WHAT WAS ASKED FOR, and nobody is written to, even where the SDK's retry finds
+        // gone what a first try with a lost answer deleted. Cognito answers any ID the account does not
+        // hold so (`docs/reference/COGNITO-POOL-PARAMS.md`).
+        if (nameOf(err) === 'ResourceNotFoundException') return DELETED;
+        throw err;
+      }
+      const params = { removedAt: new Date(now()).toISOString() };
+      await notify(mailer, { kind: 'passkey-removed', userId: asked.sub, params });
+      return DELETED;
     });
   };
 
@@ -1322,6 +1374,8 @@ export const createRelay = (
           return await startRegistration(event);
         case PASSKEY_COMPLETE_ROUTE:
           return await completeRegistration(event);
+        case PASSKEY_DELETE_ROUTE:
+          return await deletePasskey(event);
         case SESSION_ROUTE:
           return await session(event);
         default:
@@ -1401,6 +1455,7 @@ const sdk: IdentityClient = {
         Credential: input.Credential as CompleteWebAuthnRegistrationCommandInput['Credential'],
       }),
     ),
+  deleteWebAuthnCredential: (input) => cognito.send(new DeleteWebAuthnCredentialCommand(input)),
   adminUserGlobalSignOut: (input) => cognito.send(new AdminUserGlobalSignOutCommand(input)),
   getUser: (input) => cognito.send(new GetUserCommand(input)),
   userInfo: userInfoWith((url, init) => fetch(url, init)),

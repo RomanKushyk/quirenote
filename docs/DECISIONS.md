@@ -2002,7 +2002,7 @@ SERVER AND LEAVES THE BROWSER ITS ID ALONE: a row of `session` (*User schema and
 random bits, which a `__Host-Http-` cookie on the API host holds, HttpOnly, Secure and
 SameSite=Strict, and of which the table keeps only the SHA-256. The relay sets that cookie and the
 Google flow's, and no other. THE ACCESS TOKEN IS THE ONE KEPT, IN THE ROW, AND THE RELAY ALONE OPENS
-IT: it registers a passkey and asks Cognito whether a sign-in still lives, and it also authorizes
+IT: it registers and deletes passkeys and asks Cognito whether a sign-in still lives, and it also authorizes
 `DeleteUser` and an address change the pool asks no verification for, and RFC 10017 §6.2.2.3 says a
 backend whose token "features a superset of the scopes requested by the frontend" "SHOULD NOT return
 it to the frontend". It is sealed with AES-256-GCM under a key HKDF draws from the session's id, so a
@@ -2076,8 +2076,8 @@ that finds another account signed in leaves for the app, so no retry makes that 
 sign-out, as Bitwarden's per-account browser state can. A browser that refuses its storage is offered
 each time. WP29's Opinion 04/2012 exempts a preference that is not tied to an identifier such as a
 username, which this one is, so its necessity rests on honouring the person's own answer, and the
-privacy notice says the IDs are kept (*Legal documents*). REGISTRATION AND THAT LIST GO THROUGH THE RELAY, `/auth/passkey/list`, `/start` and
-`/complete`, which makes each call with the token in the session's row: token-authorized operations, which
+privacy notice says the IDs are kept (*Legal documents*). REGISTRATION, THAT LIST AND A DELETE GO THROUGH THE RELAY, `/auth/passkey/list`, `/start`,
+`/complete` and `/delete`, which makes each call with the token in the session's row: token-authorized operations, which
 take no secret and no IAM grant. SO EACH NEEDS THE ACCOUNT'S LIVE SESSION, and moves neither of its
 limits. No passkey call writes a cookie, so none takes the lock below, and Start
 stays the one fetch before the OS dialog, the most Safari before 17.4 waits through. EACH CALL NAMES
@@ -2090,6 +2090,13 @@ NIST SP 800-63B-4 §4.1.2.1 has the service "ensure that the process requires au
 ASVS 5.0 7.5.1 asks for "full reauthentication". The relay enforces it, since a check in the app alone
 leaves a held session able to call the relay. Complete asks no age: it answers a Start already
 admitted. The scope is judged before the age, because a newer Google sign-in would still lack it.
+A PASSKEY IS DELETED BY ITS HOLDER ALONE, BEHIND THE SAME FIVE MINUTES: OWASP's MFA cheat sheet has a
+site "Require reauthentication with an existing enrolled factor before allowing changes". The list
+answers each passkey's ID for the delete to name, to the account's live session and nobody else, since
+WebAuthn's concern (L3 §14.6.3) is an ID shown to a caller who is not authenticated. ONE ALREADY GONE
+ANSWERS AS DELETED, a repeated delete having "the same intended effect" (RFC 9110 §9.2.2). Cognito says
+one thing of any ID the account does not hold, another account's among them
+(`reference/COGNITO-POOL-PARAMS.md`), so the answer tells nothing of anybody else's.
 `/profile` CREATES ONE TOO, from its passkey block, and a sign-in inside the window skips the step, as
 GitHub's sudo mode does; past it, or when the relay says so, re-authentication comes first. THERE A
 PROOF STOPS ON THE CONFIRMED STATE, where every other action runs at once: Start is the one fetch a
@@ -2099,13 +2106,16 @@ account to its profile. A DEVICE THAT ALREADY HOLDS ONE IS TOLD SO, and not that
 WebAuthn answers it with an `InvalidStateError` of its own, and web.dev asks a site not to treat that as
 an error. A PASSKEY ADDED IS MAILED TO THE ACCOUNT'S HOLDER, as NIST SP 800-63B-4 §4.1.2.1
 asks, "via a mechanism independent of the transaction": the page that added it may not be the holder's.
+SO IS ONE DELETED ("The CSP SHOULD notify the subscriber when an authenticator is invalidated", the same
+guideline's *Invalidation*), in a letter that does not say which. One already gone sends none, and neither
+does one whose first answer was lost and which the SDK's retry then finds gone: the notice is best effort.
 THE FIRST PASSWORD BRINGS A WELCOME: only the answer to `NEW_PASSWORD_REQUIRED` asks for it, and an
 account meets that challenge again only when an operator sets it a temporary password. It goes even when
-no session could be stored after it, since the password is set all the same. The relay asks for each once Cognito has taken the passkey or the password, in the account's
+no session could be stored after it, since the password is set all the same. The relay asks for each once Cognito has taken or deleted the passkey, or taken the password, in the account's
 language, and one that cannot be sent leaves the answer as it is. A GOOGLE SIGN-IN'S TOKEN MAKES NO PASSKEY CALL: those calls require
 `aws.cognito.signin.user.admin`, which every API sign-in's token carries and a Google sign-in's lacks,
 the client allowing only `openid email profile`. So no offer follows a Google sign-in, and a tab whose
-cookie another tab's Google sign-in replaced lists and registers none until it signs in with its
+cookie another tab's Google sign-in replaced lists, registers and deletes none until it signs in with its
 password again. THE RELAY TELLS THAT TOKEN APART: one whose `scope` lacks the admin scope is answered
 403 `insufficient_scope` before Cognito is asked, as RFC 6750 §3.1 answers a good token short of a
 scope, and never the 401 that no live session or another account's gets; only the 403 lets the profile say «Ви увійшли через Google» of the session
@@ -2491,7 +2501,7 @@ reports on the page the user stays on. · Deciding the offer from the address st
 source documents it as a signal. · The access token in the page, where the relay handed it: any
 script there could delete the account or change its address. · WAF on the pool, which does block
 `DeleteUser`: a fixed monthly charge per web ACL and per rule, on the standing "no" list. ·
-Suppressing that scope in a pre-token-generation trigger: the three passkey calls require it, so it
+Suppressing that scope in a pre-token-generation trigger: the four passkey calls require it, so it
 ends passkeys. · The access token in a cookie, sealed or not:
 the row is read on each of its calls anyway, and what stays on the server cannot be copied from a
 browser. · The refresh token kept in the row to renew the access token: one more secret at rest, and a
@@ -2782,7 +2792,7 @@ is the contact. Ukrainian prevails and the English says no more; a test fails if
 missing or empty, or if the English holds a section the Ukrainian lacks. The application's line
 names the page's language, the invitation's purpose says it is written in it, and the account's
 line names the language mail is written in, which approval carries across. THE NOTICE NAMES
-THE MAIL AN ACCOUNT RECEIVES — the welcome, verification codes, a new passkey, the account disabled
+THE MAIL AN ACCOUNT RECEIVES — the welcome, verification codes, a passkey added or deleted, the account disabled
 or active again, its deletion scheduled, cancelled or done — as a contract purpose, and AWS as the
 sender of it and of the invitation; `/apply`'s recorded answer says only notices about the account
 follow the invitation. No advertising is sent, so no consent is asked. The periods it states are

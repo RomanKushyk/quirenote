@@ -13,6 +13,7 @@ import {
   DELETION_SCHEDULED,
   INVITATION,
   PASSKEY_ADDED,
+  PASSKEY_REMOVED,
   WELCOME,
 } from './copy';
 import { Action, Credential, Note, Paragraph } from './layout';
@@ -27,6 +28,7 @@ export type Params = {
   invitation: { origin: string; email: string; expiresAt: Date };
   code: { origin: string };
   'passkey-added': { origin: string; addedAt: string };
+  'passkey-removed': { origin: string; removedAt: string };
   welcome: { origin: string };
   /** `lastDay` is the last day the deletion can be cancelled, as the account's row stores it. */
   'deletion-scheduled': { origin: string; requestedAt: string; lastDay: string };
@@ -121,6 +123,22 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
       content: (
         <>
           <Paragraph>{copy.added(...moment)}</Paragraph>
+          <Paragraph>{copy.ifYou}</Paragraph>
+          <Note lead={copy.noteLead}>{copy.note}</Note>
+        </>
+      ),
+    };
+  },
+  'passkey-removed'(language, { removedAt }) {
+    const copy = PASSKEY_REMOVED[language];
+    const moment = kyivMoment(removedAt);
+    return {
+      subject: copy.subject,
+      preheader: copy.preheader(...moment),
+      footer: copy.footer,
+      content: (
+        <>
+          <Paragraph>{copy.removed(...moment)}</Paragraph>
           <Paragraph>{copy.ifYou}</Paragraph>
           <Note lead={copy.noteLead}>{copy.note}</Note>
         </>

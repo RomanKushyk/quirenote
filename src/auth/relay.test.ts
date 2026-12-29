@@ -230,6 +230,23 @@ describe('a relay call', () => {
       { passkeys: [{ name: 'x', createdAt: ['2026-10-24'] }] },
       { kind: 'refused', reason: 'failed' },
     ],
+    // An item that carries its ID beside the name and the day is read as before.
+    [
+      'passkey/list',
+      {
+        passkeys: [
+          { id: 'Y3JlZC1h', name: 'Windows Hello', createdAt: '2026-10-24' },
+          { id: 'Y3JlZC1i', name: '', createdAt: '2026-10-23' },
+        ],
+      },
+      {
+        kind: 'passkeys',
+        passkeys: [
+          { id: 'Y3JlZC1h', name: 'Windows Hello', createdAt: '2026-10-24' },
+          { id: 'Y3JlZC1i', name: '', createdAt: '2026-10-23' },
+        ],
+      },
+    ],
     ['passkey/list', { passkeys: 'none' }, { kind: 'refused', reason: 'failed' }],
     ['passkey/list', { passkey: false }, { kind: 'refused', reason: 'failed' }],
     [

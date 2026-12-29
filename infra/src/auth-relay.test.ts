@@ -12,6 +12,8 @@ import {
   GOOGLE_BEGIN_ROUTE,
   GOOGLE_COMPLETE_ROUTE,
   PASSKEY_COMPLETE_ROUTE,
+  PASSKEY_DELETE_BODY,
+  PASSKEY_DELETE_ROUTE,
   PASSKEY_LIST_ROUTE,
   PASSKEY_START_ROUTE,
   RESPOND_ROUTE,
@@ -170,6 +172,8 @@ const CREDENTIAL = {
   type: 'public-key',
   response: { clientDataJSON: 'd' },
 };
+/** A passkey's ID as the list answers it and a delete names it. */
+const PASSKEY_ID = 'Y3JlZC1h-b_c';
 
 /** A SIGN-IN MADE ONLY TO HAVE A BROWSER TO TEST WITH: the check the relay makes of its new token is
  *  not what that test is about, so a pool neither fails it nor records it. A test of the check signs in
@@ -239,6 +243,10 @@ const cognito = (
     completeWebAuthnRegistration: async (input) => {
       log('completeWebAuthnRegistration', input);
       return script.completeWebAuthnRegistration ? script.completeWebAuthnRegistration(input) : {};
+    },
+    deleteWebAuthnCredential: async (input) => {
+      log('deleteWebAuthnCredential', input);
+      return script.deleteWebAuthnCredential ? script.deleteWebAuthnCredential(input) : {};
     },
     adminUserGlobalSignOut: async (input) => {
       log('adminUserGlobalSignOut', input);
@@ -1772,15 +1780,21 @@ describe('sign-out everywhere ends nothing when Cognito cannot judge or end the 
 // RFC 10017 §6.2.2.3: a token wider than the frontend needs "SHOULD NOT" go back to it, and this
 // one's scope authorizes `DeleteUser` too, so the relay spends it on the passkey calls alone.
 describe('the passkey calls, made with the token the session’s row holds', () => {
-  /** A minute into the sign-in the default session was made at: a start asks one under five minutes old. */
+  /** A minute into the sign-in the default session was made at: a start and a delete ask one under five minutes old. */
   const JUST_SIGNED_IN = after(60);
   const routes = [
     [PASSKEY_LIST_ROUTE, {}],
     [PASSKEY_START_ROUTE, {}],
     [PASSKEY_COMPLETE_ROUTE, { credential: CREDENTIAL }],
+    [PASSKEY_DELETE_ROUTE, { id: PASSKEY_ID }],
   ] as const;
   const passkeyCalls = (calls: { op: keyof IdentityClient }[]) =>
-    calls.filter((c) => c.op.endsWith('WebAuthnCredentials') || c.op.endsWith('Registration'));
+    calls.filter(
+      (c) =>
+        c.op.endsWith('WebAuthnCredentials') ||
+        c.op.endsWith('WebAuthnCredential') ||
+        c.op.endsWith('Registration'),
+    );
 
   // The shape the dev pool answers: the provider's name, and the creation instant.
   const credential = (name: string, createdAt: string) => ({
@@ -1790,6 +1804,11 @@ describe('the passkey calls, made with the token the session’s row holds', () 
     AuthenticatorAttachment: 'platform',
     AuthenticatorTransports: ['internal'],
     CreatedAt: new Date(createdAt),
+  });
+
+  it('serves the delete at POST /auth/passkey/delete', () => {
+    expect(PASSKEY_DELETE_ROUTE).toBe('POST /auth/passkey/delete');
+    expect(Object.keys(RESPONSES)).toContain(PASSKEY_DELETE_ROUTE);
   });
 
   it('lists with that token, and says when there is none', async () => {
@@ -1802,21 +1821,18 @@ describe('the passkey calls, made with the token the session’s row holds', () 
   });
 
   // The day is Kyiv's, as `GET /me`'s `memberSince` is: 21:30Z on the 23rd is the 24th there.
-  it('answers each passkey’s name as Cognito gives it, an empty one included, and its Kyiv day', async () => {
+  it('answers each passkey’s ID and name as Cognito gives them, an empty name included, and its Kyiv day', async () => {
+    const hello = credential('Windows Hello', '2026-10-23T21:30:00.000Z');
+    const unnamed = credential('', '2026-10-24T13:50:24.094Z');
     const { idp } = cognito({
-      listWebAuthnCredentials: async () => ({
-        Credentials: [
-          credential('Windows Hello', '2026-10-23T21:30:00.000Z'),
-          credential('', '2026-10-24T13:50:24.094Z'),
-        ],
-      }),
+      listWebAuthnCredentials: async () => ({ Credentials: [hello, unnamed] }),
     });
     const relay = environment(idp);
     const res = await relay(asking(PASSKEY_LIST_ROUTE));
     expect(bodyOf(res)).toEqual({
       passkeys: [
-        { name: 'Windows Hello', createdAt: '2026-10-24' },
-        { name: '', createdAt: '2026-10-24' },
+        { id: hello.CredentialId, name: 'Windows Hello', createdAt: '2026-10-24' },
+        { id: unnamed.CredentialId, name: '', createdAt: '2026-10-24' },
       ],
     });
   });
@@ -1825,19 +1841,19 @@ describe('the passkey calls, made with the token the session’s row holds', () 
     const first = Array.from({ length: 20 }, (_, i) =>
       credential(`Key ${i}`, '2026-10-01T09:00:00.000Z'),
     );
+    const second = credential('Samsung Pass', '2026-10-02T09:00:00.000Z');
     const { idp, of } = cognito({
       listWebAuthnCredentials: async (input) =>
         'NextToken' in input
-          ? { Credentials: [credential('Samsung Pass', '2026-10-02T09:00:00.000Z')] }
+          ? { Credentials: [second] }
           : { Credentials: first, NextToken: 'page-2' },
     });
     const relay = environment(idp);
     const res = await relay(asking(PASSKEY_LIST_ROUTE));
-    const { passkeys } = bodyOf(res) as { passkeys: { name: string }[] };
-    expect(passkeys.map((p) => p.name)).toEqual([
-      ...first.map((c) => c.FriendlyCredentialName),
-      'Samsung Pass',
-    ]);
+    const { passkeys } = bodyOf(res) as { passkeys: { id: string; name: string }[] };
+    expect(passkeys.map((p) => [p.id, p.name])).toEqual(
+      [...first, second].map((c) => [c.CredentialId, c.FriendlyCredentialName]),
+    );
     expect(of('listWebAuthnCredentials')).toEqual([
       { AccessToken: ACCESS, MaxResults: 20 },
       { AccessToken: ACCESS, MaxResults: 20, NextToken: 'page-2' },
@@ -1846,12 +1862,21 @@ describe('the passkey calls, made with the token the session’s row holds', () 
 
   // AN ANSWER COGNITO CANNOT GIVE OFFERS NOTHING: a shorter list would read as fewer passkeys.
   for (const [what, credentials] of [
-    ['a credential with no creation date', [{ FriendlyCredentialName: 'x' }]],
-    ['a credential with no name', [{ CreatedAt: new Date() }]],
+    ['a credential with no creation date', [{ CredentialId: 'c', FriendlyCredentialName: 'x' }]],
+    ['a credential with no name', [{ CredentialId: 'c', CreatedAt: new Date() }]],
+    ['a credential with no ID', [{ FriendlyCredentialName: 'x', CreatedAt: new Date() }]],
+    [
+      'a credential whose ID is empty',
+      [{ CredentialId: '', FriendlyCredentialName: 'x', CreatedAt: new Date() }],
+    ],
+    [
+      'a credential whose ID is no text',
+      [{ CredentialId: 7, FriendlyCredentialName: 'x', CreatedAt: new Date() }],
+    ],
     ['a credential that is not an object', [null]],
     [
       'a credential whose creation date is no date',
-      [{ FriendlyCredentialName: 'x', CreatedAt: new Date(NaN) }],
+      [{ CredentialId: 'c', FriendlyCredentialName: 'x', CreatedAt: new Date(NaN) }],
     ],
   ] as const) {
     it(`answers ${what} as its own failure, never as a shorter list`, async () => {
@@ -1931,6 +1956,68 @@ describe('the passkey calls, made with the token the session’s row holds', () 
     ]);
   });
 
+  it('deletes with the token and the ID asked for, and answers deleted', async () => {
+    const { idp, of } = cognito();
+    const relay = environment(idp, JUST_SIGNED_IN);
+    const res = await relay(asking(PASSKEY_DELETE_ROUTE, { sub: ACCOUNT, id: PASSKEY_ID }));
+    expect([res.statusCode, res.body, res.cookies]).toEqual([
+      200,
+      '{"status":"deleted"}',
+      undefined,
+    ]);
+    expect(of('deleteWebAuthnCredential')).toEqual([
+      { AccessToken: ACCESS, CredentialId: PASSKEY_ID },
+    ]);
+  });
+
+  // THE RELAY KNOWS NO PATTERN OF AN ID, which Cognito does not document: any text is Cognito's to judge.
+  it.each(['not base64 at all!', 'AAECAw==', 'x'.repeat(300)])(
+    'hands Cognito the ID %j as it was asked for',
+    async (id) => {
+      const { idp, of } = cognito();
+      const res = await environment(
+        idp,
+        JUST_SIGNED_IN,
+      )(asking(PASSKEY_DELETE_ROUTE, { sub: ACCOUNT, id }));
+      expect(res.statusCode).toBe(200);
+      expect(of('deleteWebAuthnCredential')).toEqual([{ AccessToken: ACCESS, CredentialId: id }]);
+    },
+  );
+
+  // COGNITO CANNOT TELL THEM APART: a passkey already deleted, never issued, malformed or another
+  // user's all answer ResourceNotFoundException, so each is one that is not there to delete. On the
+  // other routes the same name stays a fault (the refusals below).
+  it('answers a passkey Cognito reports as not found as deleted, and logs no error', async () => {
+    const { idp, of } = cognito({
+      deleteWebAuthnCredential: async () => {
+        throw refusal('ResourceNotFoundException');
+      },
+    });
+    const res = await environment(
+      idp,
+      JUST_SIGNED_IN,
+    )(asking(PASSKEY_DELETE_ROUTE, { sub: ACCOUNT, id: PASSKEY_ID }));
+    expect([res.statusCode, res.body, res.cookies]).toEqual([
+      200,
+      '{"status":"deleted"}',
+      undefined,
+    ]);
+    expect(of('deleteWebAuthnCredential')).toHaveLength(1);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('publishes the body as the account and the ID, each text, and nothing else', () => {
+    const { schema } = PASSKEY_DELETE_BODY.content['application/json'];
+    expect(PASSKEY_DELETE_BODY.required).toBe(true);
+    expect(schema.type).toBe('object');
+    expect(schema.additionalProperties).toBe(false);
+    expect([...schema.required].sort()).toEqual(['id', 'sub']);
+    expect(schema.properties).toEqual({
+      sub: { type: 'string', minLength: 1 },
+      id: { type: 'string', minLength: 1 },
+    });
+  });
+
   // AN ANSWER COGNITO CANNOT GIVE OFFERS NOTHING: read as no passkeys, it would offer one.
   it('answers a list that carries no credentials as its own failure, never as none', async () => {
     const { idp } = cognito({ listWebAuthnCredentials: async () => ({}) });
@@ -1985,11 +2072,35 @@ describe('the passkey calls, made with the token the session’s row holds', () 
           listWebAuthnCredentials: refused,
           startWebAuthnRegistration: refused,
           completeWebAuthnRegistration: refused,
+          deleteWebAuthnCredential: refused,
         });
         const relay = environment(idp, JUST_SIGNED_IN);
         const res = await relay(asking(route, body));
         expect([res.statusCode, res.body, res.cookies]).toEqual([status, answer, undefined]);
         expect(vi.mocked(console.error).mock.calls.length > 0).toBe(status === 500);
+      });
+    }
+
+    // ONLY A DELETE READS IT AS DONE: a list, a start or a completion names no passkey Cognito could
+    // fail to find, so there it is a fault, and logged.
+    if (route !== PASSKEY_DELETE_ROUTE) {
+      it(`answers ResourceNotFoundException on ${route} with 500, setting no cookie`, async () => {
+        const refused = async () => {
+          throw refusal('ResourceNotFoundException');
+        };
+        const { idp } = cognito({
+          listWebAuthnCredentials: refused,
+          startWebAuthnRegistration: refused,
+          completeWebAuthnRegistration: refused,
+        });
+        const relay = environment(idp, JUST_SIGNED_IN);
+        const res = await relay(asking(route, body));
+        expect([res.statusCode, res.body, res.cookies]).toEqual([
+          500,
+          '{"error":"internal"}',
+          undefined,
+        ]);
+        expect(console.error).toHaveBeenCalled();
       });
     }
   }
@@ -2011,6 +2122,18 @@ describe('the passkey calls, made with the token the session’s row holds', () 
       [CREDENTIAL],
       'text',
     ].map((body): [string, unknown] => [PASSKEY_COMPLETE_ROUTE, body]),
+    ...[
+      {},
+      { id: PASSKEY_ID },
+      { sub: ACCOUNT },
+      { sub: '', id: PASSKEY_ID },
+      { sub: ACCOUNT, id: '' },
+      { sub: ACCOUNT, id: 7 },
+      { sub: ACCOUNT, id: PASSKEY_ID, extra: 'x' },
+      [ACCOUNT, PASSKEY_ID],
+      'text',
+      null,
+    ].map((body): [string, unknown] => [PASSKEY_DELETE_ROUTE, body]),
   ];
   for (const [route, body] of malformed) {
     it(`refuses ${route} with ${JSON.stringify(body)}, asking Cognito nothing`, async () => {
@@ -2244,6 +2367,228 @@ describe('a completed registration asks for the passkey-added notice', () => {
       const { idp } = cognito();
 
       await answeredAndLogged(await registering(idp));
+    });
+  });
+});
+
+// THE HOLDER IS TOLD THAT A PASSKEY WAS DELETED once Cognito has deleted it (NIST SP 800-63B-4 asks the
+// CSP to notify the subscriber when an authenticator is invalidated), and what becomes of the notice
+// never changes the answer: the passkey is gone.
+describe('a deleted passkey asks for the passkey-removed notice', () => {
+  const REMOVAL = { sub: ACCOUNT, id: PASSKEY_ID };
+  const DELETED = '{"status":"deleted"}';
+  const CLOCK = after(90);
+  const removed = {
+    kind: 'passkey-removed',
+    userId: ACCOUNT,
+    params: { removedAt: new Date(CLOCK()).toISOString() },
+  };
+  const deleting = (
+    idp: IdentityClient,
+    notifier?: Notifier,
+    open?: Open,
+    event: ApiEvent = asking(PASSKEY_DELETE_ROUTE, REMOVAL),
+  ) => environment(idp, CLOCK, PASSES, open, notifier)(event);
+  const deleteRefused = (name: string): Partial<IdentityClient> => ({
+    deleteWebAuthnCredential: async () => {
+      throw refusal(name);
+    },
+  });
+
+  it('invokes the mail function once, asynchronously, naming the account and the instant, and no address or passkey', async () => {
+    const { idp } = cognito();
+
+    const res = await deleting(idp);
+
+    expect([res.statusCode, res.body]).toEqual([200, DELETED]);
+    expect(invoked).toEqual([
+      expect.objectContaining({ FunctionName: MAIL_FUNCTION, InvocationType: 'Event' }),
+    ]);
+    expect(sent()).toEqual([removed]);
+    expect(sent()[0]).not.toHaveProperty('to');
+    expect(invoked[0].Payload).not.toMatch(ADDRESS);
+    for (const secret of [ACCESS, BROWSER_SESSION, PASSKEY_ID])
+      expect(invoked[0].Payload).not.toContain(secret);
+  });
+
+  // The notice says a passkey was deleted, which is false until Cognito has deleted it.
+  it('asks for it only once Cognito has deleted the passkey', async () => {
+    const order: string[] = [];
+    const { idp } = cognito({
+      deleteWebAuthnCredential: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push('Cognito deleted the passkey');
+        return {};
+      },
+    });
+    const notifier: Notifier = {
+      invoke: async (input) => {
+        invoked.push(input);
+        order.push('the notice was asked for');
+        return {};
+      },
+    };
+
+    await deleting(idp, notifier);
+
+    expect(order).toEqual(['Cognito deleted the passkey', 'the notice was asked for']);
+  });
+
+  describe('asks for nothing', () => {
+    it.each([
+      'NotAuthorizedException',
+      'InvalidParameterException',
+      'LimitExceededException',
+      'TooManyRequestsException',
+      'InternalErrorException',
+    ])('when Cognito refuses the delete with %s', async (name) => {
+      const { idp, of } = cognito(deleteRefused(name));
+
+      const res = await deleting(idp);
+
+      expect(of('deleteWebAuthnCredential')).toHaveLength(1);
+      expect(res.statusCode).not.toBe(200);
+      expect(invoked).toEqual([]);
+    });
+
+    // A PASSKEY THAT IS NOT THERE was deleted before, or never was, and this call deleted nothing.
+    it('for a passkey Cognito does not find, which it answers as deleted', async () => {
+      const { idp, of } = cognito(deleteRefused('ResourceNotFoundException'));
+
+      const res = await deleting(idp);
+
+      expect([res.statusCode, res.body]).toEqual([200, DELETED]);
+      expect(of('deleteWebAuthnCredential')).toHaveLength(1);
+      expect(invoked).toEqual([]);
+      expect(console.error).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { sub: ACCOUNT },
+      { id: PASSKEY_ID },
+      { sub: ACCOUNT, id: '' },
+      { sub: ACCOUNT, id: 7 },
+      { sub: ACCOUNT, id: PASSKEY_ID, extra: 'x' },
+    ])('for the malformed body %j', async (body) => {
+      const { idp, calls } = cognito();
+
+      const res = await deleting(idp, undefined, undefined, asking(PASSKEY_DELETE_ROUTE, body));
+
+      expect(res.statusCode).toBe(400);
+      expect(calls).toEqual([]);
+      expect(invoked).toEqual([]);
+    });
+
+    it('for a session of another account than the body names', async () => {
+      const { idp, calls } = cognito();
+      const other = asking(PASSKEY_DELETE_ROUTE, {
+        sub: '5a1b2c3d-0000-4000-8000-0000000000a2',
+        id: PASSKEY_ID,
+      });
+
+      const res = await deleting(idp, undefined, undefined, other);
+
+      expect([res.statusCode, res.body]).toEqual([401, NOT_AUTHORIZED]);
+      expect(calls).toEqual([]);
+      expect(invoked).toEqual([]);
+    });
+
+    it('for no session, nor for a token that lacks the passkey scope', async () => {
+      const { idp, calls } = cognito();
+      const none = bySession(PASSKEY_DELETE_ROUTE, undefined, REMOVAL);
+
+      const unsigned = await deleting(idp, undefined, undefined, none);
+      const federated = await deleting(idp, undefined, withLiveSession(GOOGLE_ACCESS));
+
+      expect([unsigned.statusCode, federated.statusCode]).toEqual([401, 403]);
+      expect(calls).toEqual([]);
+      expect(invoked).toEqual([]);
+    });
+
+    // The default session signed in at the instant `after` counts from, so 300 seconds on is the first one too old.
+    it('for a sign-in five minutes old', async () => {
+      const { idp, calls } = cognito();
+
+      const res = await environment(idp, after(300))(asking(PASSKEY_DELETE_ROUTE, REMOVAL));
+
+      expect([res.statusCode, res.body]).toEqual([401, NEW_SIGN_IN_NEEDED]);
+      expect(calls).toEqual([]);
+      expect(invoked).toEqual([]);
+    });
+
+    it.each([PASSKEY_LIST_ROUTE, PASSKEY_START_ROUTE])(
+      'on %s, which remove nothing',
+      async (route) => {
+        const { idp } = cognito();
+
+        const res = await deleting(idp, undefined, undefined, asking(route));
+
+        expect(res.statusCode).toBe(200);
+        expect(invoked).toEqual([]);
+      },
+    );
+  });
+
+  // The passkey is gone and cannot be restored, so no failure to ask is the route's: it costs a log
+  // line that names the notice and the account, and no address or token.
+  describe('an invoke that fails', () => {
+    let watched: ReturnType<typeof watchConsole>;
+    beforeEach(() => {
+      watched = watchConsole();
+    });
+    afterEach(() => watched.restore());
+
+    const answeredAndLogged = async (res: ApiResult) => {
+      expect([res.statusCode, res.body, res.cookies]).toEqual([200, DELETED, undefined]);
+      const lines = watched.lines();
+      expect(lines.some((line) => line.includes('passkey-removed') && line.includes(ACCOUNT))).toBe(
+        true,
+      );
+      for (const line of lines) {
+        expect(line).not.toMatch(ADDRESS);
+        for (const secret of [ACCESS, ACCESS.split('.')[1], BROWSER_SESSION])
+          expect(line).not.toContain(secret);
+      }
+    };
+
+    it.each([
+      [
+        'rejects',
+        {
+          invoke: async (input) => {
+            invoked.push(input);
+            throw Object.assign(new Error(`Rate exceeded for ${EMAIL}`), {
+              name: 'TooManyRequestsException',
+            });
+          },
+        },
+      ],
+      [
+        'throws',
+        {
+          invoke: (input) => {
+            invoked.push(input);
+            throw new Error(`The client could not be built for ${EMAIL}`);
+          },
+        },
+      ],
+    ] as [string, Notifier][])(
+      'answers deleted as it would without it when the invoke %s',
+      async (_how, notifier) => {
+        const { idp, of } = cognito();
+
+        await answeredAndLogged(await deleting(idp, notifier));
+
+        expect(invoked).toHaveLength(1);
+        expect(of('deleteWebAuthnCredential')).toHaveLength(1);
+      },
+    );
+
+    it('answers deleted as it would without it when the function’s name is not set', async () => {
+      vi.stubEnv('MAIL_FUNCTION_NAME', undefined);
+      const { idp } = cognito();
+
+      await answeredAndLogged(await deleting(idp));
     });
   });
 });
@@ -3548,6 +3893,7 @@ describe('a request the relay does not answer at all', () => {
       PASSKEY_COMPLETE_ROUTE,
       asking(PASSKEY_COMPLETE_ROUTE, { sub: ACCOUNT, credential: CREDENTIAL }),
     ],
+    [PASSKEY_DELETE_ROUTE, asking(PASSKEY_DELETE_ROUTE, { sub: ACCOUNT, id: PASSKEY_ID })],
   ];
   const forged: [string, Record<string, string | undefined>][] = [
     ['no custom header', { 'x-csrf': undefined }],
@@ -3653,6 +3999,7 @@ const PASSKEYS_REFUSED = (name: string): Partial<IdentityClient> => ({
   listWebAuthnCredentials: refusing(name),
   startWebAuthnRegistration: refusing(name),
   completeWebAuthnRegistration: refusing(name),
+  deleteWebAuthnCredential: refusing(name),
 });
 
 /** A relay over the table, its clock one the test moves. A pool that issues `ROW_ACCESS` to a
@@ -3886,17 +4233,17 @@ describe('a sign-out answers that it is signed out, clears only the session’s 
 });
 
 // THE SEALED TOKEN IS THE ROW'S: a session 23 hours old and kept in use still lists and completes a
-// passkey, and still starts one behind a recent sign-in (`a registration starts only behind…`), while
-// the token Cognito gave it lives; once that is dead the call says a new sign-in is needed and the
-// session goes on.
-describe('the passkey calls take the token from the session’s row, however old the session; a start needs a recent sign-in', () => {
+// passkey, and still starts one or deletes one behind a recent sign-in (`a passkey is started or
+// deleted only behind…`), while the token Cognito gave it lives; once that is dead the call says a new
+// sign-in is needed and the session goes on.
+describe('the passkey calls take the token from the session’s row, however old the session; a start and a delete need a recent sign-in', () => {
   let db: PGlite;
   beforeEach(async () => {
     db = await userDb();
   });
 
   /** Signed in at the start of the day and still in use 23 hours on: its last use moved, as a data
-   *  call moves it. A start asks for a sign-in under five minutes old, so for it alone
+   *  call moves it. A start and a delete ask for a sign-in under five minutes old, so for them alone
    *  the row's sign-in is moved to a minute ago; the other two ask no age. */
   const agedFor = async (
     route: string,
@@ -3909,7 +4256,9 @@ describe('the passkey calls take the token from the session’s row, however old
     await db.query('UPDATE "session" SET last_used_at = $1::timestamptz', [
       new Date(world.clock.now - 60_000).toISOString(),
     ]);
-    if (route === PASSKEY_START_ROUTE) await signedInAt(db, id, world.clock.now - 60_000);
+    if (route === PASSKEY_START_ROUTE || route === PASSKEY_DELETE_ROUTE) {
+      await signedInAt(db, id, world.clock.now - 60_000);
+    }
     return { ...world, id };
   };
 
@@ -3926,6 +4275,12 @@ describe('the passkey calls take the token from the session’s row, however old
       { credential: CREDENTIAL },
       'completeWebAuthnRegistration',
       { AccessToken: ROW_ACCESS, Credential: CREDENTIAL },
+    ],
+    [
+      PASSKEY_DELETE_ROUTE,
+      { id: PASSKEY_ID },
+      'deleteWebAuthnCredential',
+      { AccessToken: ROW_ACCESS, CredentialId: PASSKEY_ID },
     ],
   ] as const;
 
@@ -4031,10 +4386,10 @@ describe('the passkey calls take the token from the session’s row, however old
 });
 
 // A REGISTRATION BINDS A NEW WAY IN, so its start asks a sign-in under five minutes old (NIST SP
-// 800-63B-4 §4.1.2.1), the row's `authenticated_at` as sign-out everywhere's five minutes are. Only the
-// start asks: the list and the completion, which carries the credential the start's challenge made,
-// keep working however old the sign-in.
-describe('a registration starts only behind a sign-in under five minutes old', () => {
+// 800-63B-4 §4.1.2.1), the row's `authenticated_at` as sign-out everywhere's five minutes are, and a
+// delete, which takes a way in away, asks the same. Only those two ask: the list and the completion,
+// which carries the credential the start's challenge made, keep working however old the sign-in.
+describe('a passkey is started or deleted only behind a sign-in under five minutes old', () => {
   let db: PGlite;
   beforeEach(async () => {
     db = await userDb();
@@ -4051,42 +4406,68 @@ describe('a registration starts only behind a sign-in under five minutes old', (
     return { ...world, id };
   };
 
-  for (const seconds of [0, 1, 299]) {
-    it(`admits a sign-in ${seconds} seconds old, with the token the row holds`, async () => {
-      const { relay, pool, id } = await signedAgo(seconds);
-      const res = await relay(bySession(PASSKEY_START_ROUTE, id, body));
-      expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([
-        200,
-        { options: CREATION_OPTIONS },
-        undefined,
-      ]);
-      expect(pool.of('startWebAuthnRegistration')).toEqual([{ AccessToken: ROW_ACCESS }]);
+  /** The two calls that ask: what each takes beyond the account, what Cognito is asked, what it answers. */
+  const ASKING = [
+    [
+      PASSKEY_START_ROUTE,
+      {},
+      'startWebAuthnRegistration',
+      { AccessToken: ROW_ACCESS },
+      { options: CREATION_OPTIONS },
+    ],
+    [
+      PASSKEY_DELETE_ROUTE,
+      { id: PASSKEY_ID },
+      'deleteWebAuthnCredential',
+      { AccessToken: ROW_ACCESS, CredentialId: PASSKEY_ID },
+      { status: 'deleted' },
+    ],
+  ] as const;
+
+  for (const [route, extra, op, given, answer] of ASKING) {
+    describe(route, () => {
+      const asked = { ...body, ...extra };
+
+      for (const seconds of [0, 1, 299]) {
+        it(`admits a sign-in ${seconds} seconds old, with the token the row holds`, async () => {
+          const { relay, pool, id } = await signedAgo(seconds);
+          const res = await relay(bySession(route, id, asked));
+          expect([res.statusCode, bodyOf(res), res.cookies]).toEqual([200, answer, undefined]);
+          expect(pool.of(op)).toEqual([given]);
+        });
+      }
+
+      for (const seconds of [300, 301, 86_000]) {
+        it(`refuses a sign-in ${seconds} seconds old, asking Cognito nothing and leaving the session as it was`, async () => {
+          const { relay, pool, id } = await signedAgo(seconds);
+          const before = await tableOf(db);
+          const res = await relay(bySession(route, id, asked));
+          expect([res.statusCode, res.body, res.cookies]).toEqual([
+            401,
+            NEW_SIGN_IN_NEEDED,
+            undefined,
+          ]);
+          expect(pool.of(op)).toEqual([]);
+          expect(invoked).toEqual([]);
+          expect(await tableOf(db)).toEqual(before);
+        });
+      }
+
+      // SCOPE IS JUDGED FIRST: a newer Google sign-in would still lack it, so asking for one would send
+      // the account round in a circle.
+      it('answers a Google session’s old row 403 for the scope it lacks, asking Cognito nothing', async () => {
+        const { relay, pool, id } = await signedAgo(400, GOOGLE);
+        const res = await relay(bySession(route, id, asked));
+        expect([res.statusCode, res.body, res.cookies]).toEqual([
+          403,
+          '{"error":"insufficient_scope"}',
+          undefined,
+        ]);
+        expect(pool.of(op)).toEqual([]);
+        expect(invoked).toEqual([]);
+      });
     });
   }
-
-  for (const seconds of [300, 301, 86_000]) {
-    it(`refuses a sign-in ${seconds} seconds old, asking Cognito nothing and leaving the session as it was`, async () => {
-      const { relay, pool, id } = await signedAgo(seconds);
-      const before = await tableOf(db);
-      const res = await relay(bySession(PASSKEY_START_ROUTE, id, body));
-      expect([res.statusCode, res.body, res.cookies]).toEqual([401, NEW_SIGN_IN_NEEDED, undefined]);
-      expect(pool.of('startWebAuthnRegistration')).toEqual([]);
-      expect(await tableOf(db)).toEqual(before);
-    });
-  }
-
-  // SCOPE IS JUDGED FIRST: a newer Google sign-in would still lack it, so asking for one would send
-  // the account round in a circle.
-  it('answers a Google session’s old row 403 for the scope it lacks, asking Cognito nothing', async () => {
-    const { relay, pool, id } = await signedAgo(400, GOOGLE);
-    const res = await relay(bySession(PASSKEY_START_ROUTE, id, body));
-    expect([res.statusCode, res.body, res.cookies]).toEqual([
-      403,
-      '{"error":"insufficient_scope"}',
-      undefined,
-    ]);
-    expect(pool.of('startWebAuthnRegistration')).toEqual([]);
-  });
 
   it.each([
     [PASSKEY_LIST_ROUTE, {}, 'listWebAuthnCredentials'],
@@ -4578,6 +4959,7 @@ describe('no answer of any relay route holds a Cognito token, and the only cooki
     [PASSKEY_LIST_ROUTE]: passkeys(PASSKEY_LIST_ROUTE, {}),
     [PASSKEY_START_ROUTE]: passkeys(PASSKEY_START_ROUTE, {}),
     [PASSKEY_COMPLETE_ROUTE]: passkeys(PASSKEY_COMPLETE_ROUTE, { credential: CREDENTIAL }),
+    [PASSKEY_DELETE_ROUTE]: passkeys(PASSKEY_DELETE_ROUTE, { id: PASSKEY_ID }),
     [SESSION_ROUTE]: async ({ relay, password }) => [
       await relay(bySession(SESSION_ROUTE, await password())),
       await relay(bySession(SESSION_ROUTE, undefined)),

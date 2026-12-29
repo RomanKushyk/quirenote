@@ -12,7 +12,7 @@ import { PALETTE } from './palette.ts';
 // so a render can be laid beside the signed frames.
 const ORIGIN = 'https://quirenote.com';
 // The notices' instants and day are strings, as an event is when it crosses Lambda. Kyiv is UTC+2 in
-// November and December: 14:32, 14:41, 09:10, 00:05, 16:05, 11:20 and 10:40 on the spec's days.
+// November and December: 14:32, 14:41 twice, 09:10, 00:05, 16:05, 11:20 and 10:40 on the spec's days.
 const SAMPLE: { [K in Kind]: Params[K] } = {
   invitation: {
     origin: ORIGIN,
@@ -21,6 +21,7 @@ const SAMPLE: { [K in Kind]: Params[K] } = {
   },
   code: { origin: ORIGIN },
   'passkey-added': { origin: ORIGIN, addedAt: '2026-11-07T12:41:00.000Z' },
+  'passkey-removed': { origin: ORIGIN, removedAt: '2026-12-29T12:41:00.000Z' },
   welcome: { origin: ORIGIN },
   'deletion-scheduled': {
     origin: ORIGIN,
@@ -39,6 +40,7 @@ const COGNITO = ALL.filter(({ kind }) => kind === 'invitation' || kind === 'code
 const BY_ADMIN = ['account-disabled', 'account-enabled', 'account-deleted-by-admin'] as const;
 const NOTICE_KINDS = [
   'passkey-added',
+  'passkey-removed',
   'welcome',
   'deletion-scheduled',
   'deletion-cancelled',
@@ -47,8 +49,8 @@ const NOTICE_KINDS = [
 ] as const;
 const NOTICES = NOTICE_KINDS.flatMap((kind) => LANGUAGES.map((language) => ({ kind, language })));
 // The letters whose note tells the reader to write to support, beyond the footer's mention.
-const WRITE_TO_SUPPORT_CASES = ([...BY_ADMIN, 'passkey-added'] as const).flatMap((kind) =>
-  LANGUAGES.map((language) => ({ kind, language })),
+const WRITE_TO_SUPPORT_CASES = ([...BY_ADMIN, 'passkey-added', 'passkey-removed'] as const).flatMap(
+  (kind) => LANGUAGES.map((language) => ({ kind, language })),
 );
 const rendered = async (kind: Kind, language: (typeof LANGUAGES)[number]) =>
   render(kind, language, SAMPLE[kind] as never);
@@ -80,7 +82,7 @@ describe('every kind renders in both languages, within the limits that drop or c
     expect(text).not.toContain('{####}');
   });
 
-  it('lists the eight notices, so the loops over every kind read them', () => {
+  it('lists the nine notices, so the loops over every kind read them', () => {
     expect(KINDS).toEqual(expect.arrayContaining([...NOTICE_KINDS]));
   });
 
@@ -185,6 +187,30 @@ const SIGNED: Record<(typeof NOTICE_KINDS)[number], Record<'uk' | 'en', Signed>>
       preheader: 'On 07.11.2026 at 14:41. If this was you, no action is needed.',
       body: [
         'On 07.11.2026 at 14:41 Kyiv time, a passkey was added to your account. You can now use it to sign in instead of a password.',
+        'If this was you, no action is needed.',
+      ],
+      noteLead: 'Wasn’t you?',
+      note: 'Write to support@quirenote.com as soon as possible, and we’ll temporarily disable the account to protect your data.',
+      footer: FOOTER_ACCOUNT.en,
+    },
+  },
+  'passkey-removed': {
+    uk: {
+      subject: 'Ключ доступу видалено',
+      preheader: '29.12.2026 о 14:41. Якщо це були Ви, нічого робити не потрібно.',
+      body: [
+        '29.12.2026 о 14:41 за київським часом з Вашого облікового запису видалено ключ доступу. Увійти ним більше не можна.',
+        'Якщо це були Ви, нічого робити не потрібно.',
+      ],
+      noteLead: 'Це були не Ви?',
+      note: 'Якнайшвидше напишіть на support@quirenote.com — ми тимчасово вимкнемо обліковий запис, щоб захистити Ваші дані.',
+      footer: FOOTER_ACCOUNT.uk,
+    },
+    en: {
+      subject: 'A passkey was deleted',
+      preheader: 'On 29.12.2026 at 14:41. If this was you, no action is needed.',
+      body: [
+        'On 29.12.2026 at 14:41 Kyiv time, a passkey was deleted from your account. It can no longer be used to sign in.',
         'If this was you, no action is needed.',
       ],
       noteLead: 'Wasn’t you?',
@@ -481,18 +507,28 @@ describe('the notices', () => {
     expect(reading(text)).not.toContain('07.12.2026');
   });
 
-  // The instant is the relay's clock at the registration, not the sample's: 08:15Z is 10:15 in Kyiv.
-  it.each(LANGUAGES)(
-    'the passkey notice follows the instant it is given, in %s',
-    async (language) => {
-      const { preheader, html, text } = await render('passkey-added', language, {
-        origin: ORIGIN,
-        addedAt: '2027-01-05T08:15:00.000Z',
-      });
+  // The instant is the relay's clock at the registration or the delete, not the sample's: 08:15Z is
+  // 10:15 in Kyiv.
+  const AT = '2027-01-05T08:15:00.000Z';
+  it.each(
+    (
+      [
+        { kind: 'passkey-added', params: { origin: ORIGIN, addedAt: AT }, sampleDay: '07.11.2026' },
+        {
+          kind: 'passkey-removed',
+          params: { origin: ORIGIN, removedAt: AT },
+          sampleDay: '29.12.2026',
+        },
+      ] as const
+    ).flatMap((notice) => LANGUAGES.map((language) => ({ ...notice, language }))),
+  )(
+    'the $kind notice follows the instant it is given, in $language',
+    async ({ kind, params, sampleDay, language }) => {
+      const { preheader, html, text } = await render(kind, language, params);
       for (const part of [preheader, stripTags(html), reading(text)]) {
         expect(part).toContain('05.01.2027');
         expect(part).toContain('10:15');
-        expect(part).not.toContain('07.11.2026');
+        expect(part).not.toContain(sampleDay);
         expect(part).not.toContain('14:41');
       }
     },
