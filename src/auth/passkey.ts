@@ -12,6 +12,8 @@ export interface PasskeyDeps {
   check: () => Promise<boolean>;
   /** The OS dialog that makes a passkey: resolves with it as JSON, rejects however it did not. */
   register: (options: PublicKeyCredentialCreationOptionsJSON) => Promise<unknown>;
+  /** Tells the browser a passkey is gone; nothing of it comes back. */
+  tellGone: (credentialId: string) => void;
 }
 
 /** A plain 401 names no cause: the session over, or another tab's re-authentication that replaced it. One
@@ -80,4 +82,35 @@ export async function addPasskey(
   }
   const done = await admitted(deps, sub, () => deps.relay('passkey/complete', { sub, credential }));
   return done.kind === 'registered' ? 'created' : refusedAs(done);
+}
+
+/** What came of it; `reauthenticate` asks for a new sign-in first, and `googleSession` is one that can
+ *  delete none. One already gone is `deleted`, as the relay answers it. */
+export type Deletion = 'deleted' | 'reauthenticate' | 'googleSession' | 'offline' | 'failed';
+
+/** Deletes one of the account's passkeys, then tells the browser, which may hold a copy. */
+export async function deletePasskey(deps: PasskeyDeps, id: string): Promise<Deletion> {
+  const sub = deps.account();
+  if (sub === undefined) return 'failed';
+  const answer = await admitted(deps, sub, () => deps.relay('passkey/delete', { sub, id }));
+  if (answer.kind !== 'deleted') return refusedAs(answer);
+  deps.tellGone(id);
+  return 'deleted';
+}
+
+/** WebAuthn L3 §5.1.10's call for one ID, which TypeScript's DOM types do not have. */
+interface Signals {
+  signalUnknownCredential?: (gone: { rpId: string; credentialId: string }) => Promise<void>;
+}
+
+/** THE BROWSER IS TOLD, NOT ASKED: what its passkey store does with it is never answered, and a
+ *  browser without the call, or on a host outside the relying party, says nothing on the page. */
+export async function tellGone(rpId: string | undefined, credentialId: string): Promise<void> {
+  if (rpId === undefined) return;
+  const { PublicKeyCredential: browser } = globalThis as { PublicKeyCredential?: Signals };
+  try {
+    await browser?.signalUnknownCredential?.({ rpId, credentialId });
+  } catch {
+    // Refused, or not a function: the dialog has already said a copy may stay behind.
+  }
 }

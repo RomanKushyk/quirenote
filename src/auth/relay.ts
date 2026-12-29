@@ -8,7 +8,8 @@ export type RelayRoute =
   | 'google/complete'
   | 'passkey/list'
   | 'passkey/start'
-  | 'passkey/complete';
+  | 'passkey/complete'
+  | 'passkey/delete';
 
 /** Who the relay says is signed in. */
 export interface SignedInAs {
@@ -28,7 +29,7 @@ export interface Challenge {
 /** 400s: `invalid`, or a new password the pool's rule or history refuses; `botCheck`, the start's
  *  403 for its token; `googleSession`, a passkey call's 403 for a token without the scope, which a
  *  Google sign-in's is; `reauthenticate`, the 401 that asks for a new sign-in (RFC 9470 §3):
- *  sign-out everywhere's and a passkey start's for one too old, any passkey call's for a token
+ *  sign-out everywhere's and a passkey start's or delete's for one too old, any passkey call's for a token
  *  Cognito no longer takes; `throttled`, any 429; `failed`, all else. */
 export type Refusal =
   | 'notAuthorized'
@@ -45,8 +46,8 @@ export type Refusal =
 /** `signedIn` is a sign-in done, which says nothing of whose: the session check does. `google` is that
  *  check's word on whether Google is on; `logout`, Cognito's logout endpoint, which a sign-out names
  *  while it is, and so does a sign-out everywhere that finds this browser's session already over. The
- *  passkey calls answer the account's passkeys, the OS dialog's options, and a
- *  registration done. */
+ *  passkey calls answer the account's passkeys, the OS dialog's options, a registration done, and a
+ *  passkey deleted. */
 export type RelayAnswer =
   | { kind: 'signedIn' }
   | { kind: 'session'; account: SignedInAs; google?: boolean }
@@ -56,6 +57,7 @@ export type RelayAnswer =
   | { kind: 'passkeys'; passkeys: Passkey[] }
   | { kind: 'options'; options: Record<string, unknown> }
   | { kind: 'registered' }
+  | { kind: 'deleted' }
   | { kind: 'refused'; reason: Refusal; google?: boolean; logout?: string };
 
 export type RelayCall = (route: RelayRoute, body?: unknown) => Promise<RelayAnswer>;
@@ -74,8 +76,10 @@ const FORBIDDEN = new Map<unknown, Refusal>([
   ['insufficient_scope', 'googleSession'],
 ]);
 
-/** A passkey as the relay lists it: Cognito's name for it, which may be empty, and its Kyiv day. */
+/** A passkey as the relay lists it: the credential's ID, which a delete names, Cognito's name for it,
+ *  which may be empty, and its Kyiv day. */
 export interface Passkey {
+  id: string;
   name: string;
   createdAt: string;
 }
@@ -88,8 +92,8 @@ export const isDay = (d: unknown): d is string => {
 };
 
 const isPasskey = (p: unknown): p is Passkey => {
-  const { name, createdAt } = (p ?? {}) as Record<string, unknown>;
-  return typeof name === 'string' && isDay(createdAt);
+  const { id, name, createdAt } = (p ?? {}) as Record<string, unknown>;
+  return typeof id === 'string' && id !== '' && typeof name === 'string' && isDay(createdAt);
 };
 
 /** The `error` a refusal's body names, or nothing. */
@@ -161,6 +165,7 @@ function read(route: RelayRoute, body: unknown): RelayAnswer {
     return { kind: 'options', options: b.options as Record<string, unknown> };
   }
   if (b.status === 'registered') return { kind: 'registered' };
+  if (b.status === 'deleted') return { kind: 'deleted' };
   return { kind: 'refused', reason: 'failed' };
 }
 

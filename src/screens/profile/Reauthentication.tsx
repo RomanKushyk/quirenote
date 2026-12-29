@@ -47,12 +47,12 @@ import { GoogleButton } from '../sign-in/GoogleButton';
 import { Field, LINK, PasswordInput, StepAlert } from '../sign-in/parts';
 import { type Reason as SignInReason, heldSpent } from '../sign-in/refusals';
 import { type BotCheckOf, afterPass, useBotCheck } from '../sign-in/useBotCheck';
-import { WINDOW_S } from './reauth-window';
+import { WINDOW_S, insideWindow } from './reauth-window';
 
 // THE RE-AUTHENTICATION STEP: the host's confirmation, a fresh sign-in, by a local credential or a
 // round trip to Google, then the host's action; a failed action keeps the proof, and its window
-// shows until it runs out. Sign-out everywhere, the deletion and a new passkey each bring their own
-// lines and action.
+// shows until it runs out. Sign-out everywhere, the deletion, a new passkey and a passkey's delete
+// each bring their own lines and action.
 
 /** The account's ways to prove it, from `GET /me/account` and the passkey list: Google is offered to an
  *  account with no password, alone or beside its passkey. */
@@ -69,6 +69,13 @@ export interface ReauthLines {
   action: string;
   busy: string;
   failed: string;
+}
+
+/** What the confirmation shows of an action its own press sent. */
+export interface Confirming {
+  busy: boolean;
+  /** Why it failed, for the foot of the buttons; the next press clears it. */
+  alert: ReactNode;
 }
 
 /** What the host's action came to: the page set out through Cognito's logout, or went its own way;
@@ -127,7 +134,9 @@ export function Reauthentication({
   act: action,
   stopsConfirmed = false,
   confirm,
+  confirmActs = false,
   onOpenAutoFocus,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   /** The signed-in account's, shown and sent: the address is not asked for again. */
@@ -146,8 +155,12 @@ export function Reauthentication({
    *  needs a press of its own (*Auth model*). */
   stopsConfirmed?: boolean;
   /** The host's first state; `proceed` swaps in the proof's. None opens on the proof's. */
-  confirm?: (proceed: () => void, cancel: ReactNode) => ReactNode;
+  confirm?: (proceed: () => void, cancel: ReactNode, confirming: Confirming) => ReactNode;
+  /** `proceed` runs the action from the confirmation while the sign-in is inside the window, and asks
+   *  for a proof only past it. */
+  confirmActs?: boolean;
   onOpenAutoFocus?: (event: Event) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const t = useT();
   const [step, setStep] = useState<Step>(() =>
@@ -304,8 +317,16 @@ export function Reauthentication({
     else void act();
   }
 
-  // RFC 9470 §3: the client repeats the request with the fresh sign-in, so no second press.
-  async function act() {
+  function proceed() {
+    if (acting) return;
+    if (confirmActs && insideWindow(session.authTime())) return void act('confirm');
+    setSaid(undefined);
+    setStep({ name: 'first' });
+  }
+
+  // RFC 9470 §3: the client repeats the request with the fresh sign-in, so no second press. Sent by
+  // the confirmation, no proof was made: a failure stays there, and one too old asks for the first.
+  async function act(from: 'confirm' | 'proof' = 'proof') {
     const current = begin();
     setProving(false);
     setActing(true);
@@ -317,11 +338,11 @@ export function Reauthentication({
     setActing(false);
     if (out.kind === 'reauthenticate') {
       go({ name: 'first' });
-      setExpired((n) => n + 1);
+      if (from === 'proof') setExpired((n) => n + 1);
     } else {
       setChecking(false);
       setFailure(out.sentence);
-      setStep({ name: 'confirmed' });
+      if (from === 'proof') setStep({ name: 'confirmed' });
       say('actionFailed');
     }
   }
@@ -478,11 +499,16 @@ export function Reauthentication({
               (event.currentTarget as HTMLElement).querySelector('h2')?.focus();
             }
       }
+      onCloseAutoFocus={onCloseAutoFocus}
     >
       {/* Each step leaves through the route change's exit, and the next one's blocks enter. */}
       <StepEntry>
         <StepBox key={step.name} className="flex flex-col">
-          {step.name === 'confirm' && confirm?.(() => setStep({ name: 'first' }), cancel)}
+          {step.name === 'confirm' &&
+            confirm?.(proceed, cancel, {
+              busy: acting,
+              alert: stepError && <StepAlert n={stepError.n}>{words(stepError.reason)}</StepAlert>,
+            })}
 
           {step.name === 'first' && (
             <>

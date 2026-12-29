@@ -57,6 +57,21 @@ describe('a relay call', () => {
     ]);
   });
 
+  it('reaches the passkey delete under /auth/passkey/delete, the account and the ID as JSON', async () => {
+    const fetch = answer(200, { status: 'deleted' });
+    await createRelay({ base: 'https://api.test', fetch })('passkey/delete', {
+      sub: 'u',
+      id: 'Y3JlZC1i',
+    });
+    expect(fetch).toHaveBeenCalledWith('https://api.test/auth/passkey/delete', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'x-csrf': '1', 'content-type': 'application/json' },
+      body: '{"sub":"u","id":"Y3JlZC1i"}',
+      signal: expect.any(AbortSignal),
+    });
+  });
+
   it('reaches sign-out everywhere under /auth/sign-out, the account as JSON', async () => {
     const fetch = answer(200, { status: 'signed_out' });
     await createRelay({ base: 'https://api.test', fetch })('sign-out/global', { sub: 'u' });
@@ -186,66 +201,86 @@ describe('a relay call', () => {
       'passkey/list',
       {
         passkeys: [
-          { name: 'Windows Hello', createdAt: '2026-10-24' },
-          { name: '', createdAt: '2026-10-23' },
+          { id: 'Y3JlZC1h', name: 'Windows Hello', createdAt: '2026-10-24' },
+          { id: 'Y3JlZC1i', name: '', createdAt: '2026-10-23' },
         ],
       },
       {
         kind: 'passkeys',
         passkeys: [
-          { name: 'Windows Hello', createdAt: '2026-10-24' },
-          { name: '', createdAt: '2026-10-23' },
+          { id: 'Y3JlZC1h', name: 'Windows Hello', createdAt: '2026-10-24' },
+          { id: 'Y3JlZC1i', name: '', createdAt: '2026-10-23' },
         ],
       },
     ],
     // One item it cannot read makes the whole list unreadable: a shorter one would miscount.
     [
       'passkey/list',
-      { passkeys: [{ name: 'x', createdAt: '2026-10-24' }, { name: 'y' }] },
+      {
+        passkeys: [
+          { id: 'Y3JlZC1h', name: 'x', createdAt: '2026-10-24' },
+          { id: 'Y3JlZC1i', name: 'y' },
+        ],
+      },
       { kind: 'refused', reason: 'failed' },
     ],
     [
       'passkey/list',
-      { passkeys: [{ name: 1, createdAt: '2026-10-24' }] },
+      { passkeys: [{ id: 'Y3JlZC1h', name: 1, createdAt: '2026-10-24' }] },
       { kind: 'refused', reason: 'failed' },
     ],
     [
       'passkey/list',
-      { passkeys: [{ name: 'x', createdAt: '24.10.2026' }] },
+      { passkeys: [{ id: 'Y3JlZC1h', name: 'x', createdAt: '24.10.2026' }] },
       { kind: 'refused', reason: 'failed' },
     ],
     ['passkey/list', { passkeys: [null] }, { kind: 'refused', reason: 'failed' }],
     [
       'passkey/list',
-      { passkeys: [{ name: 'x', createdAt: '2026-13-45' }] },
+      { passkeys: [{ id: 'Y3JlZC1h', name: 'x', createdAt: '2026-13-45' }] },
       { kind: 'refused', reason: 'failed' },
     ],
     [
       'passkey/list',
-      { passkeys: [{ name: 'x', createdAt: '2026-02-30' }] },
+      { passkeys: [{ id: 'Y3JlZC1h', name: 'x', createdAt: '2026-02-30' }] },
       { kind: 'refused', reason: 'failed' },
     ],
     [
       'passkey/list',
-      { passkeys: [{ name: 'x', createdAt: ['2026-10-24'] }] },
+      { passkeys: [{ id: 'Y3JlZC1h', name: 'x', createdAt: ['2026-10-24'] }] },
       { kind: 'refused', reason: 'failed' },
     ],
-    // An item that carries its ID beside the name and the day is read as before.
+    // THE ID IS WHAT A DELETE NAMES, so an item without a usable one makes the whole list unreadable,
+    // as any other field it lacks does: a card that could not be deleted would stand there.
+    [
+      'passkey/list',
+      { passkeys: [{ name: 'Windows Hello', createdAt: '2026-10-24' }] },
+      { kind: 'refused', reason: 'failed' },
+    ],
     [
       'passkey/list',
       {
         passkeys: [
           { id: 'Y3JlZC1h', name: 'Windows Hello', createdAt: '2026-10-24' },
-          { id: 'Y3JlZC1i', name: '', createdAt: '2026-10-23' },
+          { name: '', createdAt: '2026-10-23' },
         ],
       },
-      {
-        kind: 'passkeys',
-        passkeys: [
-          { id: 'Y3JlZC1h', name: 'Windows Hello', createdAt: '2026-10-24' },
-          { id: 'Y3JlZC1i', name: '', createdAt: '2026-10-23' },
-        ],
-      },
+      { kind: 'refused', reason: 'failed' },
+    ],
+    [
+      'passkey/list',
+      { passkeys: [{ id: '', name: 'Windows Hello', createdAt: '2026-10-24' }] },
+      { kind: 'refused', reason: 'failed' },
+    ],
+    [
+      'passkey/list',
+      { passkeys: [{ id: 7, name: 'Windows Hello', createdAt: '2026-10-24' }] },
+      { kind: 'refused', reason: 'failed' },
+    ],
+    [
+      'passkey/list',
+      { passkeys: [{ id: null, name: 'Windows Hello', createdAt: '2026-10-24' }] },
+      { kind: 'refused', reason: 'failed' },
     ],
     ['passkey/list', { passkeys: 'none' }, { kind: 'refused', reason: 'failed' }],
     ['passkey/list', { passkey: false }, { kind: 'refused', reason: 'failed' }],
@@ -258,6 +293,9 @@ describe('a relay call', () => {
     ['passkey/start', { options: 'c' }, { kind: 'refused', reason: 'failed' }],
     ['passkey/start', { options: [] }, { kind: 'refused', reason: 'failed' }],
     ['passkey/complete', { status: 'registered' }, { kind: 'registered' }],
+    ['passkey/delete', { status: 'deleted' }, { kind: 'deleted' }],
+    ['passkey/delete', {}, { kind: 'refused', reason: 'failed' }],
+    ['passkey/delete', { status: 'done' }, { kind: 'refused', reason: 'failed' }],
     ['sign-out', { status: 'signed_out' }, { kind: 'signedOut' }],
     [
       'sign-out',
@@ -443,6 +481,7 @@ describe('a relay call', () => {
       'passkey/list',
       'passkey/start',
       'passkey/complete',
+      'passkey/delete',
     ] as const) {
       expect(await createRelay({ base: undefined, fetch })(route, {}), route).toEqual({
         kind: 'refused',

@@ -4,7 +4,8 @@
 // applies the ops with core's own schemas and merge patch, and the settings with core's own, so a
 // client that sends the wrong op, the wrong tag or the wrong bytes is refused as the API refuses it.
 // The relay's session check answers too, and the sign-in calls that open one, so a page can sign in
-// through it, and its passkey list, start and completion, so the profile can read one and make one.
+// through it, and its passkey list, start, completion and delete, so the profile can read one, make
+// one and delete one.
 import { createHash } from 'node:crypto';
 
 import {
@@ -180,6 +181,12 @@ export interface FakeApi {
   /** Each passkey completion's body, as sent. A completion answers registered, and lists the passkey
    *  it made while the list is an array. */
   passkeyCompletes: unknown[];
+  /** What each passkey delete answers: the relay's `deleted`, a sign-in past its five minutes, a Google
+   *  session's 403, or a fault. A `deleted` takes that ID out of the list while the list is an array,
+   *  and answers the same for an ID it does not hold, as the relay does. */
+  passkeyDelete: 'ok' | 'tooOld' | 'google' | 'failed';
+  /** Each passkey delete's body, as sent. */
+  passkeyDeletes: unknown[];
   /** What sign-out everywhere answers, one per call, then a sign-out: `tooOld` is a sign-in past its
    *  five minutes, `endedHere` a session already over in this browser, `cookieGone` the plain refusal
    *  for a browser another tab signed out. */
@@ -241,6 +248,8 @@ export function fakeApi(
     passkeyStart: 'ok',
     passkeyStarts: [],
     passkeyCompletes: [],
+    passkeyDelete: 'ok',
+    passkeyDeletes: [],
     everywhere: [],
     everywhereSent: [],
     googleBegun: [],
@@ -251,6 +260,7 @@ export function fakeApi(
   const staged = new Map<string, Staged>();
   let mutations = 0;
   let opened = 0;
+  let made = 0;
 
   const served = (): ServedRows => ({
     assets: api.rows.assets,
@@ -750,9 +760,24 @@ export function fakeApi(
     if (path === '/auth/passkey/complete') {
       api.passkeyCompletes.push(JSON.parse(await original.text()));
       if (Array.isArray(api.passkeys)) {
-        api.passkeys.push({ name: 'Windows Hello', createdAt: '2026-07-28' });
+        made += 1;
+        api.passkeys.push({ id: `made-${made}`, name: 'Windows Hello', createdAt: '2026-07-28' });
       }
       return json({ status: 'registered' });
+    }
+    if (path === '/auth/passkey/delete') {
+      const body = JSON.parse(await original.text()) as { id?: unknown };
+      api.passkeyDeletes.push(body);
+      if (api.passkeyDelete === 'tooOld') {
+        return json({ error: 'insufficient_user_authentication' }, 401);
+      }
+      if (api.passkeyDelete === 'google') return json({ error: 'insufficient_scope' }, 403);
+      if (api.passkeyDelete === 'failed') return json({ error: 'internal' }, 500);
+      if (Array.isArray(api.passkeys)) {
+        const at = api.passkeys.findIndex((p) => p.id === body.id);
+        if (at >= 0) api.passkeys.splice(at, 1);
+      }
+      return json({ status: 'deleted' });
     }
     if (path === '/auth/google/begin') {
       const body = await original.text();

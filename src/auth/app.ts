@@ -9,7 +9,7 @@ import type { Answer } from './access';
 import { createApply } from './apply';
 import { botCheckSitekeyFor, environmentFor } from './environment';
 import { beginGoogle } from './google';
-import { type PasskeyDeps, hasPasskey } from './passkey';
+import { type PasskeyDeps, hasPasskey, tellGone } from './passkey';
 import { offerAnswered } from './passkey-offer';
 import { createRelay } from './relay';
 import { createSession } from './session';
@@ -37,6 +37,7 @@ export const passkeyDeps: PasskeyDeps = {
   account: () => session.account(),
   check: () => session.check(),
   register: (optionsJSON) => startRegistration({ optionsJSON }),
+  tellGone: (credentialId) => void tellGone(environment?.rpId, credentialId),
 };
 
 export const signInDeps: SignInDeps = {

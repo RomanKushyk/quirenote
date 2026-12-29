@@ -2097,6 +2097,14 @@ WebAuthn's concern (L3 §14.6.3) is an ID shown to a caller who is not authentic
 ANSWERS AS DELETED, a repeated delete having "the same intended effect" (RFC 9110 §9.2.2). Cognito says
 one thing of any ID the account does not hold, another account's among them
 (`reference/COGNITO-POOL-PARAMS.md`), so the answer tells nothing of anybody else's.
+`/profile` DELETES ONE FROM ITS CARD, behind a confirmation that shows that card, and asks for the
+fresh sign-in after it, only past the window or when the relay says so; the proof then deletes with no
+second press, and may be made with the passkey being deleted. Google is no proof here either. THE BROWSER
+IS THEN TOLD THAT ONE ID, by `signalUnknownCredential`, since it would go on offering a passkey that no
+longer signs in. WebAuthn prefers `signalAllAcceptedCredentials` for a signed-in user, but that call
+takes the account's user handle, which Cognito's list does not give. Neither says whether a copy went, so
+the page waits for no answer, a browser without the call or one that refuses it shows nothing, and the
+confirmation says a copy may stay in the password manager.
 `/profile` CREATES ONE TOO, from its passkey block, and a sign-in inside the window skips the step, as
 GitHub's sudo mode does; past it, or when the relay says so, re-authentication comes first. THERE A
 PROOF STOPS ON THE CONFIRMED STATE, where every other action runs at once: Start is the one fetch a
@@ -3436,11 +3444,12 @@ A CLOSED DIALOG GIVES FOCUS BACK TO THE CONTROL THAT OPENED IT while that contro
 document and nothing else has taken focus; where its act removes the control, the host names the
 next logical one. A deleted asset hands it to the next asset's «Змінити», else the previous
 one's, else «Додати актив»; «Відхилити», which takes «Скасувати» away with the editing header,
-to «Редагувати»; a ruling that takes a user's row off, to the next row's first action, else the
+to «Редагувати»; a deleted passkey to the next one's «Видалити…», else the previous one's, else
+«Створити ключ доступу»; a ruling that takes a user's row off, to the next row's first action, else the
 previous row's, else the list's caption. A focus the act's own navigation placed, the new screen's
-title, stands. `Dialog.tsx` holds the return, `AssetDialogs.tsx`, `EditActions.tsx` and
+title, stands. `Dialog.tsx` holds the return, `AssetDialogs.tsx`, `EditActions.tsx`, `DeletePasskey.tsx` and
 `focus-fixup.ts` the names; `dialog-focus-return.test.tsx`, `dialog-focus.test.tsx`,
-`edit-actions-focus.test.tsx` and `admin-users.test.tsx` pin it.
+`edit-actions-focus.test.tsx`, `profile.test.tsx` and `admin-users.test.tsx` pin it.
 A SCREEN'S BLOCKS ENTER ONCE, the one motion that owns entry: on a route change, and when its
 content replaces the blank or the placeholder after a load, the screen's top-level blocks rise and
 fade in, in reading order, as wave 19 signs E2 (`motion.md`); content held on a read of its own,

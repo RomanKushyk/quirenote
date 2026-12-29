@@ -6,6 +6,8 @@ export interface AuthEnvironment {
   /** THE ORIGIN COGNITO SENDS A BROWSER BACK TO — Google's code and a sign-out alike — because the
    *  app client lists this one alone, whichever host asked. None where it lists none. */
   site?: string;
+  /** The passkeys' relying party, the pool's, which is not every host that serves the page. */
+  rpId: string;
   /** Public: "a public identifier you place in your HTML". Each environment has a Turnstile widget
    *  of its own, listing the hosts that serve it. */
   botCheckSitekey: string;
@@ -15,12 +17,14 @@ const DEV: AuthEnvironment = {
   relay: 'https://api.dev.quirenote.com',
   userPoolId: 'eu-north-1_0L7sKH034',
   site: 'https://dev.quirenote.com',
+  rpId: 'dev.quirenote.com',
   botCheckSitekey: '0x4AAAAAAFbqEE5cnpFtV4wO',
 };
 const PROD: AuthEnvironment = {
   relay: 'https://api.quirenote.com',
   userPoolId: 'eu-north-1_WQ5G479B8',
   site: 'https://quirenote.com',
+  rpId: 'quirenote.com',
   botCheckSitekey: '0x4AAAAAAFbqFIdLC4t2qwVx',
 };
 
@@ -32,7 +36,12 @@ export const ENVIRONMENTS: Readonly<Record<string, AuthEnvironment>> = {
   'www.quirenote.com': PROD,
   // The dev server's proxy makes the dev relay same-origin (`vite.config.ts`); dev's widget lists
   // `localhost`, so its token passes dev's siteverify.
-  localhost: { relay: '/relay', userPoolId: DEV.userPoolId, botCheckSitekey: DEV.botCheckSitekey },
+  localhost: {
+    relay: '/relay',
+    userPoolId: DEV.userPoolId,
+    rpId: DEV.rpId,
+    botCheckSitekey: DEV.botCheckSitekey,
+  },
 };
 
 export function environmentFor(hostname: string): AuthEnvironment | undefined {

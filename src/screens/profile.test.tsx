@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // The profile, rendered through the real router, shell, client and relay over a fake of the user API
-// and the relay's passkey list, start and completion.
+// and the relay's passkey list, start, completion and delete.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { WebAuthnAbortService } from '@simplewebauthn/browser';
 import { createMemoryRouter } from 'react-router';
+import { toast } from 'sonner';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildSeedBackup } from '@quirenote/core/seed';
@@ -187,6 +188,12 @@ async function open(path = '/profile') {
 
 const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
 const text = (el: Element) => el.textContent ?? '';
+/** A passkey card's own words, its name and its day, without the label of its button. */
+const cardWords = (card: Element) => {
+  const copy = card.cloneNode(true) as Element;
+  copy.querySelectorAll('button').forEach((b) => b.remove());
+  return text(copy);
+};
 const p = uk.profile;
 
 describe('the page', () => {
@@ -258,11 +265,11 @@ describe('the page', () => {
 describe('the passkeys', () => {
   it('shows one card each, an empty name as «Ключ доступу», and the day it was made', async () => {
     api.passkeys = [
-      { name: 'Roaming passkey', createdAt: '2026-10-22' },
-      { name: '', createdAt: '2026-10-23' },
+      { id: 'cm9hbQ', name: 'Roaming passkey', createdAt: '2026-10-22' },
+      { id: 'dW5uYW1lZA', name: '', createdAt: '2026-10-23' },
     ];
     const { main } = await open();
-    const cards = [...main().querySelectorAll('[data-passkey]')].map(text);
+    const cards = [...main().querySelectorAll('[data-passkey]')].map(cardWords);
     expect(cards).toEqual([
       `Roaming passkey${p.passkeys.created('22.10.2026')}`,
       `${p.passkeys.unnamed}${p.passkeys.created('23.10.2026')}`,
@@ -272,7 +279,7 @@ describe('the passkeys', () => {
   // Wave 26: transparent on a solid `hairline`, its radius round(58 × .26). The edge's 1 px comes out
   // of the padding, so a card stays as tall as its `h-[58px]` placeholder and the list does not shift.
   it('draws each card on a solid `hairline` edge with no fill, its padding giving the edge room', async () => {
-    api.passkeys = [{ name: 'Roaming passkey', createdAt: '2026-10-22' }];
+    api.passkeys = [{ id: 'cm9hbQ', name: 'Roaming passkey', createdAt: '2026-10-22' }];
     const { main } = await open();
     const cards = [...main().querySelectorAll('[data-passkey]')];
     expect(cards).toHaveLength(1);
@@ -328,7 +335,7 @@ describe('the passkeys', () => {
 
   // The account first: a list shown under an account still on its way moves the page as it lands.
   it('stays held until the account lands, whatever the list answered', async () => {
-    api.passkeys = [{ name: 'Roaming passkey', createdAt: '2026-10-22' }];
+    api.passkeys = [{ id: 'cm9hbQ', name: 'Roaming passkey', createdAt: '2026-10-22' }];
     const release = hold('/me/account');
     const client = new QueryClient();
     const router = createMemoryRouter(routes, { initialEntries: ['/profile'] });
@@ -456,7 +463,7 @@ describe('creating a passkey', () => {
     expect(text(document.body)).not.toContain('Ключів доступу ще немає.');
     cleanup();
     await act(async () => {});
-    api.passkeys = [{ name: 'Roaming passkey', createdAt: '2026-10-22' }];
+    api.passkeys = [{ id: 'cm9hbQ', name: 'Roaming passkey', createdAt: '2026-10-22' }];
     const one = await open();
     expect(create(one.main())).toBeDefined();
     expect(text(document.body)).not.toContain('Ключів доступу ще немає.');
@@ -480,7 +487,7 @@ describe('creating a passkey', () => {
         optionsJSON: expect.objectContaining({ challenge: 'c' }),
       });
       expect(api.passkeyCompletes).toEqual([{ sub: ME_USER_ID, credential: CREDENTIAL }]);
-      expect([...main().querySelectorAll('[data-passkey]')].map(text)).toEqual([
+      expect([...main().querySelectorAll('[data-passkey]')].map(cardWords)).toEqual([
         `Windows Hello${p.passkeys.created('28.07.2026')}`,
       ]);
       expect(dialog()).toBeNull();
@@ -642,7 +649,7 @@ describe('creating a passkey', () => {
   ])('after %s', (_, fail, sentence) => {
     it('says so from the card, as the one alert of the «Вхід» card, under the block', async () => {
       fail();
-      api.passkeys = [{ name: 'Roaming passkey', createdAt: '2026-10-22' }];
+      api.passkeys = [{ id: 'cm9hbQ', name: 'Roaming passkey', createdAt: '2026-10-22' }];
       const { main } = await open();
       await press(create(main()));
       await waitFor(() => expect(cardAlerts(main())).toEqual([sentence]));
@@ -777,7 +784,7 @@ describe('creating a passkey', () => {
     google.on = true;
     api.googleLinked = true;
     api.passwordSet = false;
-    api.passkeys = [{ name: '', createdAt: '2026-07-01' }];
+    api.passkeys = [{ id: 'dW5uYW1lZA', name: '', createdAt: '2026-07-01' }];
     signIn.address.mockImplementation(
       (_: string, __: string, ___: SignInDeps, onPasskey: (email: string) => unknown) => {
         onPasskey(ME_EMAIL);
@@ -862,6 +869,710 @@ describe('creating a passkey', () => {
     } finally {
       cancel.mockRestore();
     }
+  });
+});
+
+// «Видалити…» on each passkey of the «Вхід» card (Wave 52): a confirmation that names the passkey,
+// then the delete at once behind a sign-in under five minutes old, or the re-authentication step
+// first, whose proof deletes with no second press.
+describe('deleting a passkey', () => {
+  const X = {
+    remove: 'Видалити ключ доступу',
+    open: 'Видалити…',
+    title: 'Видалити ключ доступу?',
+    gone: 'Ви більше не зможете ввійти цим ключем.',
+    manager: 'Він може лишитися в менеджері паролів: видаліть його й там.',
+    last: 'Це останній ключ. Далі ви входитимете з паролем.',
+    cancel: 'Скасувати',
+    confirm: 'Видалити',
+    busy: 'Видаляємо…',
+    failed: 'Не вдалося видалити ключ доступу. Спробуйте ще раз.',
+    toast: 'Ключ доступу видалено',
+    lead: 'Перш ніж видалити ключ доступу, підтвердьте вхід.',
+    confirmedLead: 'Тепер можна видалити ключ доступу.',
+    create: 'Створити ключ доступу',
+  };
+  // The relying party of the dev pool, which the browser is told a passkey is gone under.
+  const RP = 'dev.quirenote.com';
+
+  type Key = { id: string; name: string; createdAt: string };
+  // The IDs are Cognito's, which the page sends back.
+  const HELLO: Key = { id: 'aGVsbG8', name: 'Windows Hello', createdAt: '2026-10-24' };
+  const ROAM: Key = { id: 'cm9hbQ', name: 'Roaming passkey', createdAt: '2026-10-22' };
+  const PHONE: Key = { id: 'cGhvbmU', name: 'Phone', createdAt: '2026-10-20' };
+  const UNNAMED: Key = { id: 'dW5uYW1lZA', name: '', createdAt: '2026-10-23' };
+  const keys = (...list: Key[]) => list.map((k) => ({ ...k }));
+  const day = (k: Key) => p.passkeys.created(k.createdAt.split('-').reverse().join('.'));
+  const named = (k: Key) => (k.name === '' ? X.remove : `${X.remove} ${k.name}`);
+  const wordsOf = (k: Key) => `${k.name === '' ? p.passkeys.unnamed : k.name}${day(k)}`;
+  const sent = (k: Key) => ({ sub: ME_USER_ID, id: k.id });
+
+  const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+  const buttonIn = (root: ParentNode | null | undefined, name: string) =>
+    [...(root?.querySelectorAll('button') ?? [])].find((b) => text(b) === name);
+  const press = async (el: HTMLElement | undefined) => {
+    expect(el, 'nothing to press').toBeDefined();
+    el!.focus();
+    await act(async () => void fireEvent.click(el!));
+  };
+  const pass = (token = 'token') => act(() => check.props!.onToken(token));
+  const alerts = () => [...(dialog()?.querySelectorAll('[role="alert"]') ?? [])].map(text);
+  const statuses = () => [...(dialog()?.querySelectorAll('[role="status"]') ?? [])].map(text);
+  const following = (before: Node, after: Node) =>
+    Boolean(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING);
+  /** The text with the no-break space the spec keeps in «з паролем» read as a space. */
+  const norm = (s: string) => s.replace(/\u00A0/g, ' ');
+  const cards = (main: Element) => [...main.querySelectorAll<HTMLElement>('[data-passkey]')];
+  /** The delete buttons by accessible name, which a leaving card may still hold beside its twin. */
+  const buttonsOf = (main: Element, key: Key) =>
+    within(main as HTMLElement).queryAllByRole('button', { name: named(key), hidden: true });
+  const removeOf = (main: Element, key: Key) => {
+    const [button, ...others] = buttonsOf(main, key);
+    expect(others, `more than one button is named ${named(key)}`).toEqual([]);
+    return button;
+  };
+  const titleText = () =>
+    document.getElementById(dialog()?.getAttribute('aria-labelledby') ?? '')?.textContent;
+  const describedText = () =>
+    (dialog()?.getAttribute('aria-describedby') ?? '')
+      .split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ');
+  const confirm = () => press(buttonIn(dialog(), X.confirm));
+  const readAgain = (client: QueryClient) =>
+    act(async () => void (await client.invalidateQueries({ queryKey: ['passkeys'] })));
+
+  /** The confirmation of `key`, the list holding `list` where one is named. */
+  async function toTheConfirmation(key: Key, list?: Key[]) {
+    if (list) api.passkeys = keys(...list);
+    const view = await open();
+    await press(removeOf(view.main(), key));
+    expect(dialog(), 'no confirmation opened').not.toBeNull();
+    return view;
+  }
+
+  /** Signed in `seconds` ago, as the relay's session check says it. */
+  const signedAgo = async (seconds: number) => {
+    api.account = { ...api.account, authAge: seconds };
+    await session.respond({});
+  };
+  /** A proof the relay took: the sign-in is new, as its next answer says. */
+  const proved = async () => {
+    await signedAgo(0);
+    return { kind: 'signedIn', offerPasskey: false };
+  };
+  /** From the first state to the one press that sends the password. */
+  async function byPassword() {
+    pass();
+    await press(buttonIn(dialog(), uk.reauth.continue));
+    await waitFor(() => expect(text(dialog()!)).toContain(uk.auth.password.title));
+    fireEvent.change(dialog()!.querySelector('input[type="password"]')!, {
+      target: { value: 'secret' },
+    });
+    pass();
+    await press(buttonIn(dialog(), uk.reauth.continue));
+  }
+
+  // THE BROWSER'S CALL is the one thing faked of the passkey store; `toast.success` is spied on the
+  // real module for these cases alone, and put back after each.
+  const signal = vi.fn<(options: { rpId: string; credentialId: string }) => Promise<void>>();
+  const browser = (publicKeyCredential: unknown) =>
+    Reflect.defineProperty(globalThis, 'PublicKeyCredential', {
+      value: publicKeyCredential,
+      configurable: true,
+      writable: true,
+    });
+  function spyOnToast() {
+    return vi.spyOn(toast, 'success').mockImplementation(() => 0);
+  }
+  let success: ReturnType<typeof spyOnToast>;
+  beforeEach(() => {
+    api.passkeys = keys(HELLO, ROAM, PHONE);
+    success = spyOnToast();
+    signal.mockReset().mockResolvedValue(undefined);
+    browser({ signalUnknownCredential: signal });
+  });
+  afterEach(() => {
+    success.mockRestore();
+    Reflect.deleteProperty(globalThis, 'PublicKeyCredential');
+  });
+
+  it('stands on every card as «Видалити…», named for the passkey it deletes', async () => {
+    api.passkeys = keys(HELLO, UNNAMED);
+    const { main } = await open();
+    const list = cards(main());
+    expect(list).toHaveLength(2);
+    [HELLO, UNNAMED].forEach((key, i) => {
+      const buttons = [...list[i]!.querySelectorAll('button')];
+      expect(buttons.map(text)).toEqual([X.open]);
+      expect(removeOf(main(), key), `no button is named ${named(key)}`).toBe(buttons[0]);
+    });
+    expect(dialog()).toBeNull();
+  });
+
+  describe('the confirmation', () => {
+    it.each([HELLO, ROAM, PHONE])(
+      'names $name and its day, with the two paragraphs, and sends nothing',
+      async (key) => {
+        const { main } = await toTheConfirmation(key);
+        const panel = dialog()!;
+        expect(titleText()).toBe(X.title);
+        const words = norm(text(panel));
+        const at = [X.title, key.name, day(key), X.gone, X.manager].map((s) => words.indexOf(s));
+        expect(
+          at.every((i) => i >= 0),
+          `a line is missing: ${at}`,
+        ).toBe(true);
+        expect(at, 'the lines are out of order').toEqual([...at].sort((a, b) => a - b));
+        expect(words).not.toContain(X.last);
+        expect([...panel.querySelectorAll('button')].map(text)).toEqual([X.cancel, X.confirm]);
+        expect(panel.querySelector('[data-bot-check]')).toBeNull();
+        await wait(50);
+        expect(api.passkeyDeletes).toEqual([]);
+        expect(api.passkeyStarts).toEqual([]);
+        expect(cards(main())).toHaveLength(3);
+      },
+    );
+
+    it('shows a passkey with no name as «Ключ доступу», its button named without one', async () => {
+      await toTheConfirmation(UNNAMED, [HELLO, UNNAMED]);
+      const words = norm(text(dialog()!));
+      const at = [p.passkeys.unnamed, day(UNNAMED)].map((s) => words.indexOf(s));
+      expect(at.every((i) => i >= 0)).toBe(true);
+      expect(at[0]).toBeLessThan(at[1]!);
+      expect(api.passkeyDeletes).toEqual([]);
+    });
+
+    // The accessible description is what a screen reader reads on opening: all the dialog's text.
+    it.each([
+      ['one of several', [HELLO, ROAM], false],
+      ['the last', [ROAM], true],
+    ] as const)(
+      'is described by the card, both paragraphs and the warning for %s',
+      async (_, list, last) => {
+        await toTheConfirmation(ROAM, [...list]);
+        const described = norm(describedText());
+        for (const line of [ROAM.name, day(ROAM), X.gone, X.manager]) {
+          expect(described).toContain(line);
+        }
+        expect(described.includes(X.last)).toBe(last);
+      },
+    );
+
+    it.each([
+      ['«Скасувати»', (panel: HTMLElement) => press(buttonIn(panel, X.cancel))],
+      [
+        'Escape',
+        (panel: HTMLElement) => act(async () => void fireEvent.keyDown(panel, { key: 'Escape' })),
+      ],
+    ])('closes on %s, sends nothing and gives focus back to the button', async (_, close) => {
+      const { main } = await open();
+      const opener = removeOf(main(), ROAM)!;
+      await press(opener);
+      await close(dialog()!);
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      expect(api.passkeyDeletes).toEqual([]);
+      expect(cards(main())).toHaveLength(3);
+      expect(success).not.toHaveBeenCalled();
+    });
+
+    it('sends the ID of the passkey whose button was pressed when two share a name', async () => {
+      const first: Key = { id: 'd29yay1h', name: 'Work laptop', createdAt: '2026-10-22' };
+      const second: Key = { id: 'd29yay1i', name: 'Work laptop', createdAt: '2026-10-23' };
+      api.passkeys = keys(first, second);
+      const { main } = await open();
+      const both = buttonsOf(main(), first);
+      expect(both).toHaveLength(2);
+      await press(both[1]);
+      expect(norm(text(dialog()!))).toContain(day(second));
+      await confirm();
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(cards(main())).toHaveLength(1));
+      expect(api.passkeyDeletes).toEqual([sent(second)]);
+      expect(cards(main()).map(cardWords)).toEqual([wordsOf(first)]);
+    });
+
+    // THE LIST IS READ AGAIN AT EVERY FOCUS: the passkey the dialog names, and whether it is the last,
+    // are held as it opens, so neither changes under the person reading it.
+    it.each([
+      ['one of two stays so when the other goes elsewhere', [HELLO, ROAM], [HELLO], false],
+      ['the last stays so when another is made elsewhere', [HELLO], [HELLO, ROAM], true],
+    ] as const)('says as it opened whether it is the last: %s', async (_, before, after, last) => {
+      const { main, client } = await toTheConfirmation(HELLO, [...before]);
+      expect(norm(text(dialog()!)).includes(X.last)).toBe(last);
+      api.passkeys = keys(...after);
+      await readAgain(client);
+      await waitFor(() => expect(cards(main())).toHaveLength(after.length));
+      expect(norm(text(dialog()!)).includes(X.last)).toBe(last);
+      expect(text(dialog()!)).toContain(HELLO.name);
+    });
+
+    it('still names the passkey it opened for, and deletes that one, when the list lost it meanwhile', async () => {
+      const { main, client } = await toTheConfirmation(HELLO, [HELLO, ROAM]);
+      api.passkeys = keys(ROAM);
+      await readAgain(client);
+      await waitFor(() => expect(cards(main())).toHaveLength(1));
+      expect(text(dialog()!)).toContain(HELLO.name);
+      expect(text(dialog()!)).toContain(day(HELLO));
+      await confirm();
+      await waitFor(() => expect(dialog()).toBeNull());
+      expect(api.passkeyDeletes).toEqual([sent(HELLO)]);
+    });
+  });
+
+  describe('the last passkey', () => {
+    it('says the password is the way in from then on, under the paragraphs and above the buttons', async () => {
+      await toTheConfirmation(ROAM, [ROAM]);
+      const words = norm(text(dialog()!));
+      const at = [X.gone, X.manager, X.last, X.cancel].map((s) => words.indexOf(s));
+      expect(
+        at.every((i) => i >= 0),
+        `a line is missing: ${at}`,
+      ).toBe(true);
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+      expect(norm(describedText())).toContain(X.last);
+    });
+
+    it.each([
+      ['two', [ROAM, PHONE]],
+      ['three', [HELLO, ROAM, PHONE]],
+    ])('says nothing of it while %s are listed', async (_, list) => {
+      await toTheConfirmation(ROAM, list);
+      expect(norm(text(dialog()!))).not.toContain(X.last);
+      expect(norm(describedText())).not.toContain(X.last);
+    });
+  });
+
+  describe('inside the five minutes', () => {
+    it('sends one delete for that passkey, drops its card, keeps the others, and says so once', async () => {
+      const { main } = await toTheConfirmation(ROAM);
+      await confirm();
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(cards(main())).toHaveLength(2));
+      expect(api.passkeyDeletes).toEqual([sent(ROAM)]);
+      expect(cards(main()).map(cardWords)).toEqual([wordsOf(HELLO), wordsOf(PHONE)]);
+      await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+      await wait(100);
+      expect(success).toHaveBeenCalledExactlyOnceWith(X.toast);
+      // No sign-in step stood in the way, and nothing was started.
+      expect(api.passkeyStarts).toEqual([]);
+      expect(document.querySelector('[data-bot-check]')).toBeNull();
+      expect([...document.querySelectorAll('[role="alert"]')]).toEqual([]);
+    });
+
+    it.each([
+      ['the first one', HELLO, ROAM],
+      ['the middle one', ROAM, PHONE],
+      ['the last one', PHONE, ROAM],
+    ])(
+      'puts focus on a neighbour’s button when %s goes: the next, else the previous',
+      async (_, gone, to) => {
+        const { main } = await toTheConfirmation(gone);
+        await confirm();
+        await waitFor(() => expect(dialog()).toBeNull());
+        await waitFor(() => expect(document.activeElement).toBe(removeOf(main(), to)));
+      },
+    );
+
+    // A block that leaves folds its height, `inert` while it goes (*Interaction rules*).
+    it('folds the card away, inert, before it is gone', async () => {
+      const { main } = await toTheConfirmation(ROAM);
+      await confirm();
+      await waitFor(() =>
+        expect(cards(main()).filter((c) => c.closest('[inert]'))).toHaveLength(1),
+      );
+      const leaving = cards(main()).find((c) => c.closest('[inert]'))!;
+      expect(cardWords(leaving)).toBe(wordsOf(ROAM));
+      expect(leaving.closest('[inert]')!.className).toContain('grid-rows-[0fr]');
+      expect(cards(main()).indexOf(leaving)).toBe(1);
+      await waitFor(() => expect(cards(main())).toHaveLength(2));
+    });
+
+    it('puts focus on «Створити ключ доступу» when the only one goes', async () => {
+      const { main } = await toTheConfirmation(ROAM, [ROAM]);
+      await confirm();
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(cards(main())).toHaveLength(0));
+      await waitFor(() => expect(document.activeElement).toBe(buttonIn(main(), X.create)));
+    });
+
+    // The answer to the first press was lost, and the list read at the next focus knows it is gone.
+    it('puts focus on the next one’s button when the list had lost the card before the answer', async () => {
+      const { main, client } = await toTheConfirmation(ROAM);
+      api.passkeys = keys(HELLO, PHONE);
+      await readAgain(client);
+      await waitFor(() => expect(cards(main())).toHaveLength(2));
+      await confirm();
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(removeOf(main(), PHONE)));
+    });
+
+    it('passes over a neighbour whose own card is folding away', async () => {
+      const { main } = await toTheConfirmation(ROAM);
+      api.passkeys = keys(HELLO, ROAM);
+      await confirm();
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(removeOf(main(), HELLO)));
+    });
+
+    // The sentence a creation left may be about the very passkey this press deletes.
+    it('drops the sentence a failed creation left on the card', async () => {
+      const { main } = await open();
+      api.passkeyStart = 'failed';
+      await press(buttonIn(main(), X.create));
+      await waitFor(() => expect(main().querySelector('[role="alert"]')).not.toBeNull());
+      await press(removeOf(main(), HELLO));
+      expect(main().querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('says nothing to another account the tab came to hold while the delete was out', async () => {
+      await toTheConfirmation(ROAM);
+      const release = hold('/auth/passkey/delete');
+      await confirm();
+      api.account = { sub: 'another-account', email: 'b@example.com', authAge: 0 };
+      await act(async () => void (await session.respond({})));
+      await waitFor(() => expect(dialog()).toBeNull());
+      const reads = api.passkeyLists;
+      release();
+      await wait(100);
+      expect(success).not.toHaveBeenCalled();
+      expect(api.passkeyLists).toBe(reads);
+    });
+
+    // The confirmation was open when another tab signed the same account in with Google.
+    it('names the Google session that cannot delete one, with no call to try again', async () => {
+      api.passkeyDelete = 'google';
+      const { main } = await toTheConfirmation(ROAM);
+      await confirm();
+      await waitFor(() => expect(alerts()).toEqual([p.passkeys.google]));
+      expect(cards(main())).toHaveLength(3);
+    });
+
+    // The read after the delete is no answer to the delete: a card the relay has deleted stays gone.
+    it('keeps the card gone when the list read after it fails', async () => {
+      const { main } = await open();
+      failing.add('/auth/passkey/list');
+      await press(removeOf(main(), HELLO));
+      await confirm();
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(cards(main())).toHaveLength(2));
+      await wait(500);
+      expect(cards(main()).map(cardWords)).toEqual([wordsOf(ROAM), wordsOf(PHONE)]);
+      expect(api.passkeyDeletes).toEqual([sent(HELLO)]);
+    });
+
+    it('is busy while it deletes, and nothing closes it or sends a second one', async () => {
+      await toTheConfirmation(ROAM);
+      const release = hold('/auth/passkey/delete');
+      await confirm();
+      const busy = buttonIn(dialog(), X.busy);
+      const cancel = buttonIn(dialog(), X.cancel);
+      expect(busy, '«Видалити» does not read «Видаляємо…»').toBeDefined();
+      for (const button of [busy!, cancel!]) {
+        expect(button.getAttribute('aria-disabled')).toBe('true');
+        expect(button.disabled).toBe(false);
+      }
+      await press(busy);
+      await press(cancel);
+      await act(async () => void fireEvent.keyDown(dialog()!, { key: 'Escape' }));
+      expect(dialog()).not.toBeNull();
+      expect(buttonIn(dialog(), X.busy)).toBeDefined();
+      release();
+      await waitFor(() => expect(dialog()).toBeNull());
+      expect(api.passkeyDeletes).toEqual([sent(ROAM)]);
+      await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+    });
+  });
+
+  // A FAILED DELETE KEEPS EVERYTHING: the sentence stands under the buttons, the card and the dialog
+  // stay, and the same button tries again.
+  describe.each([
+    [
+      'a delete that fails',
+      () => void (api.passkeyDelete = 'failed'),
+      () => void (api.passkeyDelete = 'ok'),
+      X.failed,
+    ],
+    [
+      'a network that does not answer',
+      () => void unreachable.add('/auth/passkey/delete'),
+      () => void unreachable.delete('/auth/passkey/delete'),
+      uk.auth.offline,
+    ],
+  ])('after %s', (_, fail, mend, sentence) => {
+    it('says so as the one alert, under the buttons, keeping the card and the dialog', async () => {
+      fail();
+      const { main } = await toTheConfirmation(ROAM);
+      await confirm();
+      await waitFor(() => expect(alerts()).toEqual([sentence]));
+      const alert = dialog()!.querySelector('[role="alert"]')!;
+      for (const name of [X.cancel, X.confirm]) {
+        expect(following(buttonIn(dialog(), name)!, alert), `not under «${name}»`).toBe(true);
+      }
+      expect([...document.querySelectorAll('[role="alert"]')]).toHaveLength(1);
+      expect(buttonIn(dialog(), X.confirm)!.getAttribute('aria-disabled')).toBeNull();
+      expect(buttonIn(dialog(), X.cancel)!.getAttribute('aria-disabled')).toBeNull();
+      expect(cards(main())).toHaveLength(3);
+      expect(success).not.toHaveBeenCalled();
+      expect(signal).not.toHaveBeenCalled();
+    });
+
+    it('is tried again by the same button, and then deletes', async () => {
+      fail();
+      const { main } = await toTheConfirmation(ROAM);
+      await confirm();
+      await waitFor(() => expect(alerts()).toEqual([sentence]));
+      mend();
+      await confirm();
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(cards(main())).toHaveLength(2));
+      expect(api.passkeyDeletes.at(-1)).toEqual(sent(ROAM));
+      await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+      expect(signal).toHaveBeenCalledExactlyOnceWith({ rpId: RP, credentialId: ROAM.id });
+    });
+  });
+
+  // THE RELAY'S 401 FOR A SIGN-IN TOO OLD, to a delete the confirmation sent: the step comes with its
+  // lead alone, as «Створити ключ доступу» does, and its own expired sentence is for its own action.
+  describe('a delete the relay finds too old', () => {
+    it('turns the confirmation to the re-authentication step, saying nothing but its lead', async () => {
+      api.passkeyDelete = 'tooOld';
+      const { main } = await toTheConfirmation(ROAM);
+      await confirm();
+      await waitFor(() => expect(text(dialog()!)).toContain(uk.reauth.title));
+      expect(text(dialog()!)).toContain(X.lead);
+      expect(text(dialog()!)).toContain(ME_EMAIL);
+      expect(dialog()!.querySelector('[data-bot-check]')).not.toBeNull();
+      expect(text(dialog()!)).not.toContain(uk.reauth.expired);
+      expect(text(dialog()!)).not.toContain(X.gone);
+      expect(alerts()).toEqual([]);
+      expect(api.passkeyDeletes).toEqual([sent(ROAM)]);
+      expect(cards(main())).toHaveLength(3);
+      expect(success).not.toHaveBeenCalled();
+      expect(signal).not.toHaveBeenCalled();
+    });
+
+    it('deletes with the proof that follows, the card going', async () => {
+      signIn.address.mockResolvedValue({ kind: 'password', email: ME_EMAIL });
+      signIn.password.mockImplementation(proved);
+      api.passkeyDelete = 'tooOld';
+      const { main } = await toTheConfirmation(ROAM);
+      await confirm();
+      await waitFor(() => expect(text(dialog()!)).toContain(uk.reauth.title));
+      api.passkeyDelete = 'ok';
+      await byPassword();
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(cards(main())).toHaveLength(2));
+      expect(api.passkeyDeletes).toEqual([sent(ROAM), sent(ROAM)]);
+    });
+  });
+
+  // PAST THE FIVE MINUTES the confirmation still comes first, and its press asks for a fresh sign-in.
+  describe('past the five minutes', () => {
+    beforeEach(async () => {
+      signIn.address.mockResolvedValue({ kind: 'password', email: ME_EMAIL });
+      signIn.password.mockImplementation(proved);
+      await signedAgo(400);
+    });
+
+    it('asks the confirmation first, and its press opens the first state, sending nothing', async () => {
+      await toTheConfirmation(ROAM);
+      expect(titleText()).toBe(X.title);
+      expect(dialog()!.querySelector('[data-bot-check]')).toBeNull();
+      await confirm();
+      const panel = dialog()!;
+      expect(text(panel)).toContain(uk.reauth.title);
+      expect(text(panel)).toContain(X.lead);
+      expect(text(panel)).toContain(ME_EMAIL);
+      expect(text(panel)).not.toContain(X.gone);
+      expect(panel.querySelector('[data-bot-check]')).not.toBeNull();
+      expect(buttonIn(panel, uk.reauth.continue)).toBeDefined();
+      expect(api.passkeyDeletes).toEqual([]);
+      expect(api.passkeyStarts).toEqual([]);
+    });
+
+    it('deletes with no second press once a password proves the sign-in, focus going to the next', async () => {
+      const { main } = await toTheConfirmation(HELLO);
+      await confirm();
+      await byPassword();
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(cards(main())).toHaveLength(2));
+      expect(api.passkeyDeletes).toEqual([sent(HELLO)]);
+      await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+      expect(signal).toHaveBeenCalledExactlyOnceWith({ rpId: RP, credentialId: HELLO.id });
+      await waitFor(() => expect(document.activeElement).toBe(removeOf(main(), ROAM)));
+    });
+
+    // The proof a person has to hand is often the passkey itself, and the only one is the last.
+    it('deletes the only passkey with no second press when a proof made with it signs in', async () => {
+      signIn.address.mockImplementation(
+        async (_: string, __: string, ___: SignInDeps, onPasskey: (email: string) => unknown) => {
+          onPasskey(ME_EMAIL);
+          return proved();
+        },
+      );
+      const { main } = await toTheConfirmation(ROAM, [ROAM]);
+      expect(norm(text(dialog()!))).toContain(X.last);
+      await confirm();
+      pass();
+      await press(buttonIn(dialog(), uk.reauth.continue));
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(cards(main())).toHaveLength(0));
+      expect(api.passkeyDeletes).toEqual([sent(ROAM)]);
+      await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(document.activeElement).toBe(buttonIn(main(), X.create)));
+    });
+
+    // GOOGLE CANNOT PROVE FOR THIS ACTION: its sign-in's token deletes no passkey.
+    it('never offers «Продовжити з Google», an account with no password and Google on included', async () => {
+      google.on = true;
+      api.googleLinked = true;
+      api.passwordSet = false;
+      signIn.address.mockImplementation(
+        (_: string, __: string, ___: SignInDeps, onPasskey: (email: string) => unknown) => {
+          onPasskey(ME_EMAIL);
+          return new Promise(() => {});
+        },
+      );
+      await toTheConfirmation(ROAM);
+      expect(buttonIn(dialog(), uk.auth.google.continue)).toBeUndefined();
+      await confirm();
+      expect(text(dialog()!)).toContain(X.lead);
+      expect(buttonIn(dialog(), uk.auth.google.continue)).toBeUndefined();
+      pass();
+      await press(buttonIn(dialog(), uk.reauth.continue));
+      await waitFor(() => expect(text(dialog()!)).toContain(uk.auth.passkey.title));
+      expect(buttonIn(dialog(), uk.auth.google.continue)).toBeUndefined();
+      expect(buttonIn(dialog(), uk.reauth.passkey.usePassword)).toBeUndefined();
+    });
+
+    // A FAILURE KEEPS THE PROOF: the confirmed state's press asks again with no new one.
+    it.each([
+      [
+        'a delete that fails',
+        () => void (api.passkeyDelete = 'failed'),
+        () => void (api.passkeyDelete = 'ok'),
+        X.failed,
+      ],
+      [
+        'a network that does not answer',
+        () => void unreachable.add('/auth/passkey/delete'),
+        () => void unreachable.delete('/auth/passkey/delete'),
+        uk.auth.offline,
+      ],
+    ])(
+      'lands %s after the proof on the confirmed state, whose press tries again',
+      async (_, fail, mend, sentence) => {
+        fail();
+        const { main } = await toTheConfirmation(ROAM);
+        await confirm();
+        await byPassword();
+        await waitFor(() => expect(alerts()).toEqual([sentence]));
+        expect(text(dialog()!)).toContain(uk.reauth.confirmed.title);
+        expect(text(dialog()!)).toContain(X.confirmedLead);
+        const again = buttonIn(dialog(), X.remove);
+        expect(again, 'no «Видалити ключ доступу» to press').toBeDefined();
+        expect(again!.getAttribute('aria-disabled')).toBeNull();
+        expect(following(again!, dialog()!.querySelector('[role="alert"]')!)).toBe(true);
+        expect(cards(main())).toHaveLength(3);
+        expect(success).not.toHaveBeenCalled();
+        expect(signal).not.toHaveBeenCalled();
+
+        mend();
+        await press(again);
+        await waitFor(() => expect(dialog()).toBeNull());
+        await waitFor(() => expect(cards(main())).toHaveLength(2));
+        expect(api.passkeyDeletes.at(-1)).toEqual(sent(ROAM));
+        expect(signIn.password).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+      },
+    );
+
+    it('returns to the first state, saying the time ran out, when the relay finds the proof too old', async () => {
+      api.passkeyDelete = 'tooOld';
+      const { main } = await toTheConfirmation(ROAM);
+      await confirm();
+      await byPassword();
+      await waitFor(() => expect(statuses()).toContain(uk.reauth.expired));
+      expect(text(dialog()!)).toContain(uk.reauth.title);
+      expect(text(dialog()!)).toContain(X.lead);
+      expect(text(dialog()!)).not.toContain(uk.reauth.confirmed.title);
+      expect(cards(main())).toHaveLength(3);
+      expect(success).not.toHaveBeenCalled();
+      expect(signal).not.toHaveBeenCalled();
+    });
+  });
+
+  // THE BROWSER IS TOLD ONCE, AND ASKED NOTHING: where it has no call, or refuses it, the page says nothing.
+  describe('telling the browser', () => {
+    it('names the relying party and that one ID once, only after the delete', async () => {
+      await toTheConfirmation(ROAM);
+      expect(signal).not.toHaveBeenCalled();
+      await confirm();
+      await waitFor(() => expect(signal).toHaveBeenCalledTimes(1));
+      await wait(100);
+      expect(signal).toHaveBeenCalledExactlyOnceWith({ rpId: RP, credentialId: ROAM.id });
+    });
+
+    it('is told nothing of a delete that was cancelled', async () => {
+      await toTheConfirmation(ROAM);
+      await press(buttonIn(dialog(), X.cancel));
+      await waitFor(() => expect(dialog()).toBeNull());
+      expect(signal).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'has no PublicKeyCredential',
+        () => void Reflect.deleteProperty(globalThis, 'PublicKeyCredential'),
+      ],
+      ['has no such call', () => browser({})],
+      [
+        'refuses the call',
+        () =>
+          browser({
+            signalUnknownCredential: vi.fn(async () => {
+              throw Object.assign(new Error('refused'), { name: 'SecurityError' });
+            }),
+          }),
+      ],
+      [
+        'throws at once',
+        () =>
+          browser({
+            signalUnknownCredential: vi.fn(() => {
+              throw new TypeError('not supported');
+            }),
+          }),
+      ],
+    ])('shows no error where the browser %s', async (_, set) => {
+      set();
+      const { main } = await toTheConfirmation(HELLO);
+      await confirm();
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(cards(main())).toHaveLength(2));
+      await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+      await wait(50);
+      expect([...document.querySelectorAll('[role="alert"]')]).toEqual([]);
+      expect(success).toHaveBeenCalledExactlyOnceWith(X.toast);
+    });
+  });
+
+  // A GOOGLE SESSION CANNOT LIST PASSKEYS, so it has none to delete, and a list that failed has no card.
+  it.each([
+    ['a Google session', 'google' as const],
+    ['a list that failed', 'failed' as const],
+  ])('draws no delete control for %s', async (_, answer) => {
+    api.passkeys = answer;
+    const { main } = await open();
+    expect(cards(main())).toHaveLength(0);
+    expect(
+      within(main()).queryAllByRole('button', { name: /^Видалити ключ доступу/, hidden: true }),
+    ).toEqual([]);
+    expect([...main().querySelectorAll('button')].map(text)).not.toContain(X.open);
+    expect(dialog()).toBeNull();
+    expect(api.passkeyDeletes).toEqual([]);
   });
 });
 
@@ -1594,7 +2305,7 @@ describe('signing out everywhere', () => {
 
     it('offers Google, not the password, beside a passkey of an account with none', async () => {
       onlyGoogle();
-      api.passkeys = [{ name: '', createdAt: '2026-07-01' }];
+      api.passkeys = [{ id: 'dW5uYW1lZA', name: '', createdAt: '2026-07-01' }];
       signIn.address.mockImplementation(
         (_: string, __: string, ___: SignInDeps, onPasskey: (email: string) => unknown) => {
           onPasskey(ME_EMAIL);

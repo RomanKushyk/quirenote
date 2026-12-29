@@ -81,6 +81,13 @@ describe.each([
     for (const host of hosts) expect(host === rp || host.endsWith(`.${rp}`)).toBe(true);
   });
 
+  // A PASSKEY IS KEYED IN THE BROWSER BY THE RELYING PARTY'S ID, which the pool pins and no host
+  // serving the page is: the signal that one is gone names the pool's, www and the apex alike.
+  it('all carry the relying party the pool holds, not the host serving the page', () => {
+    expect(hosts.length).toBeGreaterThan(0);
+    for (const host of hosts) expect([host, ENVIRONMENTS[host]?.rpId]).toEqual([host, rp]);
+  });
+
   it('share one pool', () => {
     expect(new Set(hosts.map((host) => ENVIRONMENTS[host]?.userPoolId)).size).toBe(1);
   });
@@ -101,6 +108,11 @@ describe('the dev server', () => {
     const local = environmentFor('localhost');
     expect(local?.userPoolId).toBe(environmentFor('dev.quirenote.com')?.userPoolId);
     expect(local?.relay.startsWith('/')).toBe(true);
+  });
+
+  // The pool the dev server signs into is dev's, so a passkey it deletes is keyed under dev's party.
+  it('carries dev’s passkey relying party, which localhost is not', () => {
+    expect(environmentFor('localhost')?.rpId).toBe(devRp);
   });
 
   // NO SITE, SO NO LOGOUT: Cognito lists no localhost URL to send a browser back to.
@@ -147,6 +159,16 @@ describe('a deployed host asked for the test widget', () => {
 
   it('has none where the host has no environment', () => {
     expect(botCheckSitekeyFor('example.com', '?botcheck=test')).toBeUndefined();
+  });
+});
+
+describe('the passkey relying party', () => {
+  it.each([
+    ['dev.quirenote.com', devRp],
+    ['quirenote.com', prodRp],
+    ['www.quirenote.com', prodRp],
+  ])('is the pool’s on %s', (host, rp) => {
+    expect(environmentFor(host)?.rpId).toBe(rp);
   });
 });
 

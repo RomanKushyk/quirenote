@@ -942,10 +942,10 @@ describe('what the ruling deliberately does not touch', () => {
 
   // Wave 26: saved passkeys are not provisional, so they take a solid `hairline`, never the dash.
   it('the passkey cards take a solid `hairline` edge, not the dash', () => {
-    const cards = classLists('screens/Profile.tsx')
+    const cards = classLists('screens/profile/PasskeyCard.tsx')
       .map((l) => l.parts.join(' ').split(/\s+/))
       .filter((tokens) => tokens.includes('rounded-[15px]') && tokens.includes('border-hairline'));
-    expect(cards, 'Profile.tsx has no hairline-edged passkey card').toHaveLength(1);
+    expect(cards, 'PasskeyCard.tsx has no hairline-edged card').toHaveLength(1);
     expect(cards[0]).toContain('border');
     expect(cards[0]).not.toContain('border-dashed');
   });

@@ -1,4 +1,4 @@
-import { Check, ChevronRight, CircleAlert, Copy, KeyRound } from 'lucide-react';
+import { Check, ChevronRight, CircleAlert, Copy } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 
@@ -18,6 +18,7 @@ import {
   type ReauthPurpose,
 } from '../auth/google';
 import { addPasskey, type PasskeyList } from '../auth/passkey';
+import type { Passkey } from '../auth/relay';
 import { Block, Dash, PlaceholderScreen } from '../components/loading/Placeholder';
 import { Button } from '../components/ui/Button';
 import { buttonVariants } from '../components/ui/button-variants';
@@ -26,15 +27,23 @@ import { ScreenHeader } from '../components/ui/ScreenHeader';
 import { useHold } from '../hooks/loading';
 import { useFormat } from '../hooks/useFormat';
 import { useAccount, useMe } from '../hooks/queries';
-import { passkeysKey, usePasskeys, useReadPasskeysAgain } from '../hooks/usePasskeys';
+import { useHeldList } from '../hooks/useHeldList';
+import {
+  passkeysKey,
+  useDropPasskey,
+  usePasskeys,
+  useReadPasskeysAgain,
+} from '../hooks/usePasskeys';
 import { accountKey, meKey } from '../lib/me-key';
 import { useT } from '../i18n/useT';
 import type { AccountData, MeData } from '../lib/repository';
 import { usedUp } from '../auth/signed-out';
 import { CreatePasskey } from './profile/CreatePasskey';
 import { DeleteAccount } from './profile/DeleteAccount';
+import { DeletePasskey } from './profile/DeletePasskey';
 import { passkeyRefusal } from './profile/passkey-refusal';
-import { WINDOW_S } from './profile/reauth-window';
+import { PasskeyCard } from './profile/PasskeyCard';
+import { insideWindow } from './profile/reauth-window';
 import type { Ways } from './profile/Reauthentication';
 import { SignOutEverywhere } from './profile/SignOutEverywhere';
 import { Divider, SectionLabel, SettingRow } from './Settings';
@@ -72,11 +81,15 @@ export function Profile() {
   useEffect(() => forgetReauthentication(tabStorage()), []);
   // Held here, outside the account: signing out everywhere empties the page before it leaves, and
   // the dialog stays busy meanwhile. A fresh key per open resets it while a closed one exits; the
-  // three are siblings, so each key names its dialog too.
+  // four are siblings, so each key names its dialog too.
   const [everywhere, setEverywhere] = useState<Opened>(CLOSED);
   const [deletion, setDeletion] = useState<Opened & { timing?: 'now' | 'later' }>(CLOSED);
   const [creation, setCreation] = useState<Opened>(CLOSED);
+  const [removal, setRemoval] = useState<Opened & { passkey?: Passkey; neighbours?: string[] }>(
+    CLOSED,
+  );
   const readPasskeysAgain = useReadPasskeysAgain();
+  const dropPasskey = useDropPasskey();
   return (
     <>
       {/* Signed out the page draws nothing, and the legal line takes its top (§ Wave 39). */}
@@ -97,6 +110,9 @@ export function Profile() {
             setCreation(({ n }) => ({ n: n + 1, open: true, email, ways }))
           }
           onPasskeyCreated={readPasskeysAgain}
+          onDeletePasskey={(email, ways, passkey, neighbours) =>
+            setRemoval(({ n }) => ({ n: n + 1, open: true, email, ways, passkey, neighbours }))
+          }
         />
       )}
       {everywhere.n > 0 && (
@@ -130,6 +146,18 @@ export function Profile() {
           onCreated={readPasskeysAgain}
         />
       )}
+      {removal.passkey && (
+        <DeletePasskey
+          key={`removal-${removal.n}`}
+          open={removal.open}
+          email={removal.email}
+          ways={removal.ways}
+          passkey={removal.passkey}
+          neighbours={removal.neighbours ?? []}
+          onClose={() => setRemoval((was) => (was.open ? { ...was, open: false } : was))}
+          onDeleted={dropPasskey}
+        />
+      )}
     </>
   );
 
@@ -147,6 +175,7 @@ function Account({
   onBackSpent,
   onCreatePasskey,
   onPasskeyCreated,
+  onDeletePasskey,
 }: {
   back: Back | undefined;
   onSignOutEverywhere: (email: string, ways: Ways, arrived?: Arrived) => void;
@@ -155,6 +184,7 @@ function Account({
   /** «Створити ключ доступу» behind a sign-in too old for it. */
   onCreatePasskey: (email: string, ways: Ways) => void;
   onPasskeyCreated: () => void;
+  onDeletePasskey: (email: string, ways: Ways, passkey: Passkey, neighbours: string[]) => void;
 }) {
   const t = useT();
   // The caller is the load's `/me`, the rest the profile's own read: shown once both have answered.
@@ -234,6 +264,9 @@ function Account({
             held={me === undefined}
             onReauthenticate={() => me && onCreatePasskey(me.email, ways(me))}
             onCreated={onPasskeyCreated}
+            onDelete={(passkey, neighbours) =>
+              me && onDeletePasskey(me.email, ways(me), passkey, neighbours)
+            }
           />
         </Card>
         {/* Fifth and last. The list above it may still move it, which is accepted
@@ -458,21 +491,26 @@ function AccountId({ id }: { id: string }) {
   );
 }
 
-/** The passkeys and «Створити ключ доступу», which opens the OS sheet itself behind a sign-in inside
- *  re-authentication's window and asks for the step otherwise, or when the relay does. */
+const NONE: Passkey[] = [];
+
+/** The passkeys, each with its «Видалити…», and «Створити ключ доступу», which opens the OS sheet
+ *  itself behind a sign-in inside re-authentication's window and asks for the step otherwise, or when
+ *  the relay does. */
 function Passkeys({
   list,
   held,
   onReauthenticate,
   onCreated,
+  onDelete,
 }: {
   list: PasskeyList | undefined;
   held: boolean;
   onReauthenticate: () => void;
   onCreated: () => void;
+  /** One card's press, and the other passkeys' IDs: those after it, then those before, nearest first. */
+  onDelete: (passkey: Passkey, neighbours: string[]) => void;
 }) {
   const t = useT();
-  const f = useFormat();
   // Held until the first answer, since a Google session has no button; a failed list being read
   // again takes it from no one.
   const [answered, setAnswered] = useState(false);
@@ -492,10 +530,7 @@ function Passkeys({
   async function create() {
     if (creating) return;
     setSaid(undefined);
-    const signedInAt = session.authTime();
-    if (signedInAt === undefined || Date.now() / 1000 - signedInAt >= WINDOW_S) {
-      return onReauthenticate();
-    }
+    if (!insideWindow(session.authTime())) return onReauthenticate();
     const mine = ++run.current;
     const current = () => mine === run.current;
     setCreating(true);
@@ -507,6 +542,13 @@ function Passkeys({
     else setSaid({ sentence: passkeyRefusal(t, made), n: mine });
   }
 
+  function remove(passkey: Passkey) {
+    setSaid(undefined);
+    const ids = listed.map((p) => p.id);
+    const at = ids.indexOf(passkey.id);
+    onDelete(passkey, [...ids.slice(at + 1), ...ids.slice(0, at).reverse()]);
+  }
+
   // Laid out unseen while a list that answers soon is out, so landing moves nothing it showed.
   const shown = useHold(list === undefined, [passkeysKey]) || held;
   const note =
@@ -515,6 +557,9 @@ function Passkeys({
       : list?.kind === 'failed'
         ? t.profile.passkeys.failed
         : '';
+  const listed = list?.kind === 'passkeys' ? list.passkeys : NONE;
+  // A card that leaves is held for its fold (*Interaction rules*).
+  const cards = useHeldList(listed, (passkey) => passkey.id, 300);
   return (
     <>
       <SettingRow title={t.profile.passkeys.title} helper={t.profile.passkeys.helper}>
@@ -528,6 +573,7 @@ function Passkeys({
             // Busy without `disabled`, which would drop focus to the page.
             <Button
               variant="outline"
+              data-passkey-create
               className="aria-disabled:pointer-events-none aria-disabled:opacity-70"
               aria-disabled={creating || undefined}
               onClick={() => void create()}
@@ -545,24 +591,40 @@ function Passkeys({
           ))}
         </div>
       ) : (
-        list.kind === 'passkeys' &&
-        list.passkeys.length > 0 && (
-          <ul className="mt-2.5 flex flex-col gap-2">
-            {list.passkeys.map((p, i) => (
+        cards.length > 0 && (
+          // The gap folds with a leaving card, and the list's own margin with the only one.
+          <ul
+            className={`flex flex-col gap-2 transition-[margin] duration-300 ease-soft ${
+              listed.length > 0 ? 'mt-2.5' : 'mt-0'
+            }`}
+          >
+            {cards.map(({ key, item: passkey, leaving }) => (
               <li
-                key={i}
-                data-passkey
-                // The edge's 1 px comes out of the padding, so the card keeps its placeholder's height.
-                className="flex items-center gap-3 rounded-[15px] border border-hairline px-3.5 py-[11px]"
+                key={key}
+                inert={leaving || undefined}
+                className={`grid grid-cols-[minmax(0,1fr)] transition-[grid-template-rows,margin] duration-300 ease-soft ${
+                  leaving ? '-mb-2 grid-rows-[0fr]' : 'grid-rows-[1fr]'
+                }`}
               >
-                <KeyRound size={16} aria-hidden className="flex-none text-muted" />
-                <div className="min-w-0">
-                  <div className="truncate text-body font-semibold">
-                    {p.name === '' ? t.profile.passkeys.unnamed : p.name}
-                  </div>
-                  <div className="text-small text-muted">
-                    {t.profile.passkeys.created(f.date(p.createdAt))}
-                  </div>
+                <div
+                  className={
+                    leaving
+                      ? 'min-h-0 animate-out overflow-hidden duration-300 fill-mode-forwards fade-out'
+                      : 'min-h-0'
+                  }
+                >
+                  <PasskeyCard passkey={passkey}>
+                    <Button
+                      variant="outlineDanger"
+                      size="sm"
+                      className="flex-none"
+                      data-passkey-delete={passkey.id}
+                      aria-label={t.profile.passkeys.remove.aria(passkey.name)}
+                      onClick={() => remove(passkey)}
+                    >
+                      {t.profile.passkeys.remove.open}
+                    </Button>
+                  </PasskeyCard>
                 </div>
               </li>
             ))}

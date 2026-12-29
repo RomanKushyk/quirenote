@@ -1,6 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { type PasskeyDeps, addPasskey, hasPasskey, listPasskeys } from './passkey';
+import {
+  type PasskeyDeps,
+  addPasskey,
+  deletePasskey,
+  hasPasskey,
+  listPasskeys,
+  tellGone,
+} from './passkey';
 import { createRelay } from './relay';
 
 const BASE = 'https://api.test';
@@ -59,6 +66,7 @@ function deps(
       return answered;
     }),
     register: register ?? vi.fn(async () => CREDENTIAL),
+    tellGone: vi.fn(),
   };
   return { d, ...relay };
 }
@@ -177,9 +185,10 @@ describe('a passkey call the relay does not admit', () => {
 describe('whether the account has a passkey', () => {
   it.each([
     [{ passkeys: [] }, false],
-    [{ passkeys: [{ name: 'Windows Hello', createdAt: '2026-10-24' }] }, true],
+    [{ passkeys: [{ id: 'Y3JlZC1h', name: 'Windows Hello', createdAt: '2026-10-24' }] }, true],
     [{}, undefined],
-    [{ passkeys: [{ name: 'Windows Hello' }] }, undefined],
+    [{ passkeys: [{ id: 'Y3JlZC1h', name: 'Windows Hello' }] }, undefined],
+    [{ passkeys: [{ name: 'Windows Hello', createdAt: '2026-10-24' }] }, undefined],
   ])('reads %j as %s', async (body, expected) => {
     const { d, asked } = deps([ok(body)]);
     expect(await hasPasskey(d)).toBe(expected);
@@ -201,8 +210,8 @@ describe('whether the account has a passkey', () => {
 // every other refusal, so only that answer names Google.
 describe('the account’s passkeys', () => {
   const LISTED = [
-    { name: 'Windows Hello', createdAt: '2026-10-24' },
-    { name: '', createdAt: '2026-10-23' },
+    { id: 'Y3JlZC1h', name: 'Windows Hello', createdAt: '2026-10-24' },
+    { id: 'Y3JlZC1i', name: '', createdAt: '2026-10-23' },
   ];
 
   it('are the relay’s list, asked for the account the tab shows', async () => {
@@ -356,5 +365,182 @@ describe('adding a passkey', () => {
     expect(await addPasskey(d, HERE)).toBe('failed');
     expect(fetch).not.toHaveBeenCalled();
     expect(d.register).not.toHaveBeenCalled();
+  });
+});
+
+// THE DELETE NAMES THE ACCOUNT AND THE PASSKEY: the relay deletes that one for the account the tab
+// shows, and the browser is told its ID once, after the relay says it is gone and never otherwise.
+describe('deleting a passkey', () => {
+  const ID = 'Y3JlZC1i';
+  const DELETE = '/auth/passkey/delete';
+  const BODY = { sub: ACCOUNT, id: ID };
+  const DONE = () => ok({ status: 'deleted' });
+  const NO = () => refused(401, 'not_authorized');
+
+  it('goes to the relay with the account and the ID, with its cookies and its header', async () => {
+    const { d, sent, asked } = deps([DONE()]);
+    expect(await deletePasskey(d, ID)).toBe('deleted');
+    expect(asked()).toEqual([[DELETE, BODY]]);
+    expect(sent.map((s) => s.url)).toEqual([`${BASE}${DELETE}`]);
+    expect(sent[0]?.init.credentials).toBe('include');
+    expect((sent[0]?.init.headers as Record<string, string>)['x-csrf']).toBe('1');
+  });
+
+  it('asks the account once, and names the one the tab shows', async () => {
+    const { d, asked } = deps([DONE()]);
+    await deletePasskey(d, ID);
+    expect(d.account).toHaveBeenCalledOnce();
+    expect(asked().map(([, body]) => (body as { sub: string }).sub)).toEqual([ACCOUNT]);
+  });
+
+  it.each([
+    ['the relay’s word that it is deleted', 'deleted', [DONE()]],
+    [
+      'a sign-in too old for it',
+      'reauthenticate',
+      [refused(401, 'insufficient_user_authentication')],
+    ],
+    ['a Google session', 'googleSession', [refused(403, 'insufficient_scope')]],
+    ['no network', 'offline', [new TypeError('offline')]],
+    ['a fault', 'failed', [refused(500, 'internal')]],
+    ['a refused request', 'failed', [refused(400, 'invalid_request')]],
+    ['a throttled request', 'failed', [refused(429, 'too_many_requests')]],
+    ['another 403', 'failed', [refused(403, 'csrf')]],
+    ['a 200 that is another call’s answer', 'failed', [ok({ status: 'registered' })]],
+    ['a 200 that says nothing', 'failed', [ok({})]],
+  ] as [string, string, (Response | Error)[]][])('reads %s as %s', async (_, expected, answers) => {
+    const { d } = deps(answers);
+    expect(await deletePasskey(d, ID)).toBe(expected);
+  });
+
+  // THE 401 THAT ASKS FOR A NEW SIGN-IN is no plain refusal: no check settles it, and nothing is sent again.
+  it('reads a sign-in too old with no session check, and sends it once', async () => {
+    const { d, fetch } = deps([refused(401, 'insufficient_user_authentication'), DONE()]);
+    expect(await deletePasskey(d, ID)).toBe('reauthenticate');
+    expect(d.check).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks the session once and sends a plain 401 again, naming the same passkey', async () => {
+    const { d, asked } = deps([NO(), DONE()]);
+    expect(await deletePasskey(d, ID)).toBe('deleted');
+    expect(d.check).toHaveBeenCalledOnce();
+    expect(asked()).toEqual([
+      [DELETE, BODY],
+      [DELETE, BODY],
+    ]);
+    expect(d.tellGone).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['the session is over', { after: '' }],
+    ['another account is signed in', { after: 'user-2' }],
+    ['the check went unanswered', { answered: false }],
+  ])('is sent once when %s, and the browser is told nothing', async (_, session) => {
+    const { d, fetch } = deps([NO(), DONE()], session);
+    expect(await deletePasskey(d, ID)).toBe('failed');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(d.tellGone).not.toHaveBeenCalled();
+  });
+
+  it('is sent twice at most', async () => {
+    const { d, fetch } = deps([NO(), NO(), DONE()]);
+    expect(await deletePasskey(d, ID)).toBe('failed');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(d.check).toHaveBeenCalledOnce();
+    expect(d.tellGone).not.toHaveBeenCalled();
+  });
+
+  it('asks nothing when nobody is signed in', async () => {
+    const { d, fetch } = deps([], { signedIn: false });
+    expect(await deletePasskey(d, ID)).toBe('failed');
+    expect(fetch).not.toHaveBeenCalled();
+    expect(d.tellGone).not.toHaveBeenCalled();
+  });
+
+  it('tells the browser that ID once, once the relay says it is deleted', async () => {
+    const { d } = deps([DONE()]);
+    expect(await deletePasskey(d, ID)).toBe('deleted');
+    expect(d.tellGone).toHaveBeenCalledExactlyOnceWith(ID);
+  });
+
+  it.each([
+    ['a sign-in too old', [refused(401, 'insufficient_user_authentication')]],
+    ['a Google session', [refused(403, 'insufficient_scope')]],
+    ['no network', [new TypeError('offline')]],
+    ['a fault', [refused(500, 'internal')]],
+    ['a throttled request', [refused(429, 'too_many_requests')]],
+    ['a 200 that is not the deletion’s', [ok({ status: 'registered' })]],
+  ] as [string, (Response | Error)[]][])(
+    'tells the browser nothing after %s',
+    async (_, answers) => {
+      const { d } = deps(answers);
+      await deletePasskey(d, ID);
+      expect(d.tellGone).not.toHaveBeenCalled();
+    },
+  );
+});
+
+// THE BROWSER IS TOLD, NEVER ASKED: its answer is not the page's to wait for or to say, so a browser
+// without the call, one that refuses it and one that throws at once all leave the page quiet.
+describe('telling the browser a passkey is gone', () => {
+  const ID = 'Y3JlZC1i';
+  const RP = 'dev.quirenote.com';
+  const browser = (publicKeyCredential: unknown) =>
+    Reflect.defineProperty(globalThis, 'PublicKeyCredential', {
+      value: publicKeyCredential,
+      configurable: true,
+      writable: true,
+    });
+  afterEach(() => void Reflect.deleteProperty(globalThis, 'PublicKeyCredential'));
+
+  it('calls signalUnknownCredential as a method, naming the relying party and the ID', async () => {
+    const seen: unknown[] = [];
+    const signal = vi.fn(async function (this: unknown) {
+      seen.push(this);
+    });
+    const credential = { signalUnknownCredential: signal };
+    browser(credential);
+    await tellGone(RP, ID);
+    expect(signal).toHaveBeenCalledExactlyOnceWith({ rpId: RP, credentialId: ID });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBe(credential);
+  });
+
+  it.each([
+    [
+      'no PublicKeyCredential',
+      () => void Reflect.deleteProperty(globalThis, 'PublicKeyCredential'),
+    ],
+    ['no such call', () => browser({})],
+    ['a call that is no function', () => browser({ signalUnknownCredential: 'yes' })],
+    [
+      'a call that refuses',
+      () =>
+        browser({
+          signalUnknownCredential: vi.fn(async () => {
+            throw Object.assign(new Error('refused'), { name: 'SecurityError' });
+          }),
+        }),
+    ],
+    [
+      'a call that throws at once',
+      () =>
+        browser({
+          signalUnknownCredential: vi.fn(() => {
+            throw new TypeError('not supported');
+          }),
+        }),
+    ],
+  ])('resolves quietly with %s', async (_, set) => {
+    set();
+    await expect(tellGone(RP, ID)).resolves.toBeUndefined();
+  });
+
+  it('calls nothing without a relying party, and resolves quietly', async () => {
+    const signal = vi.fn(async () => {});
+    browser({ signalUnknownCredential: signal });
+    await expect(tellGone(undefined, ID)).resolves.toBeUndefined();
+    expect(signal).not.toHaveBeenCalled();
   });
 });
