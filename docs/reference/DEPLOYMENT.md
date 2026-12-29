@@ -412,3 +412,70 @@ each with what it is not: neither is MAU.** `PoolUsers` is total identities, an 
 month's actives only while no user is deleted during the month (by `AdminDeleteUser` or
 `DeleteUser`), useful early and wrong as a measurement; `SignUpSuccesses` shows the risk open
 registration adds, and has datapoints only once somebody signs up.
+
+## 8. Google sign-in
+
+Google asks for a project per deployment tier
+([OAuth 2.0 Policies](https://developers.google.com/identity/protocols/oauth2/policies)), so each
+environment has its own project, its own client and its own secret in AWS Secrets Manager. **Nothing
+reads the two secrets yet:** the deploy still passes the pair in §4, which belongs to an older client
+in another project.
+
+| | dev | production |
+|---|---|---|
+| Project ID, and name | `quirenote-dev` | `quirenote-prod` |
+| App name | `Quirenote (dev)` | `Quirenote` |
+| Client name | `Cognito dev` | `Cognito prod` |
+| Redirect URI | `https://auth.dev.quirenote.com/oauth2/idpresponse` | `https://auth.quirenote.com/oauth2/idpresponse` |
+| Secret, in `eu-north-1` | `quirenote/dev/google` | `quirenote/prod/google` |
+
+Once per environment, by hand, in this order:
+
+1. **The project.** Google Cloud console → **Create project**. Set the ID while creating it: it can never
+   be changed, and no project can take an ID that was ever used. If the one in the table is taken, use
+   another that starts with `quirenote-` and correct the table.
+2. **Google Auth Platform → Get started.** The app name; the owner's address as the user support email,
+   which users see on the consent screen, and as the contact; audience **External**; Google's user data
+   policy accepted.
+3. **Branding.** Home page `https://quirenote.com`, privacy policy `https://quirenote.com/privacy`, terms
+   `https://quirenote.com/terms`, authorized domain `quirenote.com`. No logo.
+   Google shows an app's name and logo only once it has verified the brand, which neither project asks
+   for, so the consent screen names the domain alone
+   ([Manage OAuth App Branding](https://support.google.com/cloud/answer/15549049)).
+4. **Audience.** Leave it in **Testing**, with no test users. The console says only test users can sign in,
+   but an app that asks for name, email and profile alone is an exception
+   ([Manage App Audience](https://support.google.com/cloud/answer/15549945)).
+5. **Data Access.** Add `openid`, `…/auth/userinfo.email` and `…/auth/userinfo.profile`, and no other
+   scope: one more ends that exception.
+6. **The client.** Clients → **Create client**, type **Web application**, the name and the one redirect URI
+   from the table. **Google shows the client secret only now**, so keep the window open until the next
+   step is done. A lost secret is replaced with **Add secret** on the client's page.
+7. **The secret**, in CloudShell. Set `E` to `dev` or `prod`. It asks for the two values, so neither
+   reaches the shell's history, and the file that carries them is destroyed at the end:
+
+```sh
+(
+  set -e
+  E=dev
+  F=$(mktemp)
+  trap 'shred -u "$F"' EXIT
+  read -rp 'Client ID: ' ID
+  read -rsp 'Client secret: ' SECRET
+  echo
+  ID=$ID SECRET=$SECRET jq -n \
+    '{client_id: env.ID, client_secret: env.SECRET}' > "$F"
+  aws secretsmanager create-secret \
+    --region eu-north-1 \
+    --name "quirenote/$E/google" \
+    --description "Google OAuth client for the $E user pool" \
+    --secret-string "file://$F" \
+    --query Name
+)
+```
+
+Check it with `aws secretsmanager describe-secret --region eu-north-1 --secret-id quirenote/<env>/google`,
+which prints no value. To correct a stored pair, run the block with `put-secret-value --secret-id` in
+place of `create-secret --name` and without `--description`: `create-secret` refuses a name that exists.
+
+**Google deletes a client left unused for six months**, after an email a month ahead. A deleted client
+can be restored for 30 days ([Manage OAuth Clients](https://support.google.com/cloud/answer/15549257)).
