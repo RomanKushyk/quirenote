@@ -66,6 +66,7 @@ The rounds draw assets in today's hues; only the final applies C3. No pick turns
   - Each row is one link with a trailing chevron, its title in `accent`; «Додати перший актив» stays the one primary.
 - **Tones on glass (step 3, A; item 12).** One glass for every content card: KpiCard's `tint` and `wall` tones go, and so does /payouts' tinted «Найближчі» card. This confirms #688.
 - **Dashed containers (step 4, C; item 13).** The passkey cards are transparent with a 1 px `hairline` edge, r16. The quick-create sub-form keeps its dashed `faint` edge, because its asset does not exist yet.
+  - *Overturned by wave 52 for the passkey cards: each gains a delete button at its right ([rail-and-account-foot.md](rail-and-account-foot.md#wave-52-deleting-a-passkey-on-profile)).*
 - **PriceMode (step 4, A; item 14).** The shared D2 segmented control: «Σ» and «1», 24 px segments on the tinted knob, by the shape rule 24 → 6 / 9, a radiogroup with arrow keys and no `TAP_44`. The field label reads «Сума, ₴» or «За одиницю, ₴» as today; at 360 «За одиницю, ₴» wraps onto two lines beside the control, as the final draws it.
   - *Overturned by wave 42: «Σ / 1» takes `md`'s padding 5 and gap 4 and 12 px labels, so 24 → 6 / 11 ([controls.md](controls.md#wave-42-one-look-for-toggles)).*
 - **The fetch flash's copy (step 4, A; item 15).** «Оновлено 13:05» / "Updated 13:05", in `ink`, as wave 22 signed.

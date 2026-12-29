@@ -326,6 +326,8 @@ Brief #459 (its amendment on the issue). The offer's «Більше не пит�
 
 It overturns no signed line. It narrows wave 12's "No empty card carries an action" (empty-loading-error.md), which points here. It adds a header and an action to the «Ключі доступу» block. The passkey cards stay as wave 26 signed them, and so does the Google fact. The deletion card's accepted shift (§ Перенесено) extends to the block's outcome sentence, and that line points here.
 
+*Overturned by wave 52 for the passkey cards: each gains a delete button ([Wave 52](#wave-52-deleting-a-passkey-on-profile)).*
+
 ### Renders
 
 The «Вхід» card at 1280:
@@ -508,6 +510,107 @@ The rounds, each dark and light: step 1, the position ([dark](renders/w46s1-dark
   - Pinned: the centre on the card's edge and the plate's line in both states, r6, the 44 hit area, reduced motion.
   - `docs/DECISIONS.md` (*Two shells, one breakpoint*: "The menu is an item like its neighbours"; *Legal documents*: "the rail's 725 fit point") and `navigation-map.md` (the rail's menu, its 709 and 725, "no gaps"; the lockup row; the plate "over the burger"; the collapse control in the panel's head while `/me` is out; the super-admin's strip "under the menu") rewritten.
 - In the chrome-devtools MCP at 1440 and 768, both themes: hover, focus and the tooltip in both states; a dialog's scrim over the button; the morph both ways with no gap between the button and the edge.
+
+## Wave 52: deleting a passkey on /profile
+
+Brief #988, under the epic #987: the owner asked for a delete button on each passkey, with a fresh sign-in before it, an email after it, the browser told, and a warning on the last one. Five steps settled it, drawn on the live page over the fake API. #989 builds the relay and the email, #990 the page, and #991 checks both on dev. The email is its own message in [the email spec](../2026-11-07-email/README.md#passkey-removed--passkey-removed).
+
+It overturns two lines, and each points here: the passkey cards gain a control ([Wave 40](#wave-40-creating-a-passkey-on-profile), [open-values-shell-controls.md](open-values-shell-controls.md#signed)). Their edge, fill and radius stand, and so does everything else in Wave 40.
+
+### Renders
+
+The card at 1280, dark and light: three passkeys, two of one name, and one in English.
+
+![The «Вхід» card at 1280: three passkeys and one, each with its delete button](renders/w52f1.jpeg)
+
+The card at 360: a long name first, and one passkey in English.
+
+![The «Вхід» card at 360: a long name cut beside its delete button, and one passkey in English](renders/w52f1b.jpeg)
+
+The confirmation at 1280 and at 360: ordinary, the last passkey, deleting, failed and offline. At 360 the first two carry a long name.
+
+![The confirmation at 1280 in five states, dark and light](renders/w52f2.jpeg)
+
+![The confirmation at 360 in five states, dark and light](renders/w52f3.jpeg)
+
+The re-authentication step at 1280 and at 360: past the five minutes, a delete that failed after the proof, and a sign-in that ran out.
+
+![The re-authentication step at 1280 in three states, dark and light](renders/w52f4.jpeg)
+
+![The re-authentication step at 360 in three states, dark and light](renders/w52f5.jpeg)
+
+In English: the last passkey, a failed delete, and the failure after the proof.
+
+![The dialogs in English at 1280 in light and at 360 in dark](renders/w52f6.jpeg)
+
+Deleted.
+
+![/profile with the card gone and the toast shown, at 1280 and 360, dark and light](renders/w52f7.jpeg)
+
+The rounds: step 1, the control ([1280](renders/w52s1-1280.jpeg), [360](renders/w52s1-360.jpeg)); step 2, the confirmation ([1280](renders/w52s2-1280.jpeg), [360](renders/w52s2-360.jpeg)); step 3, the last passkey ([1280](renders/w52s3-1280.jpeg), [360](renders/w52s3-360.jpeg)); step 4, a failure ([1280](renders/w52s4-fail-1280.jpeg), [360](renders/w52s4-fail-360.jpeg)) and the end ([1280](renders/w52s4-done-1280.jpeg), [360](renders/w52s4-done-360.jpeg)).
+
+### Signed
+
+- **The control (step 1, A).**
+  - «Видалити…» / "Delete…", the small red-outlined button of the asset and user rows: `outlineDanger` at `sm`, 30 high, r8, `neg` edge and label.
+  - It stands at the card's right, centred on its height, and never shrinks. The name takes the room left and is cut with «…», as before. The card's height does not change.
+  - Below md it takes the 44 hit area.
+  - Its accessible name is «Видалити ключ доступу {name}» / "Delete passkey {name}", with the name the card shows; for a passkey with no name, «Видалити ключ доступу» / "Delete passkey".
+- **The confirmation (step 2, C).** A top-anchored alert dialog, 420 wide, in this order:
+  - the title, «Видалити ключ доступу?» / "Delete passkey?";
+  - the passkey's own card, without its button: the glyph, the whole name, wrapping, and the day it was created;
+  - 12 under it, two paragraphs in `muted` at 12 / 16, 8 apart: «Ви більше не зможете ввійти цим ключем.» / "You won’t be able to sign in with this passkey." and «Він може лишитися в менеджері паролів: видаліть його й там.» / "It may stay in your password manager, so delete it there too.";
+  - the buttons: «Скасувати», then «Видалити» / "Delete" in the filled `danger`. Below md they stack, the action first.
+- **The last passkey (step 3, B).** When the list holds one passkey, a line of its own stands 12 under the paragraphs, above the buttons: «Це останній ключ. Далі ви входитимете з паролем.» / "This is your last passkey. You’ll sign in with your password."
+  - It is the import dialog's warning line: `TriangleAlert` at 12 in `warn`, 5 from the text, the text at 12 / 16 in `ink`. «з паролем» does not break.
+  - It holds for every account that sees it: only a password or passkey sign-in can make a passkey call, so an account that holds a passkey has a password (*Auth model*, #987).
+- **The order.** «Видалити» deletes at once when the sign-in is under five minutes old. Otherwise the dialog turns to the re-authentication step, and the proof deletes with no second press. A delete the confirmation sent and the relay finds too old turns to the same step, with its lead and no other sentence, as «Створити ключ доступу» does.
+- **While it deletes.** The button reads «Видаляємо…» / "Deleting…", both buttons are busy at 70 %, and nothing closes the dialog.
+- **A failure (step 4, F1).** A sentence 12 under the buttons, 12 / 16 in `neg`, announced as an alert. The dialog stays, and the same button tries again.
+  - Failed: «Не вдалося видалити ключ доступу. Спробуйте ще раз.» / "Couldn’t delete the passkey. Try again."
+  - Offline: the app's own «Не вдалося з’єднатися — перевірте мережу й спробуйте ще раз.» / "Couldn’t connect. Check your connection and try again."
+- **In the re-authentication step.** The step is unchanged, its action in `accent` as for account deletion. Its lines:
+  - the lead: «Перш ніж видалити ключ доступу, підтвердьте вхід.» / "Before you delete the passkey, confirm your sign-in.";
+  - confirmed, after a failure: «Тепер можна видалити ключ доступу.» / "You can now delete the passkey.", its button «Видалити ключ доступу» / "Delete passkey", and the failure's sentence under it;
+  - Google is not offered: a Google sign-in's token deletes no passkey (*Auth model*);
+  - a delete this step sent and the relay finds too old, or its time run out, returns to the first state with the step's own «Час на підтвердження минув. Підтвердьте ще раз.».
+- **Deleted (step 4, D2).** The dialog closes, the card goes, and a toast says «Ключ доступу видалено» / "Passkey deleted".
+- **Focus.** It goes to the next passkey's button, else the previous one's, else «Створити ключ доступу».
+
+### Rejected
+
+- **Step 1.**
+  - B, a neutral glass button with red only in the dialog: it reads as an ordinary action beside «Створити ключ доступу».
+  - C, a `muted` bin with a tooltip: it leaves a long name the most room at 360, but the app has no bin, and touch shows no tooltip.
+- **Step 2.**
+  - A, one paragraph under a title with the name: two passkeys can share a name, and the day that tells them apart is lost in the sentence.
+  - B, two paragraphs that carry the name and the day: shorter than C, and still a sentence to read where the card is recognised at a glance.
+- **Step 3.**
+  - A, one more `muted` sentence: the dialog looks the same as for any other passkey.
+  - C, the warning line right under the card: it speaks of the consequence before the dialog says what the delete does.
+- **Step 4.**
+  - F2, a toast for a failure, as for an asset: at 1280 it stands far from the button, and an asset's leaves by itself as built.
+  - D1, the card going with nothing said: with two alike a person has to look for what changed, and a screen reader is told nothing.
+
+### Settled by research
+
+- **A control on each row, then a confirmation.** [GitHub](https://docs.github.com/en/authentication/authenticating-with-a-passkey/managing-your-passkeys) has both. [Bitwarden](https://github.com/bitwarden/clients/blob/main/apps/web/src/app/auth/settings/webauthn-login-settings/webauthn-login-settings.component.html) puts a text button at the row's end and the passkey's name in its accessible name. NN/g: "consider a confirmation dialog before actions that cannot be undone" ([NN/g](https://www.nngroup.com/articles/confirmation-dialog/)).
+- **The copy left behind.** Where the browser cannot be told, web.dev has the site "encourage the user to delete the passkey manually" ([web.dev](https://web.dev/articles/passkey-management)).
+- **The last one.** Bitwarden warns of the same consequence: "If all passkeys are removed, you will be unable to log into new devices without your master password."
+- **The toast.** Bitwarden says "Passkey removed". WCAG 4.1.3 asks that a status message reach assistive technologies "without receiving focus" ([W3C](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html)).
+
+### Implementation checks
+
+- #990:
+  - `Reauthentication`'s `confirm` always leads to the first state today. Inside the five minutes the confirmation has to act itself, busy and failing in place.
+  - The step gets no `purpose`, as for creating a passkey, so Google is not offered.
+  - The dialog's description names all its text, the warning line included, so a screen reader hears it on opening.
+  - Whether the passkey is the last is read as the dialog opens, so the line neither comes nor goes while it closes.
+  - The passkey the dialog names is held as it opens too: the list is read again at every focus.
+  - A Google session has no list, so it has no control and no confirmation.
+  - In the chrome-devtools MCP at 1280 and 360, both themes: the button's box and hit area, the card's height, the long name, every state above, and focus after deleting the first, the last in the list and the only one.
+  - `navigation-map.md` § `/profile`, and *Auth model* in DECISIONS.
+- #991: on dev, each path once, the toast and the email among them.
 
 ## Перенесено
 

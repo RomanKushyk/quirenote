@@ -1,10 +1,10 @@
 # Email: the shared layout and every message
 
-The design of every message the released app sends, in Ukrainian and English. The brief is a comment on #584; the code that builds from it is #585 (the template package), #587 (the invitation), #589 (passkey added, welcome), #590 (the deletion notices) and #591 (the super-admin's notices), and #592 takes its list of kinds for the legal copy.
+The design of every message the released app sends, in Ukrainian and English. The brief is a comment on #584; the code that builds from it is #585 (the template package), #587 (the invitation), #589 (passkey added, welcome), #989 (passkey removed), #590 (the deletion notices) and #591 (the super-admin's notices), and #592 takes its list of kinds for the legal copy.
 
 It is drawn against the signed layout refresh, `../2026-11-05-layout-refresh/`: the wave-24 «q» plate, wave 18's faces, wave 17's primary button, wave 1's opaque card as the glass's signed fallback. It is not drawn against the app as it ships today. **The email leads with the «q»**: it carries the new mark before the app does, and *Brand* records that exception.
 
-The renders below are the email HTML itself, drawn in the fallback font stack, at 600 and 360 wide, in both palettes. Every frame is Ukrainian; English is in each message's copy table.
+The renders below are the email HTML itself, drawn in the fallback font stack, at 600 and 360 wide, in both palettes. Every frame is Ukrainian; English is in each message's copy table. *Overturned by #988 for “Passkey removed”, which has an English frame too.*
 
 ## Layout
 
@@ -120,6 +120,28 @@ Each section shows the message at 600 and 360 in both palettes, with its inbox l
 | Body | **Це були не Ви?** Якнайшвидше напишіть на support@quirenote.com — ми тимчасово вимкнемо обліковий запис, щоб захистити Ваші дані. | **Wasn’t you?** Write to support@quirenote.com as soon as possible, and we’ll temporarily disable the account to protect your data. |
 | Closing | З повагою, / команда Quirenote | Best regards, / The Quirenote team |
 | Footer | Ви отримали цей лист, бо маєте обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com. | You’re receiving this email because you have a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com. |
+
+### Passkey removed — `passkey-removed`
+
+Brief #988, built by #989: one for each passkey its holder deletes on `/profile` ([Wave 52](../2026-11-05-layout-refresh/rail-and-account-foot.md#wave-52-deleting-a-passkey-on-profile)). It is the twin of “Passkey added”, with the same blocks, and says “deleted” because the app's button does.
+
+![Passkey removed](renders/passkey-removed.png)
+
+![Passkey removed, in English](renders/passkey-removed-en.png)
+
+| Part | Українська | English |
+| --- | --- | --- |
+| Subject | Ключ доступу видалено | A passkey was deleted |
+| Pre-header | 29.12.2026 о 14:41. Якщо це були Ви, нічого робити не потрібно. | On 29.12.2026 at 14:41. If this was you, no action is needed. |
+| Body | **Ключ доступу видалено** | **A passkey was deleted** |
+| Body | Вітаємо! | Hello, |
+| Body | 29.12.2026 о 14:41 за київським часом з Вашого облікового запису видалено ключ доступу. Увійти ним більше не можна. | On 29.12.2026 at 14:41 Kyiv time, a passkey was deleted from your account. It can no longer be used to sign in. |
+| Body | Якщо це були Ви, нічого робити не потрібно. | If this was you, no action is needed. |
+| Body | **Це були не Ви?** Якнайшвидше напишіть на support@quirenote.com — ми тимчасово вимкнемо обліковий запис, щоб захистити Ваші дані. | **Wasn’t you?** Write to support@quirenote.com as soon as possible, and we’ll temporarily disable the account to protect your data. |
+| Closing | З повагою, / команда Quirenote | Best regards, / The Quirenote team |
+| Footer | Ви отримали цей лист, бо маєте обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com. | You’re receiving this email because you have a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com. |
+
+It does not say which passkey. Rejected: the day the passkey was created, which says little once its card is gone and costs a read of the list before each delete; and its name, as [Mastodon](https://github.com/mastodon/mastodon/blob/main/app/views/user_mailer/webauthn_credential_deleted.html.haml) prints it, because the name is often a company's and mail names no other company. [Keycloak](https://github.com/keycloak/keycloak/blob/main/themes/src/main/resources/theme/base/email/html/event-remove_credential.ftl) names the credential only by its type.
 
 ### Welcome — `welcome`
 
