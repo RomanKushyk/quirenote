@@ -16,11 +16,11 @@ const { subject, preheader, html, text } = await render('invitation', 'uk', {
 
 | Module | Holds |
 | --- | --- |
-| `index.ts` | `render()`, the origin check, the link guard and the text conversion |
+| `index.ts` | `render()`, the origin check, the link guard (the origin, the support address, the plate) and the text conversion |
 | `kinds.tsx` | each kind's params and its content |
 | `layout.tsx` | the shared card, header, closing and footer, and the parts: paragraph, credential, action, note |
 | `copy.ts` | the signed copy, both languages |
-| `palette.ts` | the `src/index.css` tokens mail paints, held to the stylesheet by the tests |
+| `palette.ts` | the `src/index.css` tokens mail paints, the glass and the glow resolved to what mail can hold, all held to the stylesheet by the tests |
 | `plate.ts` | the two addresses of the logo's plate |
 
 Cognito's kinds (`invitation`, `code`) put `{####}` where Cognito fills the code and must stay under

@@ -1,10 +1,10 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { Fragment, type CSSProperties, type ReactNode } from 'react';
 import { Body, Button, Head, Hr, Html, Img, Link, Preview, Section, Text } from 'react-email';
 
 import type { Lang } from '@quirenote/core/money';
 
-import { SHARED } from './copy';
-import { PALETTE } from './palette';
+import { SHARED, SUPPORT } from './copy';
+import { GLASS, PALETTE, SHADOW_GLASS } from './palette';
 import { PLATE } from './plate';
 
 const L = PALETTE.light;
@@ -27,14 +27,40 @@ const LABEL: CSSProperties = {
 /** The shape system's radius, round(short side × 0.26). */
 const radius = (side: number) => Math.round(side * 0.26);
 
+// Spots 3 and 4 sit higher than the app's, so the glow ends inside the message: in a taller pane
+// the app's places leave a hard line where the message stops.
+const SPOTS = [
+  '420px at 85% 0%',
+  '380px at 10% 15%',
+  '420px at 20% calc(100% - 286px)',
+  '380px at 95% calc(100% - 259px)',
+];
+const glow = (theme: 'light' | 'dark') =>
+  GLASS[theme].glow
+    .map(
+      ({ rgb, peak }, i) =>
+        `radial-gradient(circle ${SPOTS[i]},rgba(${rgb},${peak}),rgba(${rgb},0) 68%)`,
+    )
+    .join(',');
+
+const LIT = `1px solid ${GLASS.light['glass-bevel-top']}`;
+const SHADED = `1px solid ${GLASS.light['glass-bevel-bottom']}`;
+const { 'glass-bevel-top': DARK_LIT, 'glass-bevel-bottom': DARK_SHADED } = GLASS.dark;
+/** In `border-color`'s order: top, right, bottom, left. */
+const DARK_EDGE = [DARK_LIT, DARK_SHADED, DARK_SHADED, DARK_LIT].join(' ');
+
 // Light is inline, so a client that drops <style> still paints it; dark wins by !important.
 // Body copies its background onto a classless inner cell, so the page rule reaches it by position.
+// The glow is here and never inline: Gmail on Android draws no inline gradient. It is a
+// `background-image` because a client that cannot read one drops a whole shorthand, colour included.
 const STYLE = `
 :root{color-scheme:light dark;supported-color-schemes:light dark}
 a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important;font-size:inherit!important;font-family:inherit!important;font-weight:inherit!important;line-height:inherit!important}
+.qn-glow{background-image:${glow('light')}}
 @media (prefers-color-scheme:dark){
-.qn-page,.qn-page>table>tbody>tr>td{background:${D.page}!important}
-.qn-card{background:${D.card}!important;border-color:${D.hairline}!important}
+.qn-page,.qn-page>table>tbody>tr>td{background-color:${D.page}!important}
+.qn-glow{background-image:${glow('dark')}!important}
+.qn-card{background:${D.card}!important;border-color:${DARK_EDGE}!important;box-shadow:none!important}
 .qn-ink{color:${D.ink}!important}
 .qn-muted{color:${D.muted}!important}
 .qn-panel{background:${D.panel}!important}
@@ -45,9 +71,9 @@ a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important
 .qn-mark-dark{display:block!important}
 }
 @media (max-width:599px){
-.qn-outer{padding:0!important}
-.qn-card{border-radius:0!important;border-left-width:0!important;border-right-width:0!important}
-.qn-inner{padding:16px!important}
+.qn-outer{padding:12px!important}
+.qn-inner{padding:22px!important}
+.qn-button{display:block!important;text-align:center!important}
 .qn-h1{margin-top:24px!important;font-size:22px!important;line-height:28px!important}
 }`;
 
@@ -91,6 +117,7 @@ export function Layout(props: {
       >
         <Preview useTitleTag={false}>{preheader}</Preview>
         <div
+          className="qn-glow"
           lang={language}
           dir="ltr"
           role="article"
@@ -104,10 +131,15 @@ export function Layout(props: {
               tdClassName="qn-inner"
               style={{
                 background: L.card,
-                border: `1px solid ${L.hairline}`,
-                borderRadius: 20,
+                // Per side: classic Outlook does not let `border-color` override `border`.
+                borderTop: LIT,
+                borderRight: SHADED,
+                borderBottom: SHADED,
+                borderLeft: LIT,
+                borderRadius: 24,
                 borderCollapse: 'separate',
-                padding: 32,
+                boxShadow: SHADOW_GLASS,
+                padding: 28,
               }}
             >
               <table
@@ -119,7 +151,7 @@ export function Layout(props: {
               >
                 <tbody>
                   <tr>
-                    <td style={{ width: 40, paddingRight: 10, verticalAlign: 'middle' }}>
+                    <td style={{ width: 40, paddingRight: 12, verticalAlign: 'middle' }}>
                       {mark('light')}
                       {mark('dark')}
                     </td>
@@ -165,7 +197,7 @@ export function Layout(props: {
                 }}
               />
               <Text className="qn-muted" data-text-footer="true" style={{ ...SMALL, margin: 0 }}>
-                {footer}
+                {withSupportLink(footer, 'qn-muted', L.muted)}
               </Text>
               <Text
                 className="qn-muted"
@@ -190,6 +222,24 @@ export function Layout(props: {
   );
 }
 
+/** Each mention of the support address as a link of ours: Gmail paints a bare one its own blue. */
+function withSupportLink(text: string, className: string, color: string): ReactNode {
+  return text.split(SUPPORT).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <Link
+          className={className}
+          href={`mailto:${SUPPORT}`}
+          style={{ color, textDecoration: 'underline' }}
+        >
+          {SUPPORT}
+        </Link>
+      )}
+      {part}
+    </Fragment>
+  ));
+}
+
 export function Paragraph(props: { children: ReactNode; style?: CSSProperties }) {
   return (
     <Text className="qn-ink" style={{ ...BODY, ...props.style }}>
@@ -201,25 +251,20 @@ export function Paragraph(props: { children: ReactNode; style?: CSSProperties })
 /** The labelled values of a message, as live text in a panel: the address in the body face,
  *  a password or code in the mono stack. */
 export function Credential(props: { rows: { label: string; value: string; secret?: boolean }[] }) {
-  const PAD = 16;
-  const GAP = 12;
-  const height =
-    PAD * 2 +
-    props.rows.reduce((sum, row) => sum + 16 + (row.secret ? 28 : 24), 0) +
-    GAP * (props.rows.length - 1);
   return (
     <Section
       className="qn-panel"
       style={{
         marginTop: 16,
         background: L.panel,
-        borderRadius: radius(height),
+        // The import dialog's panel, not the height rule: by height the box is rounder than the card.
+        borderRadius: 16,
         borderCollapse: 'separate',
-        padding: `${PAD}px 20px`,
+        padding: '16px 20px',
       }}
     >
       {props.rows.map((row, i) => (
-        <div key={row.label} style={{ marginTop: i === 0 ? 0 : GAP }}>
+        <div key={row.label} style={{ marginTop: i === 0 ? 0 : 12 }}>
           <p className="qn-muted" style={LABEL}>
             {row.label}
           </p>
@@ -236,7 +281,14 @@ export function Credential(props: { rows: { label: string; value: string; secret
                     letterSpacing: '.08em',
                     color: L.ink,
                   }
-                : { margin: 0, fontSize: 16, lineHeight: '24px', color: L.ink }
+                : {
+                    margin: 0,
+                    fontSize: 16,
+                    lineHeight: '24px',
+                    // A long address would widen the card past a phone; Gmail strips `overflow-wrap`.
+                    wordBreak: 'break-word',
+                    color: L.ink,
+                  }
             }
           >
             {row.value}
@@ -285,14 +337,14 @@ export function Action(props: { language: Lang; label: string; href: string }) {
 }
 
 /** The “if it was not you” block: a rule above, the lead in bold. */
-export function Note(props: { lead: string; children: ReactNode }) {
+export function Note(props: { lead: string; children: string }) {
   return (
     <div
       className="qn-rule"
       style={{ marginTop: 24, paddingTop: 16, borderTop: `1px solid ${L.hairline}` }}
     >
       <Text className="qn-ink" style={{ ...BODY, margin: 0 }}>
-        <strong>{props.lead}</strong> {props.children}
+        <strong>{props.lead}</strong> {withSupportLink(props.children, 'qn-link', L.accent)}
       </Text>
     </div>
   );

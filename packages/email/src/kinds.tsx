@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { kyivDateIso, kyivTimeHm } from '@quirenote/core/dates';
-import type { Lang } from '@quirenote/core/money';
+import { makeFormat, type Lang } from '@quirenote/core/money';
 
 import {
   ACCOUNT_DELETED,
@@ -49,16 +49,17 @@ export type Message = {
   content: ReactNode;
 };
 
-// Dates are dd.MM.yyyy in both languages (*Language, numbers, fonts*).
-const shownDay = (iso: string) => iso.split('-').reverse().join('.');
-const kyivDay = (instant: Date) => shownDay(kyivDateIso(instant));
+/** A day as the app writes it in that language (*Language, numbers, fonts*). */
+const shownDay = (language: Lang, iso: string) => makeFormat(language).date(iso);
+const kyivDay = (language: Lang, instant: Date) => shownDay(language, kyivDateIso(instant));
 /** An ISO instant as its Kyiv day and time. */
-const kyivMoment = (iso: string): [day: string, time: string] => {
+const kyivMoment = (language: Lang, iso: string): [day: string, time: string] => {
   const instant = new Date(iso);
-  return [kyivDay(instant), kyivTimeHm(instant)];
+  return [kyivDay(language, instant), kyivTimeHm(instant)];
 };
 
 const deleted = (
+  language: Lang,
   copy: (typeof ACCOUNT_DELETED | typeof ACCOUNT_DELETED_BY_ADMIN)[Lang],
   deletedAt: string,
 ): Message => ({
@@ -67,7 +68,7 @@ const deleted = (
   footer: copy.footer,
   content: (
     <>
-      <Paragraph>{copy.deleted(...kyivMoment(deletedAt))}</Paragraph>
+      <Paragraph>{copy.deleted(...kyivMoment(language, deletedAt))}</Paragraph>
       <Paragraph>{copy.scope}</Paragraph>
       <Paragraph>{copy.thanks}</Paragraph>
       <Note lead={copy.noteLead}>{copy.note}</Note>
@@ -78,9 +79,10 @@ const deleted = (
 export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message } = {
   invitation(language, { origin, email, expiresAt }) {
     const copy = INVITATION[language];
+    const day = kyivDay(language, expiresAt);
     return {
       subject: copy.subject,
-      preheader: copy.preheader(kyivDay(expiresAt)),
+      preheader: copy.preheader(day),
       footer: copy.footer,
       content: (
         <>
@@ -91,7 +93,7 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
               { label: copy.password, value: COGNITO_CODE, secret: true },
             ]}
           />
-          <Paragraph>{copy.validity(`${kyivDay(expiresAt)}, ${kyivTimeHm(expiresAt)}`)}</Paragraph>
+          <Paragraph>{copy.validity(`${day}, ${kyivTimeHm(expiresAt)}`)}</Paragraph>
           <Action language={language} label={copy.action} href={`${origin}/sign-in`} />
           <Note lead={copy.noteLead}>{copy.note}</Note>
         </>
@@ -115,7 +117,7 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
   },
   'passkey-added'(language, { addedAt }) {
     const copy = PASSKEY_ADDED[language];
-    const moment = kyivMoment(addedAt);
+    const moment = kyivMoment(language, addedAt);
     return {
       subject: copy.subject,
       preheader: copy.preheader(...moment),
@@ -131,7 +133,7 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
   },
   'passkey-removed'(language, { removedAt }) {
     const copy = PASSKEY_REMOVED[language];
-    const moment = kyivMoment(removedAt);
+    const moment = kyivMoment(language, removedAt);
     return {
       subject: copy.subject,
       preheader: copy.preheader(...moment),
@@ -162,7 +164,7 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
   },
   'deletion-scheduled'(language, { origin, requestedAt, lastDay }) {
     const copy = DELETION_SCHEDULED[language];
-    const day = shownDay(lastDay);
+    const day = shownDay(language, lastDay);
     return {
       subject: copy.subject,
       heading: copy.heading(day),
@@ -170,7 +172,7 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
       footer: copy.footer,
       content: (
         <>
-          <Paragraph>{copy.requested(...kyivMoment(requestedAt))}</Paragraph>
+          <Paragraph>{copy.requested(...kyivMoment(language, requestedAt))}</Paragraph>
           <Paragraph>{copy.scope}</Paragraph>
           <Paragraph>{copy.cancel(day)}</Paragraph>
           <Action language={language} label={copy.action} href={`${origin}/sign-in`} />
@@ -187,7 +189,7 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
       footer: copy.footer,
       content: (
         <>
-          <Paragraph>{copy.cancelled(...kyivMoment(cancelledAt))}</Paragraph>
+          <Paragraph>{copy.cancelled(...kyivMoment(language, cancelledAt))}</Paragraph>
           <Paragraph>{copy.ifYou}</Paragraph>
           <Note lead={copy.noteLead}>{copy.note}</Note>
         </>
@@ -195,7 +197,7 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
     };
   },
   'account-deleted'(language, { deletedAt }) {
-    return deleted(ACCOUNT_DELETED[language], deletedAt);
+    return deleted(language, ACCOUNT_DELETED[language], deletedAt);
   },
   'account-disabled'(language, { disabledAt }) {
     const copy = ACCOUNT_DISABLED[language];
@@ -205,7 +207,7 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
       footer: copy.footer,
       content: (
         <>
-          <Paragraph>{copy.disabled(...kyivMoment(disabledAt))}</Paragraph>
+          <Paragraph>{copy.disabled(...kyivMoment(language, disabledAt))}</Paragraph>
           <Note lead={copy.noteLead}>{copy.note}</Note>
         </>
       ),
@@ -219,7 +221,7 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
       footer: copy.footer,
       content: (
         <>
-          <Paragraph>{copy.enabled(...kyivMoment(enabledAt))}</Paragraph>
+          <Paragraph>{copy.enabled(...kyivMoment(language, enabledAt))}</Paragraph>
           <Action language={language} label={copy.action} href={`${origin}/sign-in`} />
           <Note lead={copy.noteLead}>{copy.note}</Note>
         </>
@@ -227,6 +229,6 @@ export const KIND: { [K in Kind]: (language: Lang, params: Params[K]) => Message
     };
   },
   'account-deleted-by-admin'(language, { deletedAt }) {
-    return deleted(ACCOUNT_DELETED_BY_ADMIN[language], deletedAt);
+    return deleted(language, ACCOUNT_DELETED_BY_ADMIN[language], deletedAt);
   },
 };

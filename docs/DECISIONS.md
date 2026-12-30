@@ -741,7 +741,8 @@ decimal, English keeps the comma as grouping, and when both marks appear the las
 decimal. A currency token beside the number is dropped before the grammar reads it; a token alone or
 any other letter is not, so `12abc` stays refused. The ₴/$ toggle converts the DISPLAY of headline
 KPIs and the sidebar capital only, at the rate `/view` serves (*External sources*) and to «—» where
-it serves none; tables stay in ₴, and dates are `dd.MM.yyyy`. Faces: Manrope
+it serves none; tables stay in ₴. Dates follow the language too, in the app and in its mail:
+`dd.MM.yyyy` in Ukrainian and `d MMM yyyy`, the month a word («12 Aug 2026»), in English. Faces: Manrope
 (`--font-sans`, which `body` reads) for headings, prose, labels, nav, buttons and KPI figures,
 JetBrains Mono (`--font-mono`) for data: tables, figures in rows, fields, chart text and IDs; `td`,
 row headers and native fields take it by element; the rest, Select and DatePicker among them, by
@@ -1123,7 +1124,8 @@ colour-scheme query; its bond keeps to the grid and its coupon keeps the tilt. T
 is an opaque square in the dark pair, unmasked; mail's `public/email/mark-light.png` and
 `mark-dark.png` are the sidebar's plate at 2× per theme, with transparent corners. EVERY MESSAGE
 TAKES THEM FROM `https://quirenote.com`, whichever environment sends it, and `assertLinksOn` lets
-those two addresses through as images and nothing else off the environment's own origin.
+those two addresses through as images, `mailto:support@quirenote.com` as a link, and nothing else off
+the environment's own origin.
 `src/app/mark.test.ts` pins all of them against the spec's geometry and the stylesheet's tokens, and
 reads each PNG back.
 **Why.** Bearer bonds' coupons were clipped and cashed, so the mark says what the app tracks, and no

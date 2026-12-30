@@ -1,5 +1,8 @@
 import type { Lang } from '@quirenote/core/money';
 
+/** The address the copy below names, which the layout turns into a link. */
+export const SUPPORT = 'support@quirenote.com';
+
 // The signed copy, from the spec's tables (docs/superpowers/specs/2026-11-07-email/README.md).
 // «Ви» is capitalised in mail and lower case in the app (*Voice*).
 export const SHARED: Record<Lang, { greeting: string; closing: [string, string]; orOpen: string }> =
