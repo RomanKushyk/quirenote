@@ -22,6 +22,8 @@ The renders below are the email HTML itself, drawn in the fallback font stack, a
 | Closing | «З повагою,» / “Best regards,” then «команда Quirenote» / “The Quirenote team”, 24 above, two lines. |
 | Footer | Under a `hairline`, in the small role, `muted`: why the reader got the mail, and how to reach support; then «Quirenote · quirenote.com». No unsubscribe line and no postal address: these are transactional messages. |
 
+*Header: the «q» is overturned by [wave 54](../2026-11-05-layout-refresh/brand.md#wave-54-the-clipped-coupon). The plate holds a bond and its clipped coupon, their 120 box at 0.63 of the side, here and wherever this page says «q»; the plate, its two PNGs and the wordmark stand.*
+
 **Type.** The faces are wave 18's, with a fallback stack that is the main rendering in mail: Manrope, then `-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif`; the mono is JetBrains Mono, then `Menlo, Consolas, 'Courier New', monospace`. The sizes are mail's own role table, since mail practice sets the body at 16:
 
 | Role | Size / line | Use |

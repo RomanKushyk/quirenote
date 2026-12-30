@@ -807,7 +807,7 @@ concentric. The switch is built from the segmented control's parts, so it is too
 proportional, the track concentric with it. Its off track is the well, its knob the selected
 segment's knob, and its on track `accent`; it draws no symbol, because the two fills stand 3 : 1
 apart in lightness and the knob changes side. A full-bleed bar takes square corners. Only asset avatars and colour dots stay round.
-The logo's plate takes the rule; the «q» inside it is drawn geometry. The rule binds controls
+The logo's plate takes the rule; the mark inside it is drawn geometry. The rule binds controls
 and surfaces, not data marks: a chart's bar takes a fixed 4 on the corners its wave rounds, and
 its baseline stays square; the «За день» card's bars, a picture with no axis, take 2 on all four
 (`overview-hero.md`). A placeholder's chart block stands in for the plot, not a surface: it
@@ -1108,29 +1108,35 @@ wrong role. · A portfolio route sending the super-admin home: it hides that the
 for that role.
 
 ## Brand
-**Decision.** The product is Quirenote and the domain is `quirenote.com`. The logo is a solid «q»
-knocked into a plate (wave 24, `docs/superpowers/specs/2026-11-05-layout-refresh/brand.md`), all
+**Decision.** The product is Quirenote and the domain is `quirenote.com`. The logo is the clipped
+coupon, a bond certificate less its corner and the coupon cut off it and tilted away, on a plate
+(wave 54, `docs/superpowers/specs/2026-11-05-layout-refresh/brand.md`), all
 fill with nothing baked in, and it is DRAWN IN FOUR PLACES: `Mark` in `src/app/Sidebar.tsx`,
 `public/favicon.svg`, `scripts/build-touch-icon.mjs`, and the PNGs it writes. Edit the logo and all
-four move. Two tokens per theme: the plate is `logo-outline` and the «q» is `card`, so the logo
+four move. Two tokens per theme: the plate is `logo-outline` and the mark is `card`, so the logo
 inverts with the app; the favicon and the script hold those values as literals, having no token to
 read. `Mark` takes the lockup's two plate sizes, one for the sidebar and the rail and one for the
 360 bar and the signed-out header. The tab is its own drawing on the small pixel grid, a two-colour
-plate and «q» whose light pair is the default branch, because Safari ignores the colour-scheme
-query. The
-home-screen icon is an opaque square in the light pair, unmasked; mail's `public/email/mark-light.png`
+plate and mark whose light pair is the default branch, because Safari ignores the colour-scheme
+query; its bond keeps to the grid and its coupon keeps the tilt. The
+home-screen icon is an opaque square in the dark pair, unmasked; mail's `public/email/mark-light.png`
 and `mark-dark.png` are the sidebar's plate at 2× per theme, with transparent corners. EVERY MESSAGE
 TAKES THEM FROM `https://quirenote.com`, whichever environment sends it, and `assertLinksOn` lets
 those two addresses through as images and nothing else off the environment's own origin.
 `src/app/mark.test.ts` pins all of them against the spec's geometry and the stylesheet's tokens, and
 reads each PNG back.
-**Why.** Filled shapes, few of them, survive small sizes where thin strokes blur into one tone, and
-a separate small drawing keeps the «q»'s counter open in a tab (Apple, Material, Primer). The box is
-the drawing's own and is not cropped to the ink. Mail's plate needs an address anyone can open, and
+**Why.** Bearer bonds' coupons were clipped and cashed, so the mark says what the app tracks, and no
+surveyed finance app draws one; a lone letter is common there and a weak trade mark. Filled shapes,
+few of them, survive small sizes where thin strokes blur into one tone, and a separate small drawing
+keeps the bond's edges on the pixels of a tab (Apple, Material, Primer). The box is
+the drawing's own and is not cropped to the ink. One icon serves every home screen, because nothing
+from Apple gives a web app's icon a dark version; the dark pair is the owner's choice, its brightness
+on a dark screen accepted. Mail's plate needs an address anyone can open, and
 dev's site is behind basic auth, which a mail client cannot answer: Google says of Gmail's image
 proxy that images "dependent on internal IPs and sometimes cookies are broken". The cost is that a
 redrawn logo reaches dev's mail only with the release.
-**Rejected.** A hosted DNS zone: a standing monthly charge for records any registrar serves free. ·
+**Rejected.** A letter «q», solid or cut from a coupon: one of eight Q marks among the surveyed apps. ·
+A hosted DNS zone: a standing monthly charge for records any registrar serves free. ·
 Mail's plate inside the message, by `Content-ID`: Cognito's trigger answers one HTML string with no
 attachment, so the invitation would need the hosted file anyway. · Opening the plate's path on dev:
 its basic auth covers the whole branch.

@@ -306,7 +306,7 @@
   --color-info: var(--color-parchment-slate);
   --color-info-tint: var(--color-parchment-slate-tint);
   --color-info-tint-text: var(--color-parchment-slate);
-  /* The logo's plate; the «q» knocked into it is `card`. `Mark` in Sidebar.tsx reads
+  /* The logo's plate; the bond and coupon on it are `card`. `Mark` in Sidebar.tsx reads
      both through Tailwind, and public/favicon.svg and scripts/build-touch-icon.mjs
      hold them as literals. */
   --color-logo-outline: var(--color-parchment-bronze);

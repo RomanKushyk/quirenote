@@ -7,13 +7,14 @@ import { describe, expect, it } from 'vitest';
 
 import { declaredHex, resolve, stripCss, themeBlocks } from '../__fixtures__/palette';
 
-// THE LOGO, THE «q» KNOCKED INTO A PLATE, IS DRAWN IN FOUR PLACES (*Brand*): `Mark` in
-// ./Sidebar.tsx, ../../public/favicon.svg (the tab's own 16-grid drawing),
+// THE LOGO, THE BOND AND ITS CLIPPED COUPON ON A PLATE, IS DRAWN IN FOUR PLACES (*Brand*): `Mark`
+// in ./Sidebar.tsx, ../../public/favicon.svg (the tab's own 16-grid drawing),
 // ../../scripts/build-touch-icon.mjs, and the PNGs it writes. Comparing a raster to an SVG needs
 // a renderer vitest does not have, so each PNG is pinned through its GENERATOR and then READ
 // BACK, because nothing re-runs that command and a corrected script would otherwise go green
-// over a stale icon. The geometry below is the signed spec's (brand.md), pinned by hand and never
-// derived from the copies it checks: derived, it would agree with whatever they draw.
+// over a stale icon. The geometry below is the signed spec's (brand.md § Wave 54), pinned by
+// hand and never derived from the copies it checks: derived, it would agree with whatever they
+// draw.
 //
 // Paths resolve from THIS file, not `process.cwd()`, or the suite goes down with ENOENT the
 // moment vitest is given a different root.
@@ -67,11 +68,15 @@ function stripTs(source: string, file: string): string {
 }
 const SIDEBAR = stripTs(readFileSync(join(here, 'Sidebar.tsx'), 'utf8'), 'Sidebar.tsx');
 const RAIL = stripTs(readFileSync(join(here, 'SidebarRail.tsx'), 'utf8'), 'SidebarRail.tsx');
+const APP_HEADER = stripTs(readFileSync(join(here, 'AppHeader.tsx'), 'utf8'), 'AppHeader.tsx');
 const SIGNED_OUT = stripTs(
   readFileSync(join(here, 'SignedOutShell.tsx'), 'utf8'),
   'SignedOutShell.tsx',
 );
 const FAVICON = readFileSync(join(here, '..', '..', 'public', 'favicon.svg'), 'utf8');
+/** What the favicon draws, its comments cut: a comment may name a path or a rule the file no
+ *  longer holds, and only the well-formedness arm below wants the comments themselves. */
+const FAVICON_DRAWN = FAVICON.replace(/<!--[\s\S]*?-->/g, '');
 const SCRIPT = stripTs(
   readFileSync(join(here, '..', '..', 'scripts', 'build-touch-icon.mjs'), 'utf8'),
   'build-touch-icon.mjs',
@@ -81,38 +86,41 @@ const TOUCH_SCRIPT = SCRIPT.slice(
   SCRIPT.indexOf('const TOUCH_PX'),
   SCRIPT.indexOf('const MAIL_PLATE_LIGHT'),
 );
+/** The script's mail half, from its first const to the end. */
+const MAIL_SCRIPT = SCRIPT.slice(SCRIPT.indexOf('const MAIL_PLATE_LIGHT'));
 const ICON = readFileSync(join(here, '..', '..', 'public', 'apple-touch-icon.png'));
 
 const CSS = stripCss(readFileSync(join(here, '..', 'index.css'), 'utf8'), 'index.css');
 
 const BLOCKS = themeBlocks(CSS);
 
-/** The plate and the «q», per theme. */
+/** The plate and the mark, per theme. */
 const PAIR = (theme: 'light' | 'dark') => [
   resolve(BLOCKS, theme, 'logo-outline'),
   declaredHex(BLOCKS, theme, 'card'),
 ];
 
-/** F2, the signed form in its 120 box, as `x y w h r` rounded rects (brand.md, *Signed*). */
-const BOWL = [32, 21, 56, 56, 15];
-const COUNTER = [48, 37, 22, 24, 6];
-const STEM = [70, 49, 18, 50, 5];
 const VIEW_BOX = '0 0 120 120';
+/** The 120 box is this much of the plate, never cropped to the ink (brand.md § Wave 54). */
+const BOX_RATIO = 0.63;
 
-/** A rounded rect as one closed path, clockwise from the top edge. */
-function roundRect([x, y, w, h, r]: number[]): string {
-  return `M${x + r} ${y} H${x + w - r} A${r} ${r} 0 0 1 ${x + w} ${y + r} V${y + h - r} A${r} ${r} 0 0 1 ${x + w - r} ${y + h} H${x + r} A${r} ${r} 0 0 1 ${x} ${y + h - r} V${y + r} A${r} ${r} 0 0 1 ${x + r} ${y} Z`;
-}
+/** The signed bond in its 120 box: a certificate less its corner, with its fillets. */
+const BOND =
+  'M38 26 H82 A12 12 0 0 1 94 38 V54 A4 4 0 0 1 90 58 H62 A4 4 0 0 0 58 62 V90 A4 4 0 0 1 54 94 H38 A12 12 0 0 1 26 82 V38 A12 12 0 0 1 38 26 Z';
+/** The signed coupon: a 30 × 30 square at r8 from (66,66) turned −14° about (81,81), the turn
+ *  baked into the path, so it needs `L` and leans out of the bond's right and bottom edges. */
+const COUPON =
+  'M70.58 68.14 L84.16 64.75 A8 8 0 0 1 93.86 70.58 L97.25 84.16 A8 8 0 0 1 91.42 93.86 L77.84 97.25 A8 8 0 0 1 68.14 91.42 L64.75 77.84 A8 8 0 0 1 70.58 68.14 Z';
+/** Two filled paths, the bond first, one colour: nothing is cut out of either. */
+const DRAWING = [BOND, COUPON];
 
-/** The bowl with the counter cut out of it (even-odd), then the stem: two paths, because the
- *  stem overlaps the bowl and inside one even-odd path the overlap would be cut too. */
-const DRAWING = [`${roundRect(BOWL)} ${roundRect(COUNTER)}`, roundRect(STEM)];
-
-/** T3, the tab's own drawing on the 16 grid, transcribed from brand.md, *Signed*. */
-const TAB = [
-  'M6 3 H10 A2 2 0 0 1 12 5 V8 A2 2 0 0 1 10 10 H6 A2 2 0 0 1 4 8 V5 A2 2 0 0 1 6 3 Z M7 5 H9 A1 1 0 0 1 10 6 V7 A1 1 0 0 1 9 8 H7 A1 1 0 0 1 6 7 V6 A1 1 0 0 1 7 5 Z',
-  'M10 6 H12 V12 A1 1 0 0 1 11 13 A1 1 0 0 1 10 12 Z',
-];
+/** The tab's own drawing on the 16 grid (brand.md § Wave 54): the bond's coordinates are whole,
+ *  the coupon keeps the 120 box's tilt at 16 px by the owner's ruling, so its are not. */
+const TAB_BOND =
+  'M5 3 H11 A2 2 0 0 1 13 5 V7 A1 1 0 0 1 12 8 H9 A1 1 0 0 0 8 9 V12 A1 1 0 0 1 7 13 H5 A2 2 0 0 1 3 11 V5 A2 2 0 0 1 5 3 Z';
+const TAB_COUPON =
+  'M9.55 9.3 L11.49 8.82 A1 1 0 0 1 12.7 9.55 L13.18 11.49 A1 1 0 0 1 12.45 12.7 L10.51 13.18 A1 1 0 0 1 9.3 12.45 L8.82 10.51 A1 1 0 0 1 9.55 9.3 Z';
+const TAB = [TAB_BOND, TAB_COUPON];
 
 /** Every `d="…"` in source order. */
 function paths(source: string): string[] {
@@ -128,11 +136,11 @@ function attr(source: string, name: string): string[] {
   );
 }
 
-/** The plate sizes `Mark` takes, as `[side, corner, «q» box]` in px, read off its table. */
+/** The plate sizes `Mark` takes, as `[side, corner, mark box]` in px, read off its table. */
 function plates(): number[][] {
   return [
     ...SIDEBAR.matchAll(
-      /(\d+):\s*\{\s*plate:\s*'size-\[(\d+)px\] rounded-\[(\d+)px\]',\s*q:\s*'size-\[(\d+)px\]',?\s*\}/g,
+      /(\d+):\s*\{\s*plate:\s*'size-\[(\d+)px\] rounded-\[(\d+)px\]',\s*mark:\s*'size-\[([\d.]+)px\]',?\s*\}/g,
     ),
   ].map((m) => {
     expect(Number(m[2]), `the ${m[1]} entry draws a plate of another size`).toBe(Number(m[1]));
@@ -191,6 +199,20 @@ function decode(png: Buffer, alpha = false): Buffer {
   return out;
 }
 
+type Pixel = { hex: string; alpha: number };
+
+/** A square PNG as `at(x, y)`: the colour as `#rrggbb` and the alpha, 255 for the opaque icon. */
+function reader(png: Buffer, alpha: boolean): (x: number, y: number) => Pixel {
+  const width = png.readUInt32BE(16);
+  const raw = decode(png, alpha);
+  const bpp = alpha ? 4 : 3;
+  return (x, y) => {
+    const i = (y * width + x) * bpp;
+    const hex = `#${[0, 1, 2].map((k) => raw[i + k].toString(16).padStart(2, '0')).join('')}`;
+    return { hex, alpha: alpha ? raw[i + 3] : 255 };
+  };
+}
+
 /** One numeric const out of the script. Its sizes and offsets are figures, so they are
  *  recomputed here rather than restated — the icon is checked against what the script says,
  *  not against a number typed twice. */
@@ -200,11 +222,11 @@ function scriptNum(name: string): number {
   return Number(m![1]);
 }
 
-/** One `'x y w h r'` rect const out of the script. */
-function scriptRect(name: string): number[] {
-  const m = SCRIPT.match(new RegExp(`^const ${name} = '([\\d ]+)';$`, 'm'));
-  expect(m, `${name} is no longer a rect const in build-touch-icon.mjs`).not.toBeNull();
-  return m![1].split(' ').map(Number);
+/** One path const out of the script. Prettier may break the line after the `=`. */
+function scriptPath(name: string): string {
+  const m = SCRIPT.match(new RegExp(`^const ${name} =\\s*'([^']+)';$`, 'm'));
+  expect(m, `${name} is no longer a path const in build-touch-icon.mjs`).not.toBeNull();
+  return m![1];
 }
 
 /** One named const, so a colour is compared to the stylesheet rather than to a substring of
@@ -215,7 +237,7 @@ function scriptConst(name: string): string {
   return m![1].toLowerCase();
 }
 
-/** A path flattened to points, in viewBox units. Absolute `M`/`A`/`H`/`V`/`Z` only;
+/** A path flattened to points, in viewBox units. Absolute `M`/`L`/`A`/`H`/`V`/`Z` only;
  *  anything else stops the walk, because a command it cannot read is a drawing it cannot
  *  measure.
  *
@@ -245,6 +267,9 @@ function flatten(d: string): [number, number][] {
       out.push(...arc(x, y, rx, ry, large, sweep, x2, y2));
       x = x2;
       y = y2;
+    } else if (cmd === 'L') {
+      x = n();
+      y = n();
     } else if (cmd === 'H') x = n();
     else if (cmd === 'V') y = n();
     else throw new Error(`the drawing grew a "${cmd}" command this walk cannot read`);
@@ -293,63 +318,138 @@ function ink(drawing: string[]) {
   return { xs: points.map(([x]) => x), ys: points.map(([, y]) => y) };
 }
 
-describe('the «q» is one drawing, F2, in every copy drawn from it', () => {
-  it('draws the bowl with its counter cut out, then the stem, in the sidebar copy', () => {
+/** What an icon must show once the 120 box is `box` px wide and centred on a `size` px plate:
+ *  the plate in the gap, the mark in the bond and in the coupon, and the ink's edges where the
+ *  signed paths put them. */
+function expectMarkOn(
+  at: (x: number, y: number) => Pixel,
+  {
+    size,
+    box,
+    plate,
+    mark,
+    what,
+  }: Record<'size' | 'box', number> & Record<'plate' | 'mark' | 'what', string>,
+) {
+  const inset = (size - box) / 2;
+  const onPlate = (v: number) => (v * box) / 120 + inset;
+  const pixel = (x: number, y: number) => at(Math.floor(onPlate(x)), Math.floor(onPlate(y)));
+
+  // (62,62) is the gap between the bond's notch and the coupon, where the «q» had ink: a raster
+  // left from the old drawing fails here.
+  expect(pixel(62, 62), `${what}: the gap between the bond and the coupon is filled in`).toEqual({
+    hex: plate,
+    alpha: 255,
+  });
+  expect(pixel(42, 42), `${what}: the bond is not in the mark's colour`).toEqual({
+    hex: mark,
+    alpha: 255,
+  });
+  expect(pixel(81, 81), `${what}: the coupon is not in the mark's colour`).toEqual({
+    hex: mark,
+    alpha: 255,
+  });
+
+  // EVERY PIXEL OFF THE PLATE IN THE BOX, antialiased ones included, so a half-covered edge pixel
+  // still counts. The scan stays in the box: the mail's plate has rounded, partly transparent
+  // corners of its own.
+  const [lo, hi] = [Math.floor(inset), Math.min(size, Math.ceil(inset + box))];
+  const edge = { minX: size, maxX: -1, minY: size, maxY: -1 };
+  for (let y = lo; y < hi; y++)
+    for (let x = lo; x < hi; x++) {
+      const p = at(x, y);
+      if (p.alpha !== 255 || p.hex === plate) continue;
+      edge.minX = Math.min(edge.minX, x);
+      edge.maxX = Math.max(edge.maxX, x);
+      edge.minY = Math.min(edge.minY, y);
+      edge.maxY = Math.max(edge.maxY, y);
+    }
+  const { xs, ys } = ink(DRAWING);
+  // One pixel of slack, for the antialiased edge.
+  for (const [side, got, want] of [
+    ['left', edge.minX, onPlate(Math.min(...xs))],
+    ['right', edge.maxX + 1, onPlate(Math.max(...xs))],
+    ['top', edge.minY, onPlate(Math.min(...ys))],
+    ['bottom', edge.maxY + 1, onPlate(Math.max(...ys))],
+  ] as [string, number, number][])
+    expect(
+      Math.abs(got - want),
+      `${what}: the mark's ${side} edge is at ${got}, not ${want} — regenerate it`,
+    ).toBeLessThanOrEqual(1);
+}
+
+describe('the clipped coupon is one drawing, a bond and a coupon, in every copy drawn from it', () => {
+  it('draws the bond, then the coupon, in the sidebar copy', () => {
     expect(paths(SIDEBAR)).toEqual(DRAWING);
-    expect(attr(SIDEBAR, 'fillRule'), 'the counter is filled in').toEqual(['evenodd']);
+    expect(attr(SIDEBAR, 'fillRule'), 'a path is filled even-odd').toEqual([]);
     expect(SIDEBAR).toContain(`viewBox="${VIEW_BOX}"`);
   });
 
-  it('draws the same rects in the script, which writes the touch icon and the mail', () => {
-    expect([scriptRect('Q_BOWL'), scriptRect('Q_COUNTER'), scriptRect('Q_STEM')]).toEqual([
-      BOWL,
-      COUNTER,
-      STEM,
+  it('holds the same two paths in the script, which writes the touch icon and the mail', () => {
+    expect([scriptPath('MARK_BOND'), scriptPath('MARK_COUPON')]).toEqual(DRAWING);
+    // AND THE TEMPLATES SPEND THEM: a const pinned here says nothing about the path a template
+    // draws, and a fifth `d="…"` is a drawing that is not the signed one.
+    expect(paths(SCRIPT)).toEqual([
+      '${MARK_BOND}',
+      '${MARK_COUPON}',
+      '${MARK_BOND}',
+      '${MARK_COUPON}',
     ]);
-    // AND THE SCRIPT'S EXPANSION IS THIS ONE: a rect pinned here says nothing about the path
-    // the template draws from it.
-    const body = SCRIPT.match(/^const roundRect = \(rect\) => \{([\s\S]*?)^\};$/m);
-    expect(body, 'roundRect is no longer the script’s rect expansion').not.toBeNull();
-    const expand = new Function('rect', body![1]) as (rect: string) => string;
-    expect(expand(BOWL.join(' '))).toBe(roundRect(BOWL));
-    expect(expand(STEM.join(' '))).toBe(roundRect(STEM));
+    // Each template draws in the whole 120 box, never one cropped to the ink.
+    expect(SCRIPT.match(new RegExp(`viewBox="${VIEW_BOX}"`, 'g'))).toHaveLength(2);
   });
 
-  // THE PAINT IS CENTRED IN ITS BOX, which is why every copy centres the box and none nudges
-  // it: a «q» riding off-centre on its plate would need a per-copy offset.
-  it('paints inside the 120 box, centred on it', () => {
+  // THE PAINT IS NOT CENTRED IN ITS BOX: the coupon leans out to the right and below, so the box
+  // is what sits on the plate's centre and the ink rides off it (brand.md § Wave 54).
+  it('paints inside the 120 box, which is never cropped to the ink', () => {
     const [vx, vy, vw, vh] = VIEW_BOX.split(' ').map(Number);
     const { xs, ys } = ink(DRAWING);
     expect(Math.min(...xs)).toBeGreaterThanOrEqual(vx);
     expect(Math.min(...ys)).toBeGreaterThanOrEqual(vy);
     expect(Math.max(...xs)).toBeLessThanOrEqual(vx + vw);
     expect(Math.max(...ys)).toBeLessThanOrEqual(vy + vh);
-    expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(vx + vw / 2, 6);
-    expect((Math.min(...ys) + Math.max(...ys)) / 2).toBeCloseTo(vy + vh / 2, 6);
+  });
+
+  // THE «q» DOES NOT COME BACK: it was a counter cut out of a bowl, so even-odd and the rects
+  // it was built from are the marks of it, and the exact path lists above catch the rest.
+  it('leaves no «q» in the four places', () => {
+    for (const [where, source] of [
+      ['the sidebar', SIDEBAR],
+      ['the tab', FAVICON_DRAWN],
+      ['the script', SCRIPT],
+    ])
+      // The match and not the source is compared, so a failure names the rule and not the file.
+      expect(
+        source.match(/evenodd|fill-?rule/i)?.[0],
+        `${where} fills a path even-odd, which only a counter needs`,
+      ).toBeUndefined();
+    for (const gone of ['roundRect', 'Q_BOWL', 'Q_COUNTER', 'Q_STEM', 'TOUCH_Q', 'MAIL_Q'])
+      expect(SCRIPT.includes(gone), `the script still holds ${gone}`).toBe(false);
   });
 });
 
-describe('the sidebar copy is the «q» on its plate, at the lockup’s two sizes', () => {
-  // K1: the larger plate in the sidebar and the rail, the smaller in the signed-out header. The
-  // corner is the shape system's rule, the «q» the lockup's ratio of the side.
-  it('sizes each plate by the shape rule, with the «q» at 22/40', () => {
+describe('the sidebar copy is the mark on its plate, at the lockup’s two sizes', () => {
+  // K1: the larger plate in the sidebar and the rail, the smaller in the signed-out header and the
+  // 360 bar. The corner is the shape system's rule, the 120 box the lockup's ratio of the side.
+  it('sizes each plate by the shape rule, with the 120 box at 0.63 of the side', () => {
     expect(plates()).toEqual([
-      [40, 10, 22],
-      [28, 7, 15],
+      [40, 10, 25.2],
+      [28, 7, 17.64],
     ]);
-    for (const [side, corner, q] of plates()) {
+    for (const [side, corner, box] of plates()) {
       expect(corner, `the ${side} plate's corner`).toBe(Math.round(side * 0.26));
-      expect(q, `the ${side} plate's «q»`).toBe(Math.round((side * 22) / 40));
+      expect(box, `the ${side} plate's box`).toBeCloseTo(side * BOX_RATIO, 6);
     }
   });
 
-  it('draws the 40 in the sidebar and the rail, and the 28 in the signed-out header', () => {
+  it('draws the 40 in the sidebar and the rail, and the 28 in the 360 bar and the signed-out header', () => {
     expect(markSizes(SIDEBAR)).toEqual([40]);
     expect(markSizes(RAIL)).toEqual([40]);
+    expect(markSizes(APP_HEADER)).toEqual([28]);
     expect(markSizes(SIGNED_OUT)).toEqual([28]);
   });
 
-  it('takes the plate and the «q» from their tokens, never a hex, and stays decorative', () => {
+  it('takes the plate and the mark from their tokens, never a hex, and stays decorative', () => {
     // Naming both is what makes the logo follow the theme; neither part may inherit
     // `currentColor`. The wordmark beside it says the brand, so the copy is `aria-hidden`.
     const block = SIDEBAR.slice(SIDEBAR.indexOf('function Mark('));
@@ -359,24 +459,26 @@ describe('the sidebar copy is the «q» on its plate, at the lockup’s two size
       body.match(/\bfill-card\b/g),
       'each of the two paths is filled from `card`',
     ).toHaveLength(2);
+    expect(body, 'the svg is not sized from the table').toContain('PLATE[size].mark');
     expect(body).toContain('aria-hidden="true"');
     expect(body.match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
   });
 });
 
-describe('the tab is T3, its own drawing on the 16 grid', () => {
+describe('the tab is its own drawing on the 16 grid', () => {
   it('draws the signed paths on a 16 plate at r4', () => {
-    expect(FAVICON).toContain('viewBox="0 0 16 16"');
-    expect(FAVICON).toMatch(/<rect class="plate" width="16" height="16" rx="4"\s*\/>/);
-    expect(paths(FAVICON)).toEqual(TAB);
-    expect(attr(FAVICON, 'fillRule'), 'the counter is filled in').toEqual(['evenodd']);
-    expect(attr(FAVICON, 'class')).toEqual(['plate', 'q', 'q']);
+    expect(FAVICON_DRAWN).toContain('viewBox="0 0 16 16"');
+    expect(FAVICON_DRAWN).toMatch(/<rect class="plate" width="16" height="16" rx="4"\s*\/>/);
+    expect(paths(FAVICON_DRAWN)).toEqual(TAB);
+    expect(attr(FAVICON_DRAWN, 'fillRule'), 'a path is filled even-odd').toEqual([]);
+    expect(attr(FAVICON_DRAWN, 'class')).toEqual(['plate', 'mark', 'mark']);
   });
 
-  // Primer: "Align the outer edge of shapes to pixel boundaries when possible".
-  it('keeps every coordinate on the pixel grid, inside the box', () => {
-    for (const d of TAB)
-      for (const n of d.match(/-?\d+(?:\.\d+)?/g)!) expect(Number.isInteger(Number(n))).toBe(true);
+  // Primer: "Align the outer edge of shapes to pixel boundaries when possible". The coupon is the
+  // owner's exception, so only the bond is held to it.
+  it('keeps the bond on the pixel grid, and every point inside the box', () => {
+    for (const n of TAB_BOND.match(/-?\d+(?:\.\d+)?/g)!)
+      expect(Number.isInteger(Number(n))).toBe(true);
     const { xs, ys } = ink(TAB);
     expect(Math.min(...xs, ...ys)).toBeGreaterThanOrEqual(0);
     expect(Math.max(...xs, ...ys)).toBeLessThanOrEqual(16);
@@ -390,23 +492,22 @@ describe('the tab is T3, its own drawing on the 16 grid', () => {
     //
     // THE COMMENT IS CUT OUT FIRST: this repository argues from its hexes in prose, so
     // scanning the raw prefix would fail the next author who explains a value here.
-    const style = FAVICON.replace(/<!--[\s\S]*?-->/g, '');
-    const at = style.indexOf('@media (prefers-color-scheme: dark)');
+    const at = FAVICON_DRAWN.indexOf('@media (prefers-color-scheme: dark)');
     expect(at, 'the favicon no longer carries a dark branch').toBeGreaterThan(-1);
     const fills = (part: string) =>
-      [...part.matchAll(/\.(plate|q) \{ fill: (#[0-9a-fA-F]{6}) \}/g)].map((m) => [
+      [...part.matchAll(/\.(plate|mark) \{ fill: (#[0-9a-fA-F]{6}) \}/g)].map((m) => [
         m[1],
         m[2].toLowerCase(),
       ]);
-    const [plate, q] = PAIR('light');
-    const [darkPlate, darkQ] = PAIR('dark');
-    expect(fills(style.slice(0, at))).toEqual([
+    const [plate, mark] = PAIR('light');
+    const [darkPlate, darkMark] = PAIR('dark');
+    expect(fills(FAVICON_DRAWN.slice(0, at))).toEqual([
       ['plate', plate],
-      ['q', q],
+      ['mark', mark],
     ]);
-    expect(fills(style.slice(at))).toEqual([
+    expect(fills(FAVICON_DRAWN.slice(at))).toEqual([
       ['plate', darkPlate],
-      ['q', darkQ],
+      ['mark', darkMark],
     ]);
   });
 
@@ -430,27 +531,27 @@ describe('the tab is T3, its own drawing on the 16 grid', () => {
   });
 });
 
-describe('the touch icon is I1: the copper plate, full-bleed, the «q» at 22/40', () => {
-  // One image for every iOS appearance, since iOS has no query to answer: the LIGHT pair, from
+describe('the touch icon is the dark pair, full-bleed, with the 120 box filling the square', () => {
+  // One image for every iOS appearance, since iOS has no query to answer: the DARK pair, from
   // the stylesheet, because this is the copy furthest from the app and a re-valuing leaves a
-  // raster behind silently.
-  it('paints the light pair, read from the stylesheet', () => {
-    expect([scriptConst('TOUCH_PLATE'), scriptConst('TOUCH_Q')]).toEqual(PAIR('light'));
+  // raster behind silently. brand.md § Wave 54.
+  it('paints the dark pair, read from the stylesheet', () => {
+    expect([scriptConst('TOUCH_PLATE'), scriptConst('TOUCH_MARK')]).toEqual(PAIR('dark'));
   });
 
-  it('sizes the plate at 180 and the «q» box at 22/40 of it', () => {
-    const px = scriptNum('TOUCH_PX');
-    expect(px, 'Apple’s apple-touch-icon size').toBe(180);
-    expect(scriptNum('TOUCH_Q_PX')).toBe((px * 22) / 40);
+  it('sizes the plate at 180, with the 120 box filling it', () => {
+    expect(scriptNum('TOUCH_PX'), 'Apple’s apple-touch-icon size').toBe(180);
+    expect(TOUCH_SCRIPT, 'the svg is not the whole square').toMatch(
+      /svg\{[^}]*width:\$\{TOUCH_PX\}px;height:\$\{TOUCH_PX\}px/,
+    );
   });
 
   it('spends each const in the template, on an unmasked opaque square', () => {
     for (const hole of [
       'width:${TOUCH_PX}px;height:${TOUCH_PX}px',
       'background:${TOUCH_PLATE}',
-      'width:${TOUCH_Q_PX}px;height:${TOUCH_Q_PX}px',
-      'd="${roundRect(Q_BOWL)} ${roundRect(Q_COUNTER)}" fill-rule="evenodd" fill="${TOUCH_Q}"',
-      'd="${roundRect(Q_STEM)}" fill="${TOUCH_Q}"',
+      '<path d="${MARK_BOND}" fill="${TOUCH_MARK}"/>',
+      '<path d="${MARK_COUPON}" fill="${TOUCH_MARK}"/>',
     ])
       expect(TOUCH_SCRIPT, `the template no longer spends ${hole}`).toContain(hole);
     // iOS applies the mask; a corner drawn here would be masked twice.
@@ -459,146 +560,90 @@ describe('the touch icon is I1: the copper plate, full-bleed, the «q» at 22/40
 
   // THE RASTER ITSELF, not just the script that writes it: nothing re-runs the script — no
   // gate, no CI step — so a corrected script goes green over an icon still painting the old
-  // drawing. The size, the opaque plate to the corners, the counter, and where the «q» lands.
+  // drawing. The size, the opaque plate to the corners, and where the mark lands.
   it('ships a touch icon the current script would write', () => {
     const size = scriptNum('TOUCH_PX');
     expect(ICON.readUInt32BE(16), 'the icon is not the width the script writes').toBe(size);
     expect(ICON.readUInt32BE(20), 'the icon is not the height the script writes').toBe(size);
-    const pixels = decode(ICON);
-    const at = (x: number, y: number) =>
-      `#${[0, 1, 2]
-        .map((k) => pixels[(y * size + x) * 3 + k].toString(16).padStart(2, '0'))
-        .join('')}`;
+    const at = reader(ICON, false);
     const plate = scriptConst('TOUCH_PLATE');
-    const q = scriptConst('TOUCH_Q');
     for (const [x, y] of [
       [0, 0],
       [size - 1, 0],
       [0, size - 1],
       [size - 1, size - 1],
     ])
-      expect(at(x, y), `the plate is not full-bleed at ${x},${y}`).toBe(plate);
-
-    // Where the «q» lands follows from its box, drawn TOUCH_Q_PX wide and centred.
-    const unit = scriptNum('TOUCH_Q_PX') / 120;
-    const inset = (size - scriptNum('TOUCH_Q_PX')) / 2;
-    const onPlate = (v: number) => v * unit + inset;
-    const [cx, cy, cw, ch] = COUNTER;
-    expect(
-      at(Math.floor(onPlate(cx + cw / 2)), Math.floor(onPlate(cy + ch / 2))),
-      'the counter is filled in',
-    ).toBe(plate);
-
-    // EVERY PIXEL OFF THE PLATE, antialiased ones included: the 99 box's 40.5 inset is snapped
-    // to a whole pixel, so the first pixel in the «q»'s exact colour can sit past the slack.
-    const painted = new Set<string>();
-    const edge = { minX: size, maxX: -1, minY: size, maxY: -1 };
-    for (let y = 0; y < size; y++)
-      for (let x = 0; x < size; x++) {
-        const hex = at(x, y);
-        painted.add(hex);
-        if (hex === plate) continue;
-        edge.minX = Math.min(edge.minX, x);
-        edge.maxX = Math.max(edge.maxX, x);
-        edge.minY = Math.min(edge.minY, y);
-        edge.maxY = Math.max(edge.maxY, y);
-      }
-    expect([...painted], 'the icon never paints the «q»').toContain(q);
-    const { xs, ys } = ink(DRAWING);
-    // One pixel of slack, for the antialiased edge.
-    for (const [side, got, want] of [
-      ['left', edge.minX, onPlate(Math.min(...xs))],
-      ['right', edge.maxX + 1, onPlate(Math.max(...xs))],
-      ['top', edge.minY, onPlate(Math.min(...ys))],
-      ['bottom', edge.maxY + 1, onPlate(Math.max(...ys))],
-    ] as [string, number, number][])
-      expect(
-        Math.abs(got - want),
-        `the «q»'s ${side} edge is at ${got}, not ${want} — regenerate the touch icon`,
-      ).toBeLessThanOrEqual(1);
+      expect(at(x, y), `the plate is not full-bleed at ${x},${y}`).toEqual({
+        hex: plate,
+        alpha: 255,
+      });
+    expectMarkOn(at, {
+      size,
+      box: size,
+      plate,
+      mark: scriptConst('TOUCH_MARK'),
+      what: 'the touch icon',
+    });
   });
 });
 
 // THE MAIL'S MARK is the sidebar's plate at 2×, one PNG per theme with transparent corners, drawn
-// from the same rects; the two PNGs are read back as the touch icon is.
-describe("the mail's mark is the «q» on its plate, in both themes", () => {
+// from the same paths; the two PNGs are read back as the touch icon is.
+describe("the mail's mark is the bond and the coupon on their plate, in both themes", () => {
   const THEMES = [
-    ['light', 'MAIL_PLATE_LIGHT', 'MAIL_Q_LIGHT'],
-    ['dark', 'MAIL_PLATE_DARK', 'MAIL_Q_DARK'],
+    ['light', 'MAIL_PLATE_LIGHT', 'MAIL_MARK_LIGHT'],
+    ['dark', 'MAIL_PLATE_DARK', 'MAIL_MARK_DARK'],
   ] as const;
 
-  it('draws the bowl with its counter cut out, and the stem', () => {
-    expect(SCRIPT).toContain(
-      'd="${roundRect(Q_BOWL)} ${roundRect(Q_COUNTER)}" fill-rule="evenodd"',
-    );
-    expect(SCRIPT).toContain('d="${roundRect(Q_STEM)}"');
+  it('draws the bond and the coupon, in the theme’s mark colour', () => {
+    for (const hole of [
+      '<path d="${MARK_BOND}" fill="${mark}"/>',
+      '<path d="${MARK_COUPON}" fill="${mark}"/>',
+    ])
+      expect(MAIL_SCRIPT, `the template no longer spends ${hole}`).toContain(hole);
   });
 
-  it('paints the plate in `logo-outline` and the «q» in `card`, per theme', () => {
-    for (const [theme, plate, q] of THEMES) {
+  it('paints the plate in `logo-outline` and the mark in `card`, per theme', () => {
+    for (const [theme, plate, mark] of THEMES) {
       expect(scriptConst(plate), `${theme} plate`).toBe(resolve(BLOCKS, theme, 'logo-outline'));
-      expect(scriptConst(q), `${theme} «q»`).toBe(declaredHex(BLOCKS, theme, 'card'));
-      expect(SCRIPT).toContain(`['${theme}', ${plate}, ${q}]`);
+      expect(scriptConst(mark), `${theme} mark`).toBe(declaredHex(BLOCKS, theme, 'card'));
+      expect(SCRIPT).toContain(`['${theme}', ${plate}, ${mark}]`);
     }
-    for (const hole of ['background:${plate}', 'fill="${q}"', 'border-radius:${MAIL_RADIUS}px'])
-      expect(SCRIPT, `the template no longer spends ${hole}`).toContain(hole);
+    for (const hole of ['background:${plate}', 'border-radius:${MAIL_RADIUS}px'])
+      expect(MAIL_SCRIPT, `the template no longer spends ${hole}`).toContain(hole);
   });
 
-  it('sizes the 40 plate at 2×, with the shape system’s corner and the «q» at 22/40', () => {
+  it('sizes the 40 plate at 2×, with the shape system’s corner and the 120 box at 0.63', () => {
     const px = scriptNum('MAIL_PX');
     expect(px).toBe(80);
     expect(scriptNum('MAIL_RADIUS')).toBe(2 * Math.round(40 * 0.26));
-    expect(scriptNum('MAIL_Q_PX')).toBe((px * 22) / 40);
+    expect(scriptNum('MAIL_MARK_PX')).toBeCloseTo(px * BOX_RATIO, 6);
+    expect(MAIL_SCRIPT, 'the svg is not the 120 box').toContain(
+      'width:${MAIL_MARK_PX}px;height:${MAIL_MARK_PX}px',
+    );
   });
 
-  it.each(THEMES)('ships a %s PNG the current script would write', (theme, plateName, qName) => {
+  it.each(THEMES)('ships a %s PNG the current script would write', (theme, plateName, markName) => {
     const png = readFileSync(join(here, '..', '..', 'public', 'email', `mark-${theme}.png`));
     const size = scriptNum('MAIL_PX');
     expect(png.readUInt32BE(16)).toBe(size);
     expect(png.readUInt32BE(20)).toBe(size);
-    const pixels = decode(png, true);
-    const at = (x: number, y: number) => {
-      const i = (y * size + x) * 4;
-      const hex = `#${[0, 1, 2].map((k) => pixels[i + k].toString(16).padStart(2, '0')).join('')}`;
-      return { hex, alpha: pixels[i + 3] };
-    };
+    const at = reader(png, true);
     const plate = scriptConst(plateName);
-    const q = scriptConst(qName);
-    expect(at(0, 0).alpha, 'the corner is painted — it must take the card behind it').toBe(0);
-    expect(at(size - 1, size - 1).alpha).toBe(0);
+    for (const [x, y] of [
+      [0, 0],
+      [size - 1, 0],
+      [0, size - 1],
+      [size - 1, size - 1],
+    ])
+      expect(at(x, y).alpha, `the corner at ${x},${y} is painted — it must take the card`).toBe(0);
     expect(at(size / 2, 4)).toEqual({ hex: plate, alpha: 255 });
-
-    // Where the «q» lands follows from its box, drawn MAIL_Q_PX wide and centred on the plate.
-    const unit = scriptNum('MAIL_Q_PX') / 120;
-    const inset = (size - scriptNum('MAIL_Q_PX')) / 2;
-    const onPlate = (v: number) => v * unit + inset;
-    const [bx, by, bw, bh] = scriptRect('Q_BOWL');
-    const [cx, cy, cw, ch] = scriptRect('Q_COUNTER');
-    const [sx, sy, sw, sh] = scriptRect('Q_STEM');
-    // The counter shows the plate: the even-odd cut is what makes it a «q» and not a block.
-    const counter = at(Math.floor(onPlate(cx + cw / 2)), Math.floor(onPlate(cy + ch / 2)));
-    expect(counter, 'the counter is filled in').toEqual({ hex: plate, alpha: 255 });
-
-    const edge = { minX: size, maxX: -1, minY: size, maxY: -1 };
-    for (let y = 0; y < size; y++)
-      for (let x = 0; x < size; x++) {
-        const p = at(x, y);
-        if (p.hex !== q || p.alpha !== 255) continue;
-        edge.minX = Math.min(edge.minX, x);
-        edge.maxX = Math.max(edge.maxX, x);
-        edge.minY = Math.min(edge.minY, y);
-        edge.maxY = Math.max(edge.maxY, y);
-      }
-    // One pixel of slack, for the antialiased edge.
-    for (const [side, got, want] of [
-      ['left', edge.minX, onPlate(Math.min(bx, sx))],
-      ['right', edge.maxX + 1, onPlate(Math.max(bx + bw, sx + sw))],
-      ['top', edge.minY, onPlate(Math.min(by, sy))],
-      ['bottom', edge.maxY + 1, onPlate(Math.max(by + bh, sy + sh))],
-    ] as [string, number, number][])
-      expect(
-        Math.abs(got - want),
-        `the «q»'s ${side} edge is at ${got}, not ${want} — regenerate the mail's mark`,
-      ).toBeLessThanOrEqual(1);
+    expectMarkOn(at, {
+      size,
+      box: scriptNum('MAIL_MARK_PX'),
+      plate,
+      mark: scriptConst(markName),
+      what: `the ${theme} mail mark`,
+    });
   });
 });

@@ -70,13 +70,13 @@ export const ANALYTICS = [
 export const DOCKED = ['/overview', '/yield', '/balances', '/payouts'] as const;
 const docked = (to: string) => (DOCKED as readonly string[]).includes(to);
 
-// The plate's corner is round(side × 0.26) (*Shape system*) and the «q» is 22/40 of the side.
+// The plate's corner is round(side × 0.26) (*Shape system*), the mark's 120 box 0.63 of the side.
 const PLATE = {
-  40: { plate: 'size-[40px] rounded-[10px]', q: 'size-[22px]' },
-  28: { plate: 'size-[28px] rounded-[7px]', q: 'size-[15px]' },
+  40: { plate: 'size-[40px] rounded-[10px]', mark: 'size-[25.2px]' },
+  28: { plate: 'size-[28px] rounded-[7px]', mark: 'size-[17.64px]' },
 } as const;
 
-// The logo: the «q» knocked into its plate, the counter showing the plate. `aria-hidden`
+// The logo: a bond and the coupon clipped off its corner, on their plate. `aria-hidden`
 // because the wordmark beside it says the brand. KEEP THIS THE ONLY INLINE SVG IN THE FILE:
 // mark.test.ts reads every path in this source as the logo's. *Brand*
 export function Mark({ size }: { size: keyof typeof PLATE }) {
@@ -85,15 +85,14 @@ export function Mark({ size }: { size: keyof typeof PLATE }) {
       aria-hidden="true"
       className={`grid flex-none place-items-center bg-logo-outline ${PLATE[size].plate}`}
     >
-      <svg viewBox="0 0 120 120" className={PLATE[size].q}>
+      <svg viewBox="0 0 120 120" className={PLATE[size].mark}>
         <path
           className="fill-card"
-          fillRule="evenodd"
-          d="M47 21 H73 A15 15 0 0 1 88 36 V62 A15 15 0 0 1 73 77 H47 A15 15 0 0 1 32 62 V36 A15 15 0 0 1 47 21 Z M54 37 H64 A6 6 0 0 1 70 43 V55 A6 6 0 0 1 64 61 H54 A6 6 0 0 1 48 55 V43 A6 6 0 0 1 54 37 Z"
+          d="M38 26 H82 A12 12 0 0 1 94 38 V54 A4 4 0 0 1 90 58 H62 A4 4 0 0 0 58 62 V90 A4 4 0 0 1 54 94 H38 A12 12 0 0 1 26 82 V38 A12 12 0 0 1 38 26 Z"
         />
         <path
           className="fill-card"
-          d="M75 49 H83 A5 5 0 0 1 88 54 V94 A5 5 0 0 1 83 99 H75 A5 5 0 0 1 70 94 V54 A5 5 0 0 1 75 49 Z"
+          d="M70.58 68.14 L84.16 64.75 A8 8 0 0 1 93.86 70.58 L97.25 84.16 A8 8 0 0 1 91.42 93.86 L77.84 97.25 A8 8 0 0 1 68.14 91.42 L64.75 77.84 A8 8 0 0 1 70.58 68.14 Z"
         />
       </svg>
     </span>

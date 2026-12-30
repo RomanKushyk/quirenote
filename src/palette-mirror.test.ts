@@ -506,7 +506,7 @@ describe('the recorded readings still read as recorded', () => {
   });
 
   // THE LOGO'S EDGES, a floor rather than readings: WCAG 1.4.11 asks 3 : 1 of a graphic that
-  // identifies — the plate on the signed-out page, the «q» on the plate.
+  // identifies — the plate on the signed-out page, the mark on the plate.
   it.each([
     ['logo-outline', 'page', 'light'],
     ['logo-outline', 'page', 'dark'],
@@ -760,7 +760,7 @@ const code = () =>
     text: stripTs(readFileSync(file, 'utf8'), file),
   }));
 
-// THE LOGO IS A PLATE AND A «q» (*Brand*), two tokens per theme, so the pill tokens are gone. Their
+// THE LOGO IS A PLATE AND A MARK (*Brand*), two tokens per theme, so the pill tokens are gone. Their
 // hexes cannot join `RETIRED`: `c1` and `accent-pressed` still hold them.
 describe('the logo’s retired pill tokens are gone', () => {
   // The code through the canonical reader, so a comment that mentions them is not a consumer;

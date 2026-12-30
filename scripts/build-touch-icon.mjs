@@ -9,34 +9,29 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// The «q» as three rounded rects, `x y w h r`, the counter cut from the bowl. Its paint is centred
-// in the box, so centring the box centres the «q».
-const Q_BOWL = '32 21 56 56 15';
-const Q_COUNTER = '48 37 22 24 6';
-const Q_STEM = '70 49 18 50 5';
-
-const roundRect = (rect) => {
-  const [x, y, w, h, r] = rect.split(' ').map(Number);
-  return `M${x + r} ${y} H${x + w - r} A${r} ${r} 0 0 1 ${x + w} ${y + r} V${y + h - r} A${r} ${r} 0 0 1 ${x + w - r} ${y + h} H${x + r} A${r} ${r} 0 0 1 ${x} ${y + h - r} V${y + r} A${r} ${r} 0 0 1 ${x + r} ${y} Z`;
-};
+// The mark in its 120 box, the bond and the coupon clipped off it. The box is what is centred: the
+// coupon leans out of the bond, so the ink rides off the box's centre.
+const MARK_BOND =
+  'M38 26 H82 A12 12 0 0 1 94 38 V54 A4 4 0 0 1 90 58 H62 A4 4 0 0 0 58 62 V90 A4 4 0 0 1 54 94 H38 A12 12 0 0 1 26 82 V38 A12 12 0 0 1 38 26 Z';
+const MARK_COUPON =
+  'M70.58 68.14 L84.16 64.75 A8 8 0 0 1 93.86 70.58 L97.25 84.16 A8 8 0 0 1 91.42 93.86 L77.84 97.25 A8 8 0 0 1 68.14 91.42 L64.75 77.84 A8 8 0 0 1 70.58 68.14 Z';
 
 const CHROME = process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const dir = mkdtempSync(join(tmpdir(), 'quirenote-icon-'));
 
-// The home-screen icon: an opaque full-bleed plate in the light pair, unmasked because iOS applies
-// the mask; one PNG serves every appearance.
+// The home-screen icon: an opaque full-bleed plate in the dark pair, unmasked because iOS applies
+// the mask; one PNG serves every appearance. The 120 box fills it.
 const TOUCH_PX = 180;
-const TOUCH_Q_PX = 99;
-const TOUCH_PLATE = '#8a5a3a';
-const TOUCH_Q = '#f8f5ef';
+const TOUCH_PLATE = '#d8b494';
+const TOUCH_MARK = '#19181a';
 
 const touch = `<!doctype html><meta charset="utf-8"><style>
 html,body{margin:0;padding:0;width:${TOUCH_PX}px;height:${TOUCH_PX}px;overflow:hidden}
-body{background:${TOUCH_PLATE};display:grid;place-items:center}
-svg{display:block;width:${TOUCH_Q_PX}px;height:${TOUCH_Q_PX}px}</style>
+body{background:${TOUCH_PLATE}}
+svg{display:block;width:${TOUCH_PX}px;height:${TOUCH_PX}px}</style>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
-<path d="${roundRect(Q_BOWL)} ${roundRect(Q_COUNTER)}" fill-rule="evenodd" fill="${TOUCH_Q}"/>
-<path d="${roundRect(Q_STEM)}" fill="${TOUCH_Q}"/>
+<path d="${MARK_BOND}" fill="${TOUCH_MARK}"/>
+<path d="${MARK_COUPON}" fill="${TOUCH_MARK}"/>
 </svg>`;
 const page = join(dir, 'icon.html');
 writeFileSync(page, touch);
@@ -50,27 +45,27 @@ execFileSync(CHROME, [
 ]);
 console.log('wrote public/apple-touch-icon.png');
 
-// The plate takes `logo-outline` and the «q» takes `card`, per theme, pinned by mark.test.ts.
+// The plate takes `logo-outline` and the mark takes `card`, per theme, pinned by mark.test.ts.
 const MAIL_PLATE_LIGHT = '#8a5a3a';
 const MAIL_PLATE_DARK = '#d8b494';
-const MAIL_Q_LIGHT = '#f8f5ef';
-const MAIL_Q_DARK = '#19181a';
-// The sidebar's plate at 2×, with the shape rule's corner and the «q» at the lockup's ratio.
+const MAIL_MARK_LIGHT = '#f8f5ef';
+const MAIL_MARK_DARK = '#19181a';
+// The sidebar's plate at 2×, with the shape rule's corner and the 120 box at the lockup's ratio.
 const MAIL_PX = 80;
 const MAIL_RADIUS = 20;
-const MAIL_Q_PX = 44;
+const MAIL_MARK_PX = 50.4;
 
-for (const [theme, plate, q] of [
-  ['light', MAIL_PLATE_LIGHT, MAIL_Q_LIGHT],
-  ['dark', MAIL_PLATE_DARK, MAIL_Q_DARK],
+for (const [theme, plate, mark] of [
+  ['light', MAIL_PLATE_LIGHT, MAIL_MARK_LIGHT],
+  ['dark', MAIL_PLATE_DARK, MAIL_MARK_DARK],
 ]) {
   const mail = `<!doctype html><meta charset="utf-8"><style>
 html,body{margin:0;padding:0;width:${MAIL_PX}px;height:${MAIL_PX}px;overflow:hidden;background:transparent}
 div{width:${MAIL_PX}px;height:${MAIL_PX}px;border-radius:${MAIL_RADIUS}px;background:${plate};display:grid;place-items:center}
-svg{display:block;width:${MAIL_Q_PX}px;height:${MAIL_Q_PX}px}</style>
+svg{display:block;width:${MAIL_MARK_PX}px;height:${MAIL_MARK_PX}px}</style>
 <div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
-<path d="${roundRect(Q_BOWL)} ${roundRect(Q_COUNTER)}" fill-rule="evenodd" fill="${q}"/>
-<path d="${roundRect(Q_STEM)}" fill="${q}"/>
+<path d="${MARK_BOND}" fill="${mark}"/>
+<path d="${MARK_COUPON}" fill="${mark}"/>
 </svg></div>`;
   const out = `public/email/mark-${theme}.png`;
   const mailPage = join(dir, `mail-${theme}.html`);
