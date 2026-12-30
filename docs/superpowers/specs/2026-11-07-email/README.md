@@ -4,7 +4,9 @@ The design of every message the released app sends, in Ukrainian and English. Th
 
 It is drawn against the signed layout refresh, `../2026-11-05-layout-refresh/`: the wave-24 «q» plate, wave 18's faces, wave 17's primary button, wave 1's opaque card as the glass's signed fallback. It is not drawn against the app as it ships today. **The email leads with the «q»**: it carries the new mark before the app does, and *Brand* records that exception.
 
-The renders below are the email HTML itself, drawn in the fallback font stack, at 600 and 360 wide, in both palettes. Every frame is Ukrainian; English is in each message's copy table. *Overturned by #988 for “Passkey removed”, which has an English frame too.*
+*Overturned by [The latest design](#the-latest-design): it is drawn against the app as it ships, and its renders replace the ones each message shows below.*
+
+The renders below are the email HTML itself, drawn in the fallback font stack, at 600 and 360 wide, in both palettes. Every frame is Ukrainian; English is in each message's copy table. *Overturned by #988 for “Passkey removed”, which has an English frame too.* *Overturned by [The latest design](#the-latest-design) for the invitation, “Passkey added” and “Deletion scheduled”, which have English frames there.*
 
 ## Layout
 
@@ -24,6 +26,8 @@ The renders below are the email HTML itself, drawn in the fallback font stack, a
 
 *Header: the «q» is overturned by [wave 54](../2026-11-05-layout-refresh/brand.md#wave-54-the-clipped-coupon). The plate holds a bond and its clipped coupon, their 120 box the plate's whole side ([wave 55](../2026-11-05-layout-refresh/brand.md#wave-55-the-mark-fills-its-plate)), here and wherever this page says «q»; the plate, its two PNGs and the wordmark stand.*
 
+*Overturned by [The latest design](#the-latest-design): in Composition, the plain page, the card's edge and radius, and the full-bleed card at 360; in Padding, the 32 and the 16 inside the card; in Header, the gap of 10; in Action, the width at 360; in Credential, the radius; in Note and Footer, the bare support address.*
+
 **Type.** The faces are wave 18's, with a fallback stack that is the main rendering in mail: Manrope, then `-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif`; the mono is JetBrains Mono, then `Menlo, Consolas, 'Courier New', monospace`. The sizes are mail's own role table, since mail practice sets the body at 16:
 
 | Role | Size / line | Use |
@@ -36,6 +40,8 @@ The renders below are the email HTML itself, drawn in the fallback font stack, a
 | button | 16 / 20, 600 | the button label |
 
 **Colour.** Every colour is a `src/index.css` token in the frame's theme; none is minted here. Light is the default; the dark tokens apply under `prefers-color-scheme: dark` (Apple Mail, Outlook.com, Outlook for iOS, Android and macOS honour it); Gmail and classic Outlook apply their own inversion. The `color-scheme` meta is `light dark`, never `light only`.
+
+*Overturned by [The latest design](#the-latest-design): `hairline` is no longer the card's edge, the support address is a link in `accent` or `muted`, and the glass and glow tokens join the table.*
 
 | Token | Use |
 | --- | --- |
@@ -51,7 +57,7 @@ The renders below are the email HTML itself, drawn in the fallback font stack, a
 ## Markup rules for #585
 
 - `lang` and `dir` on the wrapper, `role="presentation"` on every layout table, a `color-scheme` meta.
-- Links are absolute, to the environment's own origin, never built from a request, and never through a tracking redirect.
+- Links are absolute, to the environment's own origin, never built from a request, and never through a tracking redirect. *The support address is a `mailto:` link since [The latest design](#the-latest-design).*
 - The `format-detection` meta and the `x-apple-data-detectors` rule, so the code and the dates are not turned into links.
 - A plain-text twin with the same facts for every mail the mail function sends (#588), wrapped at 78 columns, the action's URL on its own line (see the passkey notice's below). Cognito's CustomMessage answers with one HTML `emailMessage` and no text part, so the invitation and the code have none.
 - The HTML stays well under Gmail's ~102 KB clip. Both Cognito kinds keep `{####}`, the invitation also `{username}`, and each stays under Cognito's 20,000 characters.
@@ -65,7 +71,7 @@ Light, pleasant and professional: the reader is looked after, not befriended.
 - «Вітаємо!» / “Hello,”, never «Привіт» (a greeting “з друзями або знайомими”, Горох); «З повагою» closes it.
 - No exclamation mark past the greeting (Microsoft: “usually they should not be used in Ukrainian”; Mailchimp: “Never use exclamation points in failure messages or alerts”).
 - Warmth is one thank-you where it fits (the invitation, the welcome, and both account-deleted mails), clear help and a named way to support, never chummy phrases (NN/g: “The speech is too chummy … takes away some of the credibility”).
-- A security notice says what happened and when (`dd.MM.yyyy HH:mm` Kyiv time), that nothing is needed if it was the reader, and what to do if it was not, with support@ (NIST SP 800-63B-4 Sec. 4.6; Ory Kratos and Keycloak notices).
+- A security notice says what happened and when (`dd.MM.yyyy HH:mm` Kyiv time), that nothing is needed if it was the reader, and what to do if it was not, with support@ (NIST SP 800-63B-4 Sec. 4.6; Ory Kratos and Keycloak notices). *In English the date is overturned by [The latest design](#the-latest-design).*
 - Subjects keep their meaning in the first 33 characters and stay under 45; pre-headers stay under 90. The brand is in the From name, `Quirenote <support@quirenote.com>`; only the welcome, whose subject is the name itself, carries it in the subject. #585's tests pin these limits.
 - The invitation says what Quirenote is and that it follows an application, and that no one will ask for the password (Postmark: invitations “can be eerily similar to phishing scams”). It names no other company.
 
@@ -74,6 +80,8 @@ Light, pleasant and professional: the reader is looked after, not befriended.
 Each section shows the message at 600 and 360 in both palettes, with its inbox line (From, subject, pre-header) above. The sample values are fixed: the deletion's day is core's `deletionLastDay` for a press at 07.11.2026 14:32 Kyiv.
 
 ### Invitation — `invitation`
+
+*Its render and its English dates are overturned by [The latest design](#the-latest-design).*
 
 ![Invitation](renders/invitation.png)
 
@@ -93,6 +101,8 @@ Each section shows the message at 600 and 360 in both palettes, with its inbox l
 
 ### Code (Cognito’s other triggers) — `code`
 
+*Its render is overturned by [The latest design](#the-latest-design).*
+
 ![Code (Cognito’s other triggers)](renders/code.png)
 
 | Part | Українська | English |
@@ -109,6 +119,8 @@ Each section shows the message at 600 and 360 in both palettes, with its inbox l
 
 ### Passkey added — `passkey-added`
 
+*Its render and its English dates are overturned by [The latest design](#the-latest-design).*
+
 ![Passkey added](renders/passkey-added.png)
 
 | Part | Українська | English |
@@ -124,6 +136,8 @@ Each section shows the message at 600 and 360 in both palettes, with its inbox l
 | Footer | Ви отримали цей лист, бо маєте обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com. | You’re receiving this email because you have a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com. |
 
 ### Passkey removed — `passkey-removed`
+
+*Its two renders and its English dates are overturned by [The latest design](#the-latest-design).*
 
 Brief #988, built by #989: one for each passkey its holder deletes on `/profile` ([Wave 52](../2026-11-05-layout-refresh/rail-and-account-foot.md#wave-52-deleting-a-passkey-on-profile)). It is the twin of “Passkey added”, with the same blocks, and says “deleted” because the app's button does.
 
@@ -147,6 +161,8 @@ It does not say which passkey. Rejected: the day the passkey was created, which 
 
 ### Welcome — `welcome`
 
+*Its render is overturned by [The latest design](#the-latest-design).*
+
 ![Welcome](renders/welcome.png)
 
 | Part | Українська | English |
@@ -162,6 +178,8 @@ It does not say which passkey. Rejected: the day the passkey was created, which 
 | Footer | Ви отримали цей лист, бо маєте обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com. | You’re receiving this email because you have a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com. |
 
 ### Deletion scheduled — `deletion-scheduled`
+
+*Its render and its English dates are overturned by [The latest design](#the-latest-design).*
 
 ![Deletion scheduled](renders/deletion-scheduled.png)
 
@@ -181,6 +199,8 @@ It does not say which passkey. Rejected: the day the passkey was created, which 
 
 ### Deletion cancelled — `deletion-cancelled`
 
+*Its render and its English dates are overturned by [The latest design](#the-latest-design).*
+
 ![Deletion cancelled](renders/deletion-cancelled.png)
 
 | Part | Українська | English |
@@ -196,6 +216,8 @@ It does not say which passkey. Rejected: the day the passkey was created, which 
 | Footer | Ви отримали цей лист, бо маєте обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com. | You’re receiving this email because you have a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com. |
 
 ### Account deleted — `account-deleted`
+
+*Its render and its English dates are overturned by [The latest design](#the-latest-design).*
 
 ![Account deleted](renders/account-deleted.png)
 
@@ -214,6 +236,8 @@ It does not say which passkey. Rejected: the day the passkey was created, which 
 
 ### Disabled by the super-admin — `account-disabled`
 
+*Its render and its English dates are overturned by [The latest design](#the-latest-design).*
+
 ![Disabled by the super-admin](renders/account-disabled.png)
 
 | Part | Українська | English |
@@ -228,6 +252,8 @@ It does not say which passkey. Rejected: the day the passkey was created, which 
 | Footer | Ви отримали цей лист, бо маєте обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com. | You’re receiving this email because you have a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com. |
 
 ### Enabled again — `account-enabled`
+
+*Its render and its English dates are overturned by [The latest design](#the-latest-design).*
 
 ![Enabled again](renders/account-enabled.png)
 
@@ -244,6 +270,8 @@ It does not say which passkey. Rejected: the day the passkey was created, which 
 | Footer | Ви отримали цей лист, бо маєте обліковий запис у Quirenote. Якщо маєте запитання, відповідайте на цей лист або пишіть на support@quirenote.com. | You’re receiving this email because you have a Quirenote account. If you have any questions, reply to this email or write to support@quirenote.com. |
 
 ### Deleted by the super-admin — `account-deleted-by-admin`
+
+*Its render and its English dates are overturned by [The latest design](#the-latest-design).*
 
 *Its pre-header, first paragraph and note are overturned by [The delete letter claims no reason](#the-delete-letter-claims-no-reason).*
 
@@ -266,6 +294,8 @@ It does not say which passkey. Rejected: the day the passkey was created, which 
 
 `account-deleted-by-admin` was signed as «на Ваше прохання» / “at your request”, but `DELETE /admin/users/{id}` cannot tell a deletion the holder asked for from one that closes a breach, which the terms allow and no other route does. The letter now says only what happened, so it is true of both; a reason is the operator's own letter to give. Discourse's `account_deleted` states the act the same way, “has been deleted by a staff member”, and keeps any reason to a line of its own.
 
+*Its render and its English date are overturned by [The latest design](#the-latest-design); its words stand.*
+
 ![Deleted by the super-admin, no reason claimed](renders/account-deleted-by-admin-no-reason.png)
 
 These three parts change; the rest of the message stands as signed.
@@ -275,6 +305,100 @@ These three parts change; the rest of the message stands as signed.
 | Pre-header | Портфель і способи входу видалено. | Your portfolio and sign-in methods have been deleted. |
 | Body | 12.11.2026 о 10:40 за київським часом адміністратор видалив Ваш обліковий запис. | On 12.11.2026 at 10:40 Kyiv time, an administrator deleted your account. |
 | Body | **Маєте запитання?** Напишіть на support@quirenote.com. | **Questions?** Write to support@quirenote.com. |
+
+## The latest design
+
+Brief [#974](https://github.com/RomanKushyk/quirenote/issues/974#issuecomment-8231096478), built by #975: the layout every message shares, brought to the app as it ships. The words of every message stand; only the English dates change. What this section does not name stands as signed above.
+
+### Layout
+
+| Part | Rule |
+| --- | --- |
+| Page | `page`, with the app's four glow spots over it, on the full-width block around the 600 column (today's `role="article"` div), so they spread with the reading pane and are never cut at the column's sides. Each is a circle that fades from its `glow-N-peak` to the same colour at zero by 68% of its radius. By radius and centre: 1 is 420 at `85% 0%`, 2 is 380 at `10% 15%`, 3 is 420 at `20% calc(100% - 286px)`, 4 is 380 at `95% calc(100% - 259px)`. Spots 3 and 4 sit higher than the app's, so that the glow ends inside the message: a reading pane is often taller, and there the app's places leave a hard line where the message stops. No grain. |
+| Card | `card`, opaque, r24, inset 24 from the page. Its edge is the glass's lit and shaded line, as four 1 px borders: `glass-bevel-top` above and on the left, `glass-bevel-bottom` below and on the right. In light, `shadow-glass` under it; in dark, no shadow. |
+| Card under 600 | The app's signed-out card: 12 from the page on every side, r24, all four borders. It is no longer full-bleed. |
+| Padding | 28 inside the card, 22 under 600. |
+| Header | The plate and the wordmark 12 apart, as the app's own lockup at the 40 plate. |
+| Credential | The `panel` box at r16, whatever its height, as the import dialog's panel. |
+| Action | Under 600 the button fills the card, its label centred. From 600 it is as wide as its label. |
+| Support address | A `mailto:` link, underlined: `accent` in the message, `muted` in the footer, beside the site's link. |
+
+**Colour.** Every colour is still a `src/index.css` token. Classic Outlook reads neither `rgba()` nor `color-mix()`, so a translucent token is written as what it resolves to: the two bevels as the flat hex each gives over `card`, the glow and the shadow as `rgba()`.
+
+**What each client shows.** Apple Mail shows all of it. Gmail drops the shadow. Outlook.com and Outlook for iOS, Android and macOS drop the glow. Classic Outlook drops both and squares the corners, and keeps the lit and shaded edge. The page never carries text, so a client that inverts colours and leaves the gradient alone cannot make a line unreadable.
+
+### Dates in English
+
+| Form | Reads | Where |
+| --- | --- | --- |
+| A date alone | 7 Dec 2026 | the invitation's pre-header; “Deletion scheduled”: the heading, the pre-header and the last day to cancel |
+| With a time, in a sentence | On 7 Nov 2026 at 14:41 Kyiv time, … | every notice of an event |
+| With a time, in a pre-header | On 7 Nov 2026 at 14:41. | “Passkey added”, “Passkey removed” |
+| With a time, as a limit | until 14 Nov 2026, 14:32 Kyiv time | the invitation |
+
+The date is the app's own, `makeFormat('en').date` in `packages/core/src/money.ts`: the day without a leading zero, a three-letter month, no-break spaces between the parts. The time is 24-hour. The plain-text twin writes the same dates. Ukrainian stays `dd.MM.yyyy`, and `dd.MM.yyyy о HH:mm`.
+
+### Renders
+
+In a pane wider and taller than the message, for the glow:
+
+![The code message in a 1000 by 900 pane, light and dark](renders/latest-wide.png)
+
+In English, for the dates; “Passkey removed” reads as “Passkey added” does:
+
+![Invitation, in English](renders/latest-invitation-en.png)
+
+![Deletion scheduled, in English](renders/latest-deletion-scheduled-en.png)
+
+![Passkey added, in English](renders/latest-passkey-added-en.png)
+
+In Ukrainian, every message:
+
+![Invitation](renders/latest-invitation.png)
+
+![Code](renders/latest-code.png)
+
+![Passkey added](renders/latest-passkey-added.png)
+
+![Passkey removed](renders/latest-passkey-removed.png)
+
+![Welcome](renders/latest-welcome.png)
+
+![Deletion scheduled](renders/latest-deletion-scheduled.png)
+
+![Deletion cancelled](renders/latest-deletion-cancelled.png)
+
+![Account deleted](renders/latest-account-deleted.png)
+
+![Disabled by the super-admin](renders/latest-account-disabled.png)
+
+![Enabled again](renders/latest-account-enabled.png)
+
+![Deleted by the super-admin](renders/latest-account-deleted-by-admin.png)
+
+### For #975 and #1001
+
+- **The glow goes in `<style>`**, as `background-image` on that full-width block, never inline and never in a `background` shorthand: Gmail on Android does not draw an inline gradient, and a client that cannot read one drops the whole shorthand, `page` included. `page` stays inline as its own colour.
+- **The dark block restates the edge's four colours and the glow, and clears the shadow.** The page's dark rule sets `background-color` alone, or it wipes the glow.
+- **`palette.ts` gains the glass and glow values**, held to `src/index.css`. Today's test resolves a plain hex or an alias alone; these are `color-mix()` values, which `mixOf` and `composite` in `src/__fixtures__/palette.ts` read.
+- **`assertLinksOn` refuses the support link today**, and every footer has one. It lets through exactly `mailto:support@quirenote.com`, as an `href` alone. The origin test in `email.test.ts` and the sentence on `assertLinksOn` in *Brand* change with it.
+- **A Gmail account of another provider gets no `<style>`** in Gmail's phone apps: it shows the 600 layout's padding, a button as wide as its label and no glow. Nothing is lost but the look.
+- **#1001** draws “Password changed” on this layout: the blocks of “Passkey added”, with the dates above.
+
+### Rejected in this session
+
+- **Surface:** the opaque card on a plain page (none of the app's light reaches the mail); the edge without the glow; the glass's sheen inside the card (it lies under text, and in a client that inverts the text but not the gradient the wordmark falls below WCAG's contrast).
+- **Phone:** the full-bleed card, as before (neither the edge nor the glow shows); a 12 margin with 16 inside (a padding neither the app nor the wide card has).
+- **Credential:** the radius by height (on the invitation it is rounder than the card); a `hairline` outline (barely visible in dark).
+- **Button:** as wide as its label everywhere; the full width everywhere (a bar across the wide card).
+- **Support address:** bare text (Gmail makes it a link of its own, in its own blue); `accent` in the footer too (it outweighs the site's link beside it).
+
+### Sources of this session
+
+- [caniemail's data](https://www.caniemail.com/api/data.json): gradients, `box-shadow`, `border-radius`, `calc()`, `rgba()`, `prefers-color-scheme`; [Google's CSS list for Gmail](https://developers.google.com/workspace/gmail/design/css).
+- Litmus on [dark mode](https://www.litmus.com/blog/the-ultimate-guide-to-dark-mode-for-email-marketers) and on [Gmail's blue links](https://www.litmus.com/blog/how-to-fix-blue-links-in-gmail); [html-email-guide](https://html-email-guide.vercel.app/guides/dark-mode), a community guide, on gradients under inversion.
+- Templates read in source: Mastodon, Postmark, GitLab, GOV.UK Notify, and react-email's examples after Stripe, Vercel, Linear, Notion and GitHub. None has a decorative page; Postmark's button fills a phone.
+- [CLDR's en-GB calendar](https://raw.githubusercontent.com/unicode-org/cldr-json/main/cldr-json/cldr-dates-full/main/en-GB/ca-gregorian.json) (`d MMM y`, `HH:mm`). Google's and GOV.UK's style guides prefer the full month and a 12-hour clock; one form across the app and its mail won.
 
 ## The plain-text twin
 
