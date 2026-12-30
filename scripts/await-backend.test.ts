@@ -12,6 +12,7 @@ import {
   decide,
   main,
   MAX_FAILED_POLLS,
+  MAX_MISSED_POLLS,
   POLL_SECONDS,
   type Run,
 } from './await-backend.ts';
@@ -36,6 +37,7 @@ const NOT_RUN = 'f'.repeat(40);
 const inFlight = (headSha: string, status = 'in_progress'): BackendRun => ({
   databaseId: 1,
   headSha,
+  headBranch: 'dev',
   status,
   conclusion: '',
   event: 'push',
@@ -177,8 +179,21 @@ describe('main', () => {
   };
   const gitAnswers = { 'git log': [`${S5624}\n`], 'git rev-list': [`${SRC_ONLY}\n`] };
   const runOf = (runs: BackendRun[]) => JSON.stringify(runs);
+  // `main` over a queue of `gh run list` answers, with what it exited, slept, logged and asked.
+  const ask = async (answers: (string | null)[]) => {
+    const { run, calls } = fake({ ...gitAnswers, 'gh run': answers });
+    const slept: number[] = [];
+    const out: string[] = [];
+    const code = await main(
+      run,
+      env,
+      async (s) => void slept.push(s),
+      (l) => out.push(l),
+    );
+    return { code, slept, out, gh: calls.filter((c) => c[0] === 'gh') };
+  };
 
-  it("reads the backend's runs on its own branch alone, by the fields it decides on", async () => {
+  it("reads the backend's runs by workflow alone, with the fields it decides on", async () => {
     const { run, calls } = fake({ ...gitAnswers, 'gh run': [runOf(RUNS)] });
     const out: string[] = [];
     expect(
@@ -192,10 +207,19 @@ describe('main', () => {
     const gh = calls.find((c) => c[0] === 'gh') ?? [];
     expect(gh.slice(0, 2)).toEqual(['gh', 'run']);
     expect(gh[gh.indexOf('--workflow') + 1]).toBe('deploy-backend.yml');
-    expect(gh[gh.indexOf('--branch') + 1]).toBe('dev');
-    expect(gh[gh.indexOf('--json') + 1].split(',').sort()).toEqual(
-      ['conclusion', 'createdAt', 'databaseId', 'event', 'headSha', 'status', 'url'].sort(),
-    );
+    // An allow-list: a search parameter (branch, status, ...) turns the list into a search.
+    const flags = gh.filter((a) => a.startsWith('-')).sort();
+    expect(flags).toEqual(['--json', '--limit', '--workflow']);
+    expect(gh[gh.indexOf('--json') + 1].split(',').sort()).toEqual([
+      'conclusion',
+      'createdAt',
+      'databaseId',
+      'event',
+      'headBranch',
+      'headSha',
+      'status',
+      'url',
+    ]);
     expect(out.join('\n')).toContain('42380675787');
   });
 
@@ -218,18 +242,51 @@ describe('main', () => {
     expect(calls.filter((c) => c[0] === 'gh')).toHaveLength(3);
   });
 
+  // The list can omit a run that exists and show it later, so a miss is asked again.
+  it('asks again when an answer lists no covering run, and deploys once one does', async () => {
+    const done = ended(inFlight(SRC_ONLY), 'success');
+    const { code, slept, out } = await ask([runOf([]), runOf([done])]);
+    expect(code).toBe(0);
+    expect(slept).toEqual([POLL_SECONDS]);
+    expect(out.join('\n')).not.toContain('::error::');
+  });
+
+  // The list mixes both branches: a run of this commit on `main` is not `dev`'s.
+  it("never counts another branch's run for this one", async () => {
+    const onMain = { ...ended(inFlight(SRC_ONLY), 'success'), headBranch: 'main' };
+    const { code, out } = await ask([runOf([onMain])]);
+    expect(code).toBe(1);
+    expect(out.join('\n')).not.toContain(onMain.url);
+  });
+
+  // One list holds both branches: `main`'s newest run can sit below 100 of `dev`'s, so a miss is
+  // asked again 1000 deep, and a wait that follows starts the count of misses over.
+  it('reads 100 runs at first, 1000 after a miss, and 100 again after a wait', async () => {
+    const going = inFlight(SRC_ONLY);
+    const { gh } = await ask([runOf([]), runOf([going]), runOf([ended(going, 'success')])]);
+    expect(gh.map((c) => c[c.indexOf('--limit') + 1])).toEqual(['100', '1000', '100']);
+  });
+
+  // A wait of hours must not add scattered misses up into a refusal.
+  it('counts misses afresh after a wait', async () => {
+    const going = inFlight(SRC_ONLY);
+    const misses = Array<string>(MAX_MISSED_POLLS - 1).fill(runOf([]));
+    const { code } = await ask([
+      ...misses,
+      runOf([going]),
+      ...misses,
+      runOf([ended(going, 'success')]),
+    ]);
+    expect(code).toBe(0);
+  });
+
   it('fails before the deploy, naming the backend run by its URL, and prints no token', async () => {
     const failed = ended(inFlight(SRC_ONLY), 'failure');
-    const { run } = fake({ ...gitAnswers, 'gh run': [runOf([failed])] });
-    const out: string[] = [];
-    expect(
-      await main(
-        run,
-        env,
-        async () => {},
-        (l) => out.push(l),
-      ),
-    ).toBe(1);
+    const { code, slept, out, gh } = await ask([runOf([failed])]);
+    expect(code).toBe(1);
+    // A run that names itself is final: no second ask.
+    expect(gh).toHaveLength(1);
+    expect(slept).toEqual([]);
     const text = out.join('\n');
     expect(text).toMatch(/^::error::/m);
     expect(text).toContain(failed.url);
@@ -240,20 +297,25 @@ describe('main', () => {
     expect(text).not.toMatch(/re-run this run/i);
   });
 
-  it('fails naming the backend commit when no run covers it', async () => {
-    const { run } = fake({ ...gitAnswers, 'gh run': [runOf([])] });
-    const out: string[] = [];
-    expect(
-      await main(
-        run,
-        env,
-        async () => {},
-        (l) => out.push(l),
-      ),
-    ).toBe(1);
-    expect(out.join('\n')).toMatch(new RegExp(`^::error::.*${S5624}`, 'm'));
-    expect(out.join('\n')).toContain('dispatch deploy-frontend.yml on dev');
-    expect(out.join('\n')).not.toMatch(/re-run this run/i);
+  // A run missing from the list reads apart from one never started by what the last answer held.
+  it('fails naming the backend commit and the last answer when no run covers it', async () => {
+    const other = ended({ ...inFlight(NOT_RUN), headBranch: 'main' }, 'success');
+    const onDev = RUNS.filter((r) => r.headSha !== S5624);
+    // The first answer is smaller than the last, so the count is proved to be the last's.
+    const last = [other, ...onDev, other];
+    const { code, slept, out, gh } = await ask([runOf([other, onDev[0]]), runOf(last)]);
+    expect(code).toBe(1);
+    expect(MAX_MISSED_POLLS).toBe(10);
+    expect(gh).toHaveLength(MAX_MISSED_POLLS);
+    expect(slept).toEqual(Array<number>(MAX_MISSED_POLLS - 1).fill(POLL_SECONDS));
+    const errors = out.filter((l) => l.startsWith('::error::'));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(new RegExp(`^::error::.*${S5624}`));
+    expect(errors[0]).toContain(
+      `The last answer listed ${last.length} runs, ${onDev.length} of them on dev.`,
+    );
+    expect(errors[0]).toContain('dispatch deploy-frontend.yml on dev');
+    expect(errors[0]).not.toMatch(/re-run this run/i);
   });
 
   // Spaced by the interval, and counted per streak: a good poll between two blips resets it.

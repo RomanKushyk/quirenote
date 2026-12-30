@@ -22,13 +22,16 @@ export const BACKEND_PATHS = [
 /** Under the `GITHUB_TOKEN`'s 1,000 requests an hour, which every workflow of the repository shares. */
 export const POLL_SECONDS = 30;
 export const MAX_FAILED_POLLS = 3;
+/** About five minutes: GitHub's list can omit a run that exists, and states no delay for it. */
+export const MAX_MISSED_POLLS = 10;
 
-const FIELDS = 'databaseId,headSha,status,conclusion,event,createdAt,url';
+const FIELDS = 'databaseId,headSha,headBranch,status,conclusion,event,createdAt,url';
 
 /** One row of `gh run list --json` with {@link FIELDS}. */
 export interface BackendRun {
   databaseId: number;
   headSha: string;
+  headBranch: string;
   status: string;
   conclusion: string;
   event: string;
@@ -94,19 +97,20 @@ export async function main(
   const range = backendRange(run, sha);
   const base = range.at(-1) ?? sha;
   let failed = 0;
+  let missed = 0;
   for (;;) {
-    let runs: BackendRun[];
+    let listed: BackendRun[];
     try {
-      runs = JSON.parse(
+      // No `--branch`: it makes the call a search, whose answers can be incomplete. The list then holds
+      // every branch, so `main`'s newest run can lie past the first page; only a re-ask pays for depth.
+      listed = JSON.parse(
         call(run, 'gh', [
           'run',
           'list',
           '--workflow',
           'deploy-backend.yml',
-          '--branch',
-          branch,
           '--limit',
-          '100',
+          missed > 0 ? '1000' : '100',
           '--json',
           FIELDS,
         ]),
@@ -119,6 +123,7 @@ export async function main(
       await sleep(POLL_SECONDS);
       continue;
     }
+    const runs = listed.filter((r) => r.headBranch === branch);
     const verdict = decide(range, runs);
     if (verdict.kind === 'deploy') {
       log(
@@ -127,13 +132,20 @@ export async function main(
       return 0;
     }
     if (verdict.kind === 'refuse') {
+      const held = `The last answer listed ${listed.length} runs, ${runs.length} of them on ${branch}.`;
+      if (!verdict.run && ++missed < MAX_MISSED_POLLS) {
+        log(`no run covers ${base} (${missed} of ${MAX_MISSED_POLLS}). ${held}`);
+        await sleep(POLL_SECONDS);
+        continue;
+      }
       log(
         verdict.run
           ? `::error::backend run ${verdict.run.databaseId} on ${verdict.run.headSha} ended ${verdict.run.conclusion}: ${verdict.run.url}. Repair the backend, then dispatch deploy-frontend.yml on ${branch}.`
-          : `::error::no Deploy backend run on ${branch} covers ${base}, the newest backend commit at or before ${sha}. Dispatch deploy-backend.yml on ${branch}, then dispatch deploy-frontend.yml on ${branch}.`,
+          : `::error::no Deploy backend run on ${branch} covers ${base}, the newest backend commit at or before ${sha}. Dispatch deploy-backend.yml on ${branch}, then dispatch deploy-frontend.yml on ${branch}. ${held}`,
       );
       return 1;
     }
+    missed = 0;
     log(`waiting for ${verdict.runs.map((r) => `${r.databaseId} (${r.status})`).join(', ')}`);
     await sleep(POLL_SECONDS);
   }

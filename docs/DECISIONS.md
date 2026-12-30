@@ -3294,7 +3294,9 @@ THE FRONTEND GOES LIVE AFTER ITS COMMIT'S BACKEND: a job between the frontend's 
 before its own that touches a path the backend's filter admits, and deploys once a backend run on
 its branch of that commit or of a descendant up to its own has succeeded, `migrate` included. It
 waits while such a run is still going, and when none succeeded it fails before `deploy`, naming the
-run, or the commit when no run exists.
+run, or the commit when no run is listed. It lists the runs with no search parameter and keeps to its
+branch itself, because GitHub answers a `branch` filter from a search that can omit a run; an answer
+with no covering run is asked again, deeper and a bounded number of times, before it counts as none.
 The backend may still run ahead of the SPA, never the SPA ahead of the backend.
 Cloudflare sits in front: the apex, `www` and `dev` are proxied; the
 certificate-validation CNAME and the mail records never are. CLOUDFLARE WEB ANALYTICS IS OFF: the
