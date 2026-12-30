@@ -68,8 +68,10 @@ At 360, light: the same five states.
     - *Amended by wave 40: the passkey offer gains a box under «Не зараз» ([Wave 40](#wave-40-a-box-that-stops-the-passkey-offer)).*
     - *Overturned by wave 51: the box goes, and a line stands in its place ([Wave 51](#wave-51-the-passkey-offer-is-made-once-and-its-box-goes)).*
     - *Amended by wave 41: the password step has no widget while it holds the address step's session ([Wave 41](#wave-41-the-password-step-takes-its-widget-only-when-it-holds-no-session)).*
+    - *Amended by wave 58: «Забули пароль?» under «Увійти», and two steps that reset the password ([Wave 58](#wave-58-a-forgotten-password)).*
   - "No refusal sentence moves its button".
     - *Overturned by wave 41 for the password step: once it holds no session, the widget enters above «Увійти», which moves down ([Wave 41](#wave-41-the-password-step-takes-its-widget-only-when-it-holds-no-session)).*
+    - *Narrowed by wave 58: on the reset's code step, a wrong code's sentence or the refused rule can take a second line and move «Зберегти пароль» down by it ([Wave 58](#wave-58-a-forgotten-password)).*
   - Google's button in Google's own colours.
   - No theme control on the bar.
 - **Page (P2).** The signed wave-1 glow behind everything: the asset hues at their caps (dark ≤ 20 %, light × 0.7), scaled to the viewport, and down at 360. The shell's `bg-page` stays underneath. The first screen anyone sees now matches the app behind it.
@@ -90,6 +92,7 @@ At 360, light: the same five states.
   - *Amended by wave 40: the passkey offer gains a box under «Не зараз» ([Wave 40](#wave-40-a-box-that-stops-the-passkey-offer)).*
   - *Overturned by wave 51: the box goes, and a line stands in its place ([Wave 51](#wave-51-the-passkey-offer-is-made-once-and-its-box-goes)).*
   - *Amended by wave 41: the password step's slot is there only while the step holds no session ([Wave 41](#wave-41-the-password-step-takes-its-widget-only-when-it-holds-no-session)).*
+  - *Amended by wave 58: «Забули пароль?» under «Увійти», and two steps that reset the password ([Wave 58](#wave-58-a-forgotten-password)).*
 
 ## Rejected
 
@@ -338,6 +341,150 @@ At 360, the same states.
   - In the chrome-devtools MCP at 1280 and 360, both themes: the line's place and size, and nothing moving when an outcome sentence shows.
   - `navigation-map.md` *Sign-in*, «The passkey offer» and its interactions.
   - DECISIONS: *Auth model*, *Persistence today* and *Legal documents*' storage list.
+
+## Wave 58: a forgotten password
+
+Brief #957, under the epic #955: a person who forgot their password asks for a code by email, sets a new password with it, and is back at the password step with the address filled in. Six steps settled it, drawn on the live page. #959 and #960 build the relay's side, #961 the page.
+
+It adds two steps to the card and a link to the password step, so it amends *Signed*'s "Every step's content and copy" and *Contents*. It narrows "No refusal sentence moves its button": the wrong code's sentence can take a second line, and so can the refused rule, which gives up room to its glyph. Either moves «Зберегти пароль» down by one line. Each points here. § Перенесено's "No password confirmation field" and "A refused new password keeps what was typed" bind this step too.
+
+### Renders
+
+The way to the code, at 1280 and at 360, dark and light: the password step at rest and refused, the passkey step, asking for the code, sending, every refusal, and asking again.
+
+![The way to the code at 1280, dark](renders/w58f1.jpeg)
+
+![The way to the code at 1280, light](renders/w58f3.jpeg)
+
+![The way to the code at 360, dark](renders/w58f5.jpeg)
+
+![The way to the code at 360, light](renders/w58f7.jpeg)
+
+The code and the way back: the step as it opens, filled in, saving, every refusal, after sending again, and the password step once the password is changed.
+
+![The code and the way back at 1280, dark](renders/w58f2.jpeg)
+
+![The code and the way back at 1280, light](renders/w58f4.jpeg)
+
+![The code and the way back at 360, dark](renders/w58f6.jpeg)
+
+![The code and the way back at 360, light](renders/w58f8.jpeg)
+
+In English.
+
+![Six states in English, at 1280 in light and at 360 in dark](renders/w58f9.jpeg)
+
+A long address at 360 and at 320.
+
+![A long address at 360 and at 320](renders/w58f10.jpeg)
+
+The widget is Cloudflare's always-pass test key; its red «Тільки для тестування…» strip comes with that key and does not ship.
+
+The rounds: step 1, the link's place ([1280](renders/w58s1-1280.jpeg), [360](renders/w58s1-360.jpeg)) and [the passkey step](renders/w58s1-passkey.jpeg); step 2, asking for the code ([1280](renders/w58s2-1280.jpeg), [360](renders/w58s2-360.jpeg)); step 3, the code field ([1280](renders/w58s3-1280.jpeg), [360](renders/w58s3-360.jpeg)); step 4, the temporary password ([1280](renders/w58s4-1280.jpeg), [360](renders/w58s4-360.jpeg)); step 5, sending again ([1280](renders/w58s5-1280.jpeg), [360](renders/w58s5-360.jpeg), and [as picked](renders/w58s5-picked.jpeg)); step 6, the end ([1280](renders/w58s6-1280.jpeg), [360](renders/w58s6-360.jpeg)), a refusal's place ([1280](renders/w58s6-place-1280.jpeg), [360](renders/w58s6-place-360.jpeg)) and [what each refusal says](renders/w58s6-refusals.jpeg).
+
+### Signed
+
+- **Nothing says whether an address has an account.** Every step looks the same and says the same for any address, and each sentence about the email is an «якщо». The page says «лист», never which of the two emails it was: the code, or the invitation again.
+- **The link (step 1, C).** «Забули пароль?» / "Forgot your password?", 13 / 18 in `accent`, underlined, 16 under «Увійти» and left-aligned with it. The passkey step has none (P1): it is there after «Увійти з паролем».
+- **Asking for the code (step 2, A).** A step of its own, in this order:
+  - the title, «Скиньте пароль» / "Reset your password", and the address with «Змінити»;
+  - the lead, «Надішлемо лист, якщо для цієї адреси є обліковий запис.» / "We’ll send an email if this address has an account.", in `muted`;
+  - the bot check, in the slot it has on every step, always there;
+  - «Надіслати код» / "Send the code" in the filled `accent`, «Надсилаємо…» / "Sending…" while it is on its way. A press before the check is done waits under the same words, and the code is sent when the check passes, as on the password step;
+  - 16 under it, «Згадали пароль? Увійти» / "Remembered it? Sign in", which goes back to the password step.
+  - While the request is on its way the links stay live: leaving loses nothing.
+- **The code and the new password are one step.** In this order:
+  - the title, «Введіть код із листа» / "Enter the code from the email", and the address with «Змінити»;
+  - the lead, «Якщо для цієї адреси є обліковий запис, ми надіслали на неї лист.» / "If this address has an account, we’ve sent it an email.";
+  - «Код» / "Code", and its message line;
+  - 8 under that line, «Новий пароль» / "New password" with the eye, the rule on screen from the start;
+  - «Зберегти пароль» / "Save password" in the filled `accent`, «Зберігаємо…» / "Saving…" while it is on its way;
+  - 16 under it, the two help lines, 12 apart, 13 / 18 in `muted` with their links in `accent`.
+  - While the password is being saved, «Змінити» and the links under the button do nothing and stand at 70 %, as the button does. Leaving then would hide that the password changed.
+- **The code field (step 3, C).** Six cells drawn over one input that covers them all.
+  - A cell is 40 × 44 at r10, 8 apart, filled with `page` and edged with `field-border`, or with `neg` when the code is refused. The digit is JetBrains Mono at 17 / 22, weight 400, in `ink`. Where the card is too narrow, as at 320, the cells shrink together and keep the gap.
+  - The focus ring stands on the cell the next digit goes to, on the last one when all six are filled: `focus` 2 px at offset 2 with the `card` halo.
+  - The input takes digits alone. Spaces and hyphens in a pasted code are dropped.
+- **The help lines.**
+  - «Не прийшов код? Надіслати ще раз» / "No code yet? Send again".
+  - «У листі тимчасовий пароль, а не код? Увійдіть із ним.» / "Does the email hold a temporary password, not a code? Sign in with it." (step 4, B). It is there for everybody and goes to the password step.
+  - That link, and «Увійти» on the asking step, return to the password step with the session it held while that is still good, so with no bot check ([Wave 41](#wave-41-the-password-step-takes-its-widget-only-when-it-holds-no-session)).
+- **Sending again (step 5, the owner's own mix).**
+  - For 30 seconds after each send, the first included, the first line reads «Не прийшов код? Надіслати ще раз через 28 с» / "No code yet? Send again in 28 s", counting down as plain text. The number and its unit stay on one line. Then the link takes its place, and the line keeps its height, so nothing under it moves at 320.
+  - The link opens the asking step again, with a bot check of its own. The lead is «Надішлемо новий лист, якщо для цієї адреси є обліковий запис.» / "We’ll send a new email if this address has an account.", the button «Надіслати ще раз» / "Send again", and the line under it «Код уже прийшов? Введіть його» / "Has the code arrived? Enter it", which goes back to the code step. Nothing was sent, so that step is as it was left: the code, the password, the lead, and no new 30 seconds.
+  - Once sent, the code step returns with the status line of a sign-out in the lead's place: «Якщо обліковий запис є, новий лист уже в дорозі.» / "If there’s an account, a new email is on its way.". The cells and the password are empty.
+- **The password is changed (step 6, B).** Nobody is signed in. The password step comes at once, its field empty, with the status line above the title: «Пароль змінено. Увійдіть із новим.» / "Password changed. Sign in with the new one.". It holds no session, so the bot check stands in its slot from the start, with no entry motion ([Wave 41](#wave-41-the-password-step-takes-its-widget-only-when-it-holds-no-session)).
+- **A refusal keeps what was typed,** and stands where it belongs. One about the whole step stands 12 under the button, above the lines and links (step 6, R1), on the password step too:
+
+  | Refusal | Where | Sentence |
+  |---|---|---|
+  | The code left empty | under the cells, `neg` | «Введіть код.» / "Enter the code." |
+  | Fewer than six digits | under the cells, `neg` | «Введіть усі шість цифр коду.» / "Enter all six digits of the code." |
+  | A wrong or an expired code | under the cells, `neg` | «Код неправильний або застарів. Перевірте його чи надішліть новий.» / "The code is wrong or has expired. Check it or send a new one." |
+  | The new password breaks the rule | the rule's own line, in `neg` with its glyph | the rule |
+  | Equal to the current one | the rule's line | «Новий пароль має відрізнятися від поточного.» / "The new password must differ from the current one." |
+  | Too many requests or too many codes | under the button | the app's «Забагато спроб. Спробуйте пізніше.» |
+  | No connection, asking for the code | under the button | the app's «Не вдалося з’єднатися — перевірте мережу й спробуйте ще раз.» |
+  | Any other failure, asking for the code | under the button | «Не вдалося надіслати код. Спробуйте ще раз.» / "Couldn’t send the code. Try again." |
+  | The bot check refused or not loaded | under the button | its two sentences, as built |
+  | Saving, with no answer or any other failure | under the button | «Не вдалося дізнатися, чи змінився пароль.» / "We couldn’t confirm the change.", then on a line of its own, 4 under it, the link «Спробуйте ввійти з новим.» / "Try signing in with the new password." |
+
+  - The last one never says only "try again": the password may be set and the code spent. Its link goes to the password step.
+  - Once it has been said, a wrong-code answer to the same code says it again, with its link: the first save may have spent the code.
+  - A code left empty or too short is not sent, so it costs none of Cognito's attempts.
+  - Both fields empty: the code alone is refused. A new password left empty breaks the rule.
+- **Nothing new moves on its own.** The step swap and the sentences' fade are the shipped ones.
+
+### Rejected
+
+- **Step 1.**
+  - A, beside the label «Пароль»: at 360 its hit area is cut to 34 by the field under it.
+  - B, on the field's message line: its hit area covers the bottom 10 of the field.
+  - P2, the link on the passkey step too: that step asks for no password.
+- **Step 2.**
+  - B, the code step at once, its bot check sending by itself: a stray press on the link sends an email.
+  - C, one step where the fields open under the request: two buttons and a bot check on one card.
+- **Step 3.**
+  - A, the ordinary field: nothing says how long the code is.
+  - B, a short field with wider spacing: the recommended one. The owner chose the cells.
+- **Step 4.**
+  - A, in the lead: everybody reads about a case few people have.
+  - C, behind «Не прийшов код?»: an email did come, so nobody would look there.
+- **Step 5.**
+  - A, back to the asking step with no wait, and B, in place with no wait: a second press before the first email lands.
+  - C, in place after 30 seconds: the bot check opens in the middle of the help lines.
+- **Step 6.**
+  - A, the address step with the address filled in: it asks for what the page already has.
+  - C, a screen that says it is done: a press that does nothing else.
+  - R2, a refusal last on the card: at 360 it stands 46 below the button on the password step and 94 on the code step.
+
+### Settled by research
+
+- **One message for every address.** OWASP: "Return a consistent message for both existent and non-existent accounts" ([OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)).
+- **The link under the button.** Amplify, built on the same Cognito, puts it there ([Amplify](https://github.com/aws-amplify/amplify-ui/blob/main/packages/react/src/components/Authenticator/SignIn/SignIn.tsx)). Clerk's passkey card has no such link ([Clerk](https://github.com/clerk/javascript/blob/main/packages/ui/src/components/SignIn/SignInFactorOnePasskey.tsx)).
+- **The code and the password in one form.** Cognito checks both in one call, and Amplify asks for both at once ([Amplify](https://github.com/aws-amplify/amplify-ui/blob/main/packages/ui/src/helpers/authenticator/formFields/defaults.ts)). On two steps a wrong code would look accepted.
+- **Cells over one real input.** WCAG's F109 fails boxes that refuse a paste ([W3C](https://www.w3.org/WAI/WCAG22/Techniques/failures/F109)). Clerk draws its cells the same way ([Clerk](https://github.com/clerk/javascript/blob/main/packages/ui/src/elements/CodeControl.tsx)). GOV.UK: "Allow additional spaces, hyphens and dashes" ([GOV.UK](https://design-system.service.gov.uk/patterns/confirm-a-phone-number/)).
+- **A wrong and an expired code are one sentence.** Discourse: "That code is incorrect or has expired. Request a new code and try again." ([Discourse](https://github.com/discourse/discourse/blob/main/config/locales/server.en.yml)).
+- **A sentence of its own for a short code.** GOV.UK: "You’ve not entered enough numbers, the code must be 5 numbers" ([GOV.UK](https://design-system.service.gov.uk/patterns/confirm-a-phone-number/)).
+- **A countdown of 30 seconds.** Clerk's resend link counts down from 30 by default, and Discourse writes "Resend code (%{count}s)" ([Discourse](https://github.com/discourse/discourse/blob/main/config/locales/client.en.yml)). No source gives a standard wait.
+- **The person signs in by hand.** OWASP's sheet says not to sign them in after a reset, and Amplify goes back to sign-in.
+- **An answer that never came is not a refusal.** Stripe: "you might not know whether Stripe received or executed the request" ([Stripe](https://docs.stripe.com/error-low-level)). No published sentence was found for a reset, so this one is ours.
+- **Not measured: whether an older code still works after a new one is sent.** The cells are emptied for that reason.
+
+### Implementation checks
+
+- #961:
+  - The code is one input: `inputmode="numeric"`, `autocomplete="one-time-code"`, named «Код». The cells are hidden from assistive technology. The caret, a selection and an edit in the middle of the code show in the cells.
+  - The bot check on the asking step has its own action, `password-reset`, and is reset by each answer.
+  - Focus: the asking step's title, and the code field on the code step. Once the password is changed, the password field. A refusal that names a field moves focus to it; any other is an alert.
+  - The countdown is not read out each second. The link taking its place, and a button on its way, drop no focus.
+  - The address goes with the new password for a password manager, as on the password step.
+  - The link from the unconfirmed change opens the password step as after a change, without the status line.
+  - The leads, the wrong code's sentence and the help lines wrap with `text-pretty`.
+  - Every link's hit area is 44 high below md, and no two overlap. The unconfirmed change's link needs 12 more under it there.
+  - In the chrome-devtools MCP at 1280 and 360, both themes: every state above, a pasted «482 915», the browser's own fill, the whole way by keyboard, and no sideways scroll at 320.
+  - `navigation-map.md` *Sign-in*, and DECISIONS *Auth model*, whose "A press before the token waits" names the password step alone, and *Interaction rules*, whose exceptions to "A click target never moves under a hovering pointer" do not name the second line that moves «Зберегти пароль».
+- #558: the MFA step's code starts from these cells.
 
 ## Перенесено
 
