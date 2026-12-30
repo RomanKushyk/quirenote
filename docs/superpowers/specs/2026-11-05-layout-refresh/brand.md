@@ -110,6 +110,8 @@ The built mark in its places: the sidebar, the rail, the 360 bar over the signed
   | mail's mark, a file at 2× | 80 | r20 | 50.4 |
   | the home-screen icon | 180, full-bleed | none | 180 |
 
+  - *Overturned by wave 55: the box is the whole plate in the app and in mail too, 40, 28 and 80 ([The mark fills its plate](#wave-55-the-mark-fills-its-plate)).*
+
 - **The colours.** In the app and in mail the plate is `logo-outline` and the mark `card`, per theme, at wave 24's values.
 - **The tab (T2, P3), its own drawing on the 16 grid.** A 16 × 16 plate at r4. The bond keeps to the pixel grid. The coupon, 4 × 4 at r1 from (9,9), keeps the 14° about (11,11): the owner's call, so its edges fall between pixels and its gap to the bond is under a pixel. 32 px is the same drawing doubled.
   - The bond: `M5 3 H11 A2 2 0 0 1 13 5 V7 A1 1 0 0 1 12 8 H9 A1 1 0 0 0 8 9 V12 A1 1 0 0 1 7 13 H5 A2 2 0 0 1 3 11 V5 A2 2 0 0 1 5 3 Z`.
@@ -135,3 +137,29 @@ The built mark in its places: the sidebar, the rail, the 360 bar over the signed
 - **A lone letter is weak.** EU trade-mark law gives a barely stylised single letter little protection ([Bird & Bird](https://brandwrites.twobirds.com/post/102itot/single-letter-big-nuisance-comparing-single-letter-trade-marks)).
 - **One icon for every look.** Nothing found from Apple or WebKit gives a web app's icon its own dark version.
 - **Safari keeps the tab's default pair:** it ignores the colour-scheme query inside an SVG icon ([WebKit bug 309949](https://bugs.webkit.org/show_bug.cgi?id=309949)).
+
+## Wave 55: the mark fills its plate
+
+The owner found wave 54's mark small on its plate and asked for the proportion design standards recommend. Its ink was 38 % of the plate, where the home-screen icon's was 60 %. It overturns wave 54's size and nothing else.
+
+### Renders
+
+The built mark in the same places and order as wave 54's render, light over dark at 2×.
+
+![The mark at its size on every site](renders/w55f.jpeg)
+
+### Signed
+
+- **The size.** The mark's 120 box is the whole plate: 40 in the sidebar and the rail, 28 in the 56 px bars, 80 in mail's file. The ink spans 60 % of the plate, as it already did on the home-screen icon.
+- **Unchanged.** The two paths, the plates and their corners, the colours, the tab's drawing and the home-screen icon.
+
+### Rejected
+
+- **Half the plate:** it still reads small on the 28 plate.
+- **Two thirds of the plate:** the coupon leaves the safe circle and crowds the plate's corner.
+
+### Settled by research
+
+- **The safe zone.** The W3C manifest keeps an icon's important parts in a centred circle "with a radius of 2/5 (40%) of the icon size" ([W3C](https://w3c.github.io/manifest/#icon-masks)). At the full box the mark's circle is 79 % of the plate, so this is about the largest size that stays inside 80 %.
+- **Other systems sit around it.** Material's icon button draws a 24 icon in a 40 container ([Material Web](https://github.com/material-components/material-web/blob/main/tokens/versions/v0_192/_md-comp-filled-icon-button.scss)). Android asks for a launcher logo of 48 to 66 on a 108 layer that shows 72 ([Android](https://developer.android.com/develop/ui/views/launch/icon_design_adaptive)), larger than this one.
+- **The box stays centred.** The mark's centre of mass falls within one unit of the 120 box's centre, so it needs no optical shift.

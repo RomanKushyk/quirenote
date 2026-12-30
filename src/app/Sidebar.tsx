@@ -70,10 +70,10 @@ export const ANALYTICS = [
 export const DOCKED = ['/overview', '/yield', '/balances', '/payouts'] as const;
 const docked = (to: string) => (DOCKED as readonly string[]).includes(to);
 
-// The plate's corner is round(side × 0.26) (*Shape system*), the mark's 120 box 0.63 of the side.
+// The plate's corner is round(side × 0.26) (*Shape system*), the mark's 120 box the whole side.
 const PLATE = {
-  40: { plate: 'size-[40px] rounded-[10px]', mark: 'size-[25.2px]' },
-  28: { plate: 'size-[28px] rounded-[7px]', mark: 'size-[17.64px]' },
+  40: { plate: 'size-[40px] rounded-[10px]', mark: 'size-[40px]' },
+  28: { plate: 'size-[28px] rounded-[7px]', mark: 'size-[28px]' },
 } as const;
 
 // The logo: a bond and the coupon clipped off its corner, on their plate. `aria-hidden`

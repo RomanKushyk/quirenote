@@ -50,10 +50,10 @@ const MAIL_PLATE_LIGHT = '#8a5a3a';
 const MAIL_PLATE_DARK = '#d8b494';
 const MAIL_MARK_LIGHT = '#f8f5ef';
 const MAIL_MARK_DARK = '#19181a';
-// The sidebar's plate at 2×, with the shape rule's corner and the 120 box at the lockup's ratio.
+// The sidebar's plate at 2×, with the shape rule's corner and the 120 box filling it.
 const MAIL_PX = 80;
 const MAIL_RADIUS = 20;
-const MAIL_MARK_PX = 50.4;
+const MAIL_MARK_PX = 80;
 
 for (const [theme, plate, mark] of [
   ['light', MAIL_PLATE_LIGHT, MAIL_MARK_LIGHT],

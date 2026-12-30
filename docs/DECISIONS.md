@@ -1110,17 +1110,17 @@ for that role.
 ## Brand
 **Decision.** The product is Quirenote and the domain is `quirenote.com`. The logo is the clipped
 coupon, a bond certificate less its corner and the coupon cut off it and tilted away, on a plate
-(wave 54, `docs/superpowers/specs/2026-11-05-layout-refresh/brand.md`), all
-fill with nothing baked in, and it is DRAWN IN FOUR PLACES: `Mark` in `src/app/Sidebar.tsx`,
-`public/favicon.svg`, `scripts/build-touch-icon.mjs`, and the PNGs it writes. Edit the logo and all
-four move. Two tokens per theme: the plate is `logo-outline` and the mark is `card`, so the logo
-inverts with the app; the favicon and the script hold those values as literals, having no token to
-read. `Mark` takes the lockup's two plate sizes, one for the sidebar and the rail and one for the
-360 bar and the signed-out header. The tab is its own drawing on the small pixel grid, a two-colour
-plate and mark whose light pair is the default branch, because Safari ignores the colour-scheme
-query; its bond keeps to the grid and its coupon keeps the tilt. The
-home-screen icon is an opaque square in the dark pair, unmasked; mail's `public/email/mark-light.png`
-and `mark-dark.png` are the sidebar's plate at 2× per theme, with transparent corners. EVERY MESSAGE
+(waves 54 and 55, `docs/superpowers/specs/2026-11-05-layout-refresh/brand.md`), all fill with
+nothing baked in, its box the whole plate, and it is DRAWN IN FOUR PLACES: `Mark` in
+`src/app/Sidebar.tsx`, `public/favicon.svg`, `scripts/build-touch-icon.mjs`, and the PNGs it writes.
+Edit the logo and all four move. Two tokens per theme: the plate is `logo-outline` and the mark is
+`card`, so the logo inverts with the app; the favicon and the script hold those values as literals,
+having no token to read. `Mark` takes the lockup's two plate sizes, one for the sidebar and the rail
+and one for the 360 bar and the signed-out header. The tab is its own drawing on the small pixel
+grid, a two-colour plate and mark whose light pair is the default branch, because Safari ignores the
+colour-scheme query; its bond keeps to the grid and its coupon keeps the tilt. The home-screen icon
+is an opaque square in the dark pair, unmasked; mail's `public/email/mark-light.png` and
+`mark-dark.png` are the sidebar's plate at 2× per theme, with transparent corners. EVERY MESSAGE
 TAKES THEM FROM `https://quirenote.com`, whichever environment sends it, and `assertLinksOn` lets
 those two addresses through as images and nothing else off the environment's own origin.
 `src/app/mark.test.ts` pins all of them against the spec's geometry and the stylesheet's tokens, and
@@ -1128,14 +1128,16 @@ reads each PNG back.
 **Why.** Bearer bonds' coupons were clipped and cashed, so the mark says what the app tracks, and no
 surveyed finance app draws one; a lone letter is common there and a weak trade mark. Filled shapes,
 few of them, survive small sizes where thin strokes blur into one tone, and a separate small drawing
-keeps the bond's edges on the pixels of a tab (Apple, Material, Primer). The box is
-the drawing's own and is not cropped to the ink. One icon serves every home screen, because nothing
-from Apple gives a web app's icon a dark version; the dark pair is the owner's choice, its brightness
-on a dark screen accepted. Mail's plate needs an address anyone can open, and
-dev's site is behind basic auth, which a mail client cannot answer: Google says of Gmail's image
-proxy that images "dependent on internal IPs and sometimes cookies are broken". The cost is that a
-redrawn logo reaches dev's mail only with the release.
-**Rejected.** A letter «q», solid or cut from a coupon: one of eight Q marks among the surveyed apps. ·
+keeps the bond's edges on the pixels of a tab (Apple, Material, Primer). The box is the drawing's
+own and is not cropped to the ink; filling the plate, it keeps the mark just inside the W3C maskable
+icon's safe circle, the size the home-screen icon has. One icon serves every home screen, because
+nothing from Apple gives a web app's icon a dark version; the dark pair is the owner's choice, its
+brightness on a dark screen accepted. Mail's plate needs an address anyone can open, and dev's site
+is behind basic auth, which a mail client cannot answer: Google says of Gmail's image proxy that
+images "dependent on internal IPs and sometimes cookies are broken". The cost is that a redrawn logo
+reaches dev's mail only with the release.
+**Rejected.** A smaller mark, sized to match the old letter: it read as lost on its plate. · A
+letter «q», solid or cut from a coupon: one of eight Q marks among the surveyed apps. ·
 A hosted DNS zone: a standing monthly charge for records any registrar serves free. ·
 Mail's plate inside the message, by `Content-ID`: Cognito's trigger answers one HTML string with no
 attachment, so the invitation would need the hosted file anyway. · Opening the plate's path on dev:

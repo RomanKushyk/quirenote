@@ -101,8 +101,8 @@ const PAIR = (theme: 'light' | 'dark') => [
 ];
 
 const VIEW_BOX = '0 0 120 120';
-/** The 120 box is this much of the plate, never cropped to the ink (brand.md § Wave 54). */
-const BOX_RATIO = 0.63;
+/** The 120 box is the whole plate, never cropped to the ink (brand.md § Wave 55). */
+const BOX_RATIO = 1;
 
 /** The signed bond in its 120 box: a certificate less its corner, with its fillets. */
 const BOND =
@@ -351,8 +351,8 @@ function expectMarkOn(
   });
 
   // EVERY PIXEL OFF THE PLATE IN THE BOX, antialiased ones included, so a half-covered edge pixel
-  // still counts. The scan stays in the box: the mail's plate has rounded, partly transparent
-  // corners of its own.
+  // still counts. The mail plate's rounded corners are partly transparent, so the alpha skips
+  // them.
   const [lo, hi] = [Math.floor(inset), Math.min(size, Math.ceil(inset + box))];
   const edge = { minX: size, maxX: -1, minY: size, maxY: -1 };
   for (let y = lo; y < hi; y++)
@@ -431,10 +431,10 @@ describe('the clipped coupon is one drawing, a bond and a coupon, in every copy 
 describe('the sidebar copy is the mark on its plate, at the lockup’s two sizes', () => {
   // K1: the larger plate in the sidebar and the rail, the smaller in the signed-out header and the
   // 360 bar. The corner is the shape system's rule, the 120 box the lockup's ratio of the side.
-  it('sizes each plate by the shape rule, with the 120 box at 0.63 of the side', () => {
+  it('sizes each plate by the shape rule, with the 120 box filling it', () => {
     expect(plates()).toEqual([
-      [40, 10, 25.2],
-      [28, 7, 17.64],
+      [40, 10, 40],
+      [28, 7, 28],
     ]);
     for (const [side, corner, box] of plates()) {
       expect(corner, `the ${side} plate's corner`).toBe(Math.round(side * 0.26));
@@ -613,7 +613,7 @@ describe("the mail's mark is the bond and the coupon on their plate, in both the
       expect(MAIL_SCRIPT, `the template no longer spends ${hole}`).toContain(hole);
   });
 
-  it('sizes the 40 plate at 2×, with the shape system’s corner and the 120 box at 0.63', () => {
+  it('sizes the 40 plate at 2×, with the shape system’s corner and the 120 box filling it', () => {
     const px = scriptNum('MAIL_PX');
     expect(px).toBe(80);
     expect(scriptNum('MAIL_RADIUS')).toBe(2 * Math.round(40 * 0.26));
