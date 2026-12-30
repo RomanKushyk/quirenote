@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The profile, rendered through the real router, shell, client and relay over a fake of the user API
-// and the relay's passkey list, start, completion and delete.
+// and the relay's passkey list, start, completion and delete, and its password change.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { WebAuthnAbortService } from '@simplewebauthn/browser';
@@ -212,12 +212,10 @@ describe('the page', () => {
     expect(page).toContain(String(SEED.transactions.length));
   });
 
-  // The owner's rulings: every account holds a password while registration is closed, so the row
-  // would have no varying source; a role is shown where it names a privilege.
-  it('has no password row, and no role row for a plain user', async () => {
+  // The owner's ruling: a role is shown where it names a privilege.
+  it('has no role row for a plain user', async () => {
     const page = text((await open()).main());
     expect(page).not.toContain(p.role);
-    expect(page).not.toContain('Пароль');
   });
 
   it('names the super-admin’s role', async () => {
@@ -405,8 +403,9 @@ describe('creating a passkey', () => {
       (el) => el.children.length === 0 && text(el) === label,
     );
   const create = (main: Element) => buttonIn(card(main), C.create);
+  // The passkeys' own block, by its width: the password's held block stands in the card too.
   const heldBlocks = (main: Element) => [
-    ...(card(main)?.querySelectorAll('[data-placeholder="link"]') ?? []),
+    ...(card(main)?.querySelectorAll('[data-placeholder="link"][class~="w-[226px]"]') ?? []),
   ];
   const cardAlerts = (main: Element) => [...main.querySelectorAll('[role="alert"]')].map(text);
   const following = (before: Node, after: Node) =>
@@ -2870,5 +2869,804 @@ describe('deleting the account', () => {
         expect(api.deletionSent).toEqual([{ timing: sent }]);
       },
     );
+  });
+});
+
+// «Пароль» on the «Вхід» card (Wave 57): changed in a dialog with the current one, or, for an account
+// that has only signed in with Google, set for the first time, after Google's confirmation past the
+// five minutes and straight on the field inside them.
+describe('the password', () => {
+  const W = {
+    title: 'Пароль',
+    change: 'Змінити пароль…',
+    set: 'Встановити пароль…',
+    googleOnly: 'Зараз ви входите через Google. З паролем зможете ввійти й без нього.',
+    changeTitle: 'Змінити пароль',
+    others: 'Вхід на всіх інших пристроях завершиться.',
+    current: 'Поточний пароль',
+    next: 'Новий пароль',
+    rule: 'Щонайменше 8 символів: велика й мала літери, цифра та символ.',
+    cancel: 'Скасувати',
+    save: 'Змінити пароль',
+    busy: 'Зберігаємо…',
+    missing: 'Вкажіть пароль.',
+    wrong: 'Неправильний пароль.',
+    reused: 'Новий пароль має відрізнятися від поточного.',
+    tooMany: 'Забагато спроб. Спробуйте пізніше.',
+    offline: 'Не вдалося з’єднатися — перевірте мережу й спробуйте ще раз.',
+    failed: 'Не вдалося змінити пароль. Спробуйте ще раз.',
+    toast: 'Пароль змінено',
+    setTitle: 'Встановіть пароль',
+    setSave: 'Встановити пароль',
+    setReused: 'Це тимчасовий пароль. Придумайте власний.',
+    setFailed: 'Не вдалося встановити пароль. Спробуйте ще раз.',
+    setToast: 'Пароль встановлено',
+    confirmTitle: 'Підтвердьте, що це ви',
+    lead: 'Перш ніж встановити пароль, підтвердьте вхід.',
+    google: 'Продовжити з Google',
+    googleFailed: 'Підтвердження через Google не завершено.',
+    expired: 'Час на підтвердження минув. Підтвердьте ще раз.',
+    timeLeft: 'Залишилося 5\u00a0хв',
+  };
+  const NEW = 'Brand-new-1!';
+  const OLD = 'Old-pass-1!';
+  const LOGOUT = 'https://auth.dev.quirenote.com/logout?client_id=c';
+  const SITE = 'https://dev.quirenote.com';
+  const HELD_SIZE = ['h-10', 'rounded-[10px]', 'max-md:h-11', 'max-md:rounded-[11px]'];
+
+  const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+  const buttonIn = (root: ParentNode | null | undefined, name: string) =>
+    [...(root?.querySelectorAll('button') ?? [])].find((b) => text(b) === name);
+  const press = async (el: HTMLElement | undefined) => {
+    expect(el, 'nothing to press').toBeDefined();
+    el!.focus();
+    await act(async () => void fireEvent.click(el!));
+  };
+  const pass = (token = 'token') => act(() => check.props!.onToken(token));
+  const alerts = () => [...(dialog()?.querySelectorAll('[role="alert"]') ?? [])].map(text);
+  const statuses = () => [...(dialog()?.querySelectorAll('[role="status"]') ?? [])].map(text);
+  const timeLeft = () => {
+    const timer = dialog()?.querySelector('[role="timer"]');
+    expect(timer, 'no time left is shown').toBeTruthy();
+    return text(timer!);
+  };
+  const following = (before: Node, after: Node) =>
+    Boolean(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING);
+  /** The element that holds exactly this text and no element. */
+  const leaf = (root: Element | undefined, label: string) =>
+    [...(root?.querySelectorAll('*') ?? [])].find(
+      (el) => el.children.length === 0 && text(el) === label,
+    );
+  /** The «Вхід» card, the first element that opens with its label. */
+  const card = (main: Element) =>
+    [...main.querySelectorAll<HTMLElement>('div')].find((d) =>
+      text(d).startsWith(p.sections.signIn),
+    );
+  const block = (main: Element) =>
+    main.querySelector<HTMLElement>('[data-password-block]') ?? undefined;
+  const opener = (main: Element) =>
+    main.querySelector<HTMLButtonElement>('[data-password-open]') ?? undefined;
+  /** The block's button, which a case that reads it needs to be there. */
+  const theOpener = (main: Element) => {
+    const button = opener(main);
+    expect(button, 'no password button').toBeDefined();
+    return button!;
+  };
+  const currentField = () =>
+    dialog()?.querySelector<HTMLInputElement>('input[autocomplete="current-password"]') ?? null;
+  const nextField = () =>
+    dialog()?.querySelector<HTMLInputElement>('input[autocomplete="new-password"]') ?? null;
+  const wordsOf = (ids: string | null | undefined) =>
+    (ids ?? '')
+      .split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ');
+  const titleText = () =>
+    document.getElementById(dialog()?.getAttribute('aria-labelledby') ?? '')?.textContent;
+  const describedText = () => wordsOf(dialog()?.getAttribute('aria-describedby'));
+  /** What a field says of itself: the words its `aria-describedby` names, its refusal among them. */
+  const sayings = (field: Element | null) => wordsOf(field?.getAttribute('aria-describedby'));
+  const type = (field: HTMLInputElement | null, value: string) => {
+    expect(field, 'no field to type in').not.toBeNull();
+    fireEvent.change(field!, { target: { value } });
+  };
+  const fill = (current: string, next: string) => {
+    type(currentField(), current);
+    type(nextField(), next);
+  };
+  /** The form's own submit, as Enter in a field sends it. */
+  const submit = async () => {
+    const form = dialog()?.querySelector('form');
+    expect(form, 'no form in the dialog').toBeTruthy();
+    await act(async () => void fireEvent.submit(form!));
+  };
+  const reads = () => api.seen.filter((r) => r.method === 'GET' && r.path === '/me/account').length;
+
+  /** Signed in `seconds` ago, as the relay's session check says it. */
+  const signedAgo = async (seconds: number) => {
+    api.account = { ...api.account, authAge: seconds };
+    await session.respond({});
+  };
+  /** An account that has only signed in with Google: Google on and linked, no password. */
+  const onlyGoogle = () => {
+    google.on = true;
+    api.googleLinked = true;
+    api.passwordSet = false;
+  };
+
+  // `toast.success` is spied on the real module for these cases alone, and put back after each.
+  let success: ReturnType<typeof spyOnToast>;
+  function spyOnToast() {
+    return vi.spyOn(toast, 'success').mockImplementation(() => 0);
+  }
+  beforeEach(() => {
+    success = spyOnToast();
+  });
+  afterEach(() => success.mockRestore());
+
+  /** What a refusal leaves, once it is on the page: what was typed, the sentence where it belongs,
+   *  the mark on the field it names and on no other, and focus on that field. A general one is the
+   *  dialog's one alert, under both buttons. */
+  async function expectRefused(
+    { sentence, field, save }: { sentence: string; field?: 'current' | 'next'; save: string },
+    typed: { current?: string; next: string },
+  ) {
+    const fieldOf = (name: 'current' | 'next' | undefined) =>
+      name === 'current' ? currentField() : name === 'next' ? nextField() : null;
+    await waitFor(() => {
+      if (field) expect(fieldOf(field)?.getAttribute('aria-invalid')).toBe('true');
+      else expect(alerts()).toEqual([sentence]);
+    });
+    if (typed.current !== undefined) expect(currentField()!.value).toBe(typed.current);
+    expect(nextField()!.value).toBe(typed.next);
+    for (const other of ['current', 'next'] as const) {
+      if (other === field) continue;
+      expect(fieldOf(other)?.getAttribute('aria-invalid') ?? null, `${other} is marked`).toBeNull();
+    }
+    if (field) {
+      expect(sayings(fieldOf(field))).toContain(sentence);
+      await waitFor(() => expect(document.activeElement).toBe(fieldOf(field)));
+    } else {
+      const alert = dialog()!.querySelector('[role="alert"]')!;
+      expect([...document.querySelectorAll('[role="alert"]')]).toEqual([alert]);
+      for (const name of [W.cancel, save]) {
+        expect(following(buttonIn(dialog(), name)!, alert), `not under «${name}»`).toBe(true);
+        expect(buttonIn(dialog(), name)!.getAttribute('aria-disabled')).toBeNull();
+      }
+    }
+    expect(dialog()).not.toBeNull();
+    expect(success).not.toHaveBeenCalled();
+  }
+
+  describe('the block', () => {
+    it('reads «Змінити пароль…» for an account that has a password, with no sentence', async () => {
+      const { main } = await open();
+      const b = block(main());
+      expect(b, 'no password block').toBeDefined();
+      expect(leaf(b, W.title), 'no «Пароль» title').toBeDefined();
+      expect(buttonIn(b, W.change)).toBe(theOpener(main()));
+      expect(text(b!)).not.toContain('Google');
+      expect(buttonIn(b, W.set)).toBeUndefined();
+      expect(dialog()).toBeNull();
+    });
+
+    it('reads «Встановити пароль…» under the sentence about Google for an account with none', async () => {
+      onlyGoogle();
+      const { main } = await open();
+      const b = block(main());
+      const title = leaf(b, W.title);
+      const sentence = leaf(b, W.googleOnly);
+      expect(title, 'no «Пароль» title').toBeDefined();
+      expect(sentence, 'no sentence about Google').toBeDefined();
+      expect(following(title!, sentence!)).toBe(true);
+      expect(following(sentence!, theOpener(main()))).toBe(true);
+      expect(text(theOpener(main()))).toBe(W.set);
+      expect(dialog()).toBeNull();
+    });
+
+    it('is the title and one block of the button’s size while /me/account is out, and no button', async () => {
+      const release = hold('/me/account');
+      const { main } = mount('/profile');
+      await waitFor(() => expect(api.seen.some((r) => r.path === '/me')).toBe(true));
+      await wait(1100);
+      const held = block(main());
+      expect(held, 'no password block is held').toBeDefined();
+      expect(leaf(held, W.title)).toBeDefined();
+      const blocks = [...held!.querySelectorAll('[data-placeholder="link"]')];
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]!.className.split(/\s+/)).toEqual(expect.arrayContaining(HELD_SIZE));
+      expect(held!.querySelector('button')).toBeNull();
+      expect(opener(main())).toBeUndefined();
+      release();
+      await waitFor(() => expect(opener(main())).toBeDefined());
+      expect(block(main())!.querySelectorAll('[data-placeholder="link"]')).toHaveLength(0);
+    });
+
+    it('stands after the Google fact and before «Ключі доступу», in the «Вхід» card', async () => {
+      google.on = true;
+      api.googleLinked = true;
+      const { main } = await open();
+      const fact = main().querySelector('[data-fact="google"]')!;
+      const b = block(main());
+      expect(b, 'no password block').toBeDefined();
+      const keys = leaf(card(main()), p.passkeys.title)!;
+      expect(card(main())!.contains(b!)).toBe(true);
+      expect(following(fact, b!)).toBe(true);
+      expect(following(b!, keys)).toBe(true);
+    });
+
+    // The account says whether it has one; the session only says how it signed in.
+    it('reads what the account has, so a Google session on an account with a password changes it with the current one', async () => {
+      google.on = true;
+      api.googleLinked = true;
+      api.passkeys = 'google';
+      const { main } = await open();
+      expect(text(theOpener(main()))).toBe(W.change);
+      await press(theOpener(main()));
+      expect(titleText()).toBe(W.changeTitle);
+      fill(OLD, NEW);
+      await submit();
+      await waitFor(() => expect(dialog()).toBeNull());
+      expect(api.passwordChanges).toEqual([{ sub: ME_USER_ID, password: NEW, current: OLD }]);
+    });
+  });
+
+  describe('changing it', () => {
+    async function toTheDialog() {
+      const view = await open();
+      await press(theOpener(view.main()));
+      await waitFor(() => expect(dialog()).not.toBeNull());
+      return view;
+    }
+
+    it('opens on its title, the sentence about other devices, both fields with the rule, and the address', async () => {
+      await toTheDialog();
+      const panel = dialog()!;
+      expect(titleText()).toBe(W.changeTitle);
+      expect(describedText()).toContain(W.others);
+      const current = within(panel).getByLabelText(W.current);
+      const next = within(panel).getByLabelText(W.next);
+      expect(current).toBe(currentField());
+      expect(next).toBe(nextField());
+      expect(following(current, next)).toBe(true);
+      expect(text(panel)).toContain(W.rule);
+      expect(alerts()).toEqual([]);
+      const address = panel.querySelector<HTMLInputElement>('input[autocomplete="username"]');
+      expect(address?.value).toBe(ME_EMAIL);
+      expect(panel.querySelector('form')!.contains(address)).toBe(true);
+      expect(buttonIn(panel, W.cancel)).toBeDefined();
+      expect(buttonIn(panel, W.save)).toBeDefined();
+      expect(api.passwordChanges).toEqual([]);
+    });
+
+    it('opens with focus in the current-password field', async () => {
+      await toTheDialog();
+      await waitFor(() => expect(document.activeElement).toBe(currentField()));
+    });
+
+    // The current password is the proof, so no step comes first, however old the sign-in is.
+    it('asks for no re-authentication, a sign-in an hour old included', async () => {
+      await signedAgo(3600);
+      await toTheDialog();
+      expect(currentField()).not.toBeNull();
+      expect(dialog()!.querySelector('[data-bot-check]')).toBeNull();
+      expect(text(dialog()!)).not.toContain(W.confirmTitle);
+    });
+
+    it('sends one { sub, password, current }, says «Пароль змінено», closes, and stays signed in', async () => {
+      const { main, router } = await toTheDialog();
+      fill(OLD, NEW);
+      await submit();
+      await waitFor(() => expect(dialog()).toBeNull());
+      expect(api.passwordChanges).toEqual([{ sub: ME_USER_ID, password: NEW, current: OLD }]);
+      await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+      await wait(100);
+      expect(success).toHaveBeenCalledExactlyOnceWith(W.toast);
+      expect(session.status()).toBe('signedIn');
+      expect(router.state.location.pathname).toBe('/profile');
+      expect(text(main())).toContain(ME_EMAIL);
+      expect(text(theOpener(main()))).toBe(W.change);
+      expect(document.querySelectorAll('[role="alert"]')).toHaveLength(0);
+      await waitFor(() => expect(document.activeElement).toBe(opener(main())));
+    });
+
+    it.each([
+      ['«Скасувати»', (panel: HTMLElement) => press(buttonIn(panel, W.cancel))],
+      [
+        'Escape',
+        (panel: HTMLElement) => act(async () => void fireEvent.keyDown(panel, { key: 'Escape' })),
+      ],
+    ])('closes on %s, sends nothing and gives focus back to the button', async (_, close) => {
+      const { main } = await toTheDialog();
+      fill(OLD, NEW);
+      await close(dialog()!);
+      await waitFor(() => expect(dialog()).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(opener(main())));
+      expect(api.passwordChanges).toEqual([]);
+      expect(success).not.toHaveBeenCalled();
+    });
+
+    // A REFUSAL KEEPS WHAT WAS TYPED, and stands where it belongs; one that names a field takes
+    // focus to it.
+    const REFUSALS: [
+      string,
+      () => void,
+      { current: string; next: string },
+      { sentence: string; field?: 'current' | 'next' },
+      number,
+    ][] = [
+      [
+        'the current one left empty',
+        () => undefined,
+        { current: '', next: NEW },
+        { sentence: W.missing, field: 'current' },
+        0,
+      ],
+      [
+        'both fields left empty, the current one alone',
+        () => undefined,
+        { current: '', next: '' },
+        { sentence: W.missing, field: 'current' },
+        0,
+      ],
+      [
+        'the new one left empty',
+        () => undefined,
+        { current: OLD, next: '' },
+        { sentence: W.rule, field: 'next' },
+        0,
+      ],
+      [
+        'a wrong current one',
+        () => void (api.passwordChange = ['wrongCurrent']),
+        { current: OLD, next: NEW },
+        { sentence: W.wrong, field: 'current' },
+        1,
+      ],
+      [
+        'a new one that breaks the rule',
+        () => void (api.passwordChange = ['rule']),
+        { current: OLD, next: 'short' },
+        { sentence: W.rule, field: 'next' },
+        1,
+      ],
+      [
+        'a new one equal to the current one',
+        () => void (api.passwordChange = ['reused']),
+        { current: OLD, next: OLD },
+        { sentence: W.reused, field: 'next' },
+        1,
+      ],
+      [
+        'too many tries',
+        () => void (api.passwordChange = ['tooMany']),
+        { current: OLD, next: NEW },
+        { sentence: W.tooMany },
+        1,
+      ],
+      [
+        'no connection',
+        () => void unreachable.add('/auth/password/change'),
+        { current: OLD, next: NEW },
+        { sentence: W.offline },
+        0,
+      ],
+      [
+        'any other failure',
+        () => void (api.passwordChange = ['failed']),
+        { current: OLD, next: NEW },
+        { sentence: W.failed },
+        1,
+      ],
+    ];
+
+    it.each(REFUSALS)(
+      'says %s where it belongs, keeping what was typed',
+      async (_, arrange, typed, refusal, reached) => {
+        arrange();
+        await toTheDialog();
+        fill(typed.current, typed.next);
+        await submit();
+        await expectRefused({ ...refusal, save: W.save }, typed);
+        expect(api.passwordChanges).toHaveLength(reached);
+      },
+    );
+
+    it('is tried again by the same button once a refusal has been read, and then closes', async () => {
+      api.passwordChange = ['failed'];
+      await toTheDialog();
+      fill(OLD, NEW);
+      await submit();
+      await waitFor(() => expect(alerts()).toEqual([W.failed]));
+      await submit();
+      await waitFor(() => expect(dialog()).toBeNull());
+      const body = { sub: ME_USER_ID, password: NEW, current: OLD };
+      expect(api.passwordChanges).toEqual([body, body]);
+      expect(success).toHaveBeenCalledExactlyOnceWith(W.toast);
+    });
+
+    it('is busy while it saves, nothing closes it, and a second submit sends nothing', async () => {
+      await toTheDialog();
+      fill(OLD, NEW);
+      const release = hold('/auth/password/change');
+      await submit();
+      const busy = buttonIn(dialog(), W.busy);
+      const cancel = buttonIn(dialog(), W.cancel);
+      expect(busy, '«Змінити пароль» does not read «Зберігаємо…»').toBeDefined();
+      for (const button of [busy!, cancel!]) {
+        expect(button.getAttribute('aria-disabled')).toBe('true');
+        expect(button.disabled).toBe(false);
+      }
+      await press(busy);
+      await press(cancel);
+      await act(async () => void fireEvent.keyDown(dialog()!, { key: 'Escape' }));
+      await submit();
+      expect(dialog()).not.toBeNull();
+      expect(buttonIn(dialog(), W.busy)).toBeDefined();
+      release();
+      await waitFor(() => expect(dialog()).toBeNull());
+      expect(api.passwordChanges).toHaveLength(1);
+      await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+    });
+
+    it('closes when the tab comes to hold another account, and says nothing to it', async () => {
+      await toTheDialog();
+      fill(OLD, NEW);
+      const release = hold('/auth/password/change');
+      await submit();
+      api.account = { sub: 'another-account', email: 'b@example.com', authAge: 0 };
+      await act(async () => void (await session.respond({})));
+      await waitFor(() => expect(dialog()).toBeNull());
+      release();
+      await wait(100);
+      expect(success).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the first one', () => {
+    let codes = 0;
+    const callback = () => `/auth/callback?code=p${++codes}&state=s`;
+    /** Back from Google in this tab, its sign-in `ago` seconds old. */
+    async function back(ago = 0, path = callback()) {
+      onlyGoogle();
+      api.account = { ...api.account, authAge: ago };
+      carryReauthentication(sessionStorage, 'setPassword');
+      const view = mount(path);
+      await waitFor(() => expect(view.router.state.location.pathname).toBe('/profile'));
+      await waitFor(() => expect(dialog()).not.toBeNull());
+      return view;
+    }
+    /** Inside the five minutes: the press opens the dialog on the field. */
+    async function toTheField() {
+      onlyGoogle();
+      const view = await open();
+      await press(theOpener(view.main()));
+      await waitFor(() => expect(nextField()).not.toBeNull());
+      return view;
+    }
+
+    describe('past the five minutes', () => {
+      it('asks for Google alone, with no check, and leaves for it marked as a password’s', async () => {
+        onlyGoogle();
+        await signedAgo(3600);
+        const { main } = await open();
+        await press(theOpener(main()));
+        const panel = dialog()!;
+        expect(text(panel)).toContain(W.confirmTitle);
+        expect(text(panel)).toContain(W.lead);
+        expect(text(panel)).toContain(ME_EMAIL);
+        expect(buttonIn(panel, W.google)).toBeDefined();
+        expect(buttonIn(panel, uk.reauth.continue)).toBeUndefined();
+        expect(panel.querySelector('[data-bot-check]')).toBeNull();
+        expect(nextField()).toBeNull();
+        await press(buttonIn(panel, W.google));
+        await waitFor(() => expect(leaving.google).toHaveLength(1));
+        expect(api.googleBegun).toEqual([{ sub: ME_USER_ID }]);
+        expect(reauthenticationFor(sessionStorage)).toBe('setPassword');
+      });
+
+      it('returns from a cancel at Google to the first state, said, with no trip through logout', async () => {
+        leaving.site = SITE;
+        api.logout = LOGOUT;
+        await back(0, '/auth/callback?error=access_denied&state=s');
+        await waitFor(() => expect(alerts()).toContain(W.googleFailed));
+        expect(text(dialog()!)).toContain(W.confirmTitle);
+        expect(text(dialog()!)).toContain(W.lead);
+        expect(buttonIn(dialog(), W.google)).toBeDefined();
+        expect(nextField()).toBeNull();
+        expect(leaving.to).toEqual([]);
+        expect(reauthenticationFor(sessionStorage)).toBeUndefined();
+        expect(session.status()).toBe('signedIn');
+      });
+    });
+
+    describe('back from Google', () => {
+      it('opens on «Встановіть пароль» with the sentence about other devices, the time left and one field, nothing sent', async () => {
+        await back();
+        await waitFor(() => expect(nextField()).not.toBeNull());
+        const panel = dialog()!;
+        expect(titleText()).toBe(W.setTitle);
+        expect(describedText()).toContain(W.others);
+        expect(timeLeft()).toBe(W.timeLeft);
+        expect(panel.querySelectorAll('input[autocomplete="new-password"]')).toHaveLength(1);
+        expect(currentField()).toBeNull();
+        expect(text(panel)).toContain(W.rule);
+        expect(text(panel)).not.toContain(uk.reauth.confirmed.title);
+        const address = panel.querySelector<HTMLInputElement>('input[autocomplete="username"]');
+        expect(address?.value).toBe(ME_EMAIL);
+        expect(panel.querySelector('form')!.contains(address)).toBe(true);
+        expect(buttonIn(panel, W.setSave)).toBeDefined();
+        await waitFor(() => expect(document.activeElement?.textContent).toBe(W.setTitle));
+        expect(reauthenticationFor(sessionStorage)).toBeUndefined();
+        await wait(50);
+        expect(api.passwordChanges).toEqual([]);
+      });
+
+      // A return for a password is a password's alone: the deletion is not another reading of it.
+      it('never opens the deletion', async () => {
+        await back();
+        await wait(50);
+        expect(document.querySelectorAll('[role="alertdialog"]')).toHaveLength(1);
+        expect(text(dialog()!)).not.toContain('Видалити обліковий запис');
+        expect(api.deletionSent).toEqual([]);
+        expect(api.everywhereSent).toEqual([]);
+      });
+
+      // The deletion spends the only super-admin's return, since their card offers none; a password's
+      // return is theirs as anybody's.
+      it('opens for the only super-admin too', async () => {
+        api.role = 'super_admin';
+        api.soleSuperAdmin = true;
+        await back();
+        await waitFor(() => expect(nextField()).not.toBeNull());
+        expect(titleText()).toBe(W.setTitle);
+      });
+
+      // Nothing on this page opened it, so there is no opener to give focus back to.
+      it('gives focus to the block’s button when it is cancelled', async () => {
+        const { main } = await back();
+        await waitFor(() => expect(nextField()).not.toBeNull());
+        await press(buttonIn(dialog(), W.cancel));
+        await waitFor(() => expect(dialog()).toBeNull());
+        await waitFor(() => expect(document.activeElement).toBe(theOpener(main())));
+        expect(api.passwordChanges).toEqual([]);
+      });
+
+      it('opens nothing when the account has a password by then', async () => {
+        google.on = true;
+        api.googleLinked = true;
+        carryReauthentication(sessionStorage, 'setPassword');
+        const view = mount(callback());
+        await waitFor(() => expect(view.router.state.location.pathname).toBe('/profile'));
+        await waitFor(() => {
+          expect(text(view.main())).toContain(ME_EMAIL);
+          expect(view.main().querySelector('[data-placeholder="passkey"]')).toBeNull();
+        });
+        await wait(50);
+        expect(dialog()).toBeNull();
+        expect(api.deletionSent).toEqual([]);
+        expect(api.everywhereSent).toEqual([]);
+      });
+
+      it('sets it with { sub, password } alone, says «Пароль встановлено», and the block reads «Змінити пароль…» with no reload and focus on it', async () => {
+        const { main } = await back();
+        await waitFor(() => expect(nextField()).not.toBeNull());
+        // The read after the set stays out: the block is right without it.
+        const release = hold('/me/account');
+        const before = reads();
+        type(nextField(), NEW);
+        await submit();
+        await waitFor(() => expect(dialog()).toBeNull());
+        expect(api.passwordChanges).toEqual([{ sub: ME_USER_ID, password: NEW }]);
+        expect('current' in (api.passwordChanges[0] as object)).toBe(false);
+        await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+        expect(success).toHaveBeenCalledExactlyOnceWith(W.setToast);
+        expect(text(theOpener(main()))).toBe(W.change);
+        expect(text(block(main())!)).not.toContain(W.googleOnly);
+        expect(block(main())!.querySelectorAll('[data-placeholder="link"]')).toHaveLength(0);
+        await waitFor(() => expect(document.activeElement).toBe(opener(main())));
+        release();
+        await waitFor(() => expect(reads()).toBeGreaterThan(before));
+        await wait(50);
+        expect(text(theOpener(main()))).toBe(W.change);
+        expect(block(main())!.querySelectorAll('[data-placeholder="link"]')).toHaveLength(0);
+      });
+
+      it('reads «Змінити пароль…» though the read after the set fails', async () => {
+        const { main } = await back();
+        await waitFor(() => expect(nextField()).not.toBeNull());
+        failing.add('/me/account');
+        type(nextField(), NEW);
+        await submit();
+        await waitFor(() => expect(dialog()).toBeNull());
+        await wait(300);
+        expect(text(main())).toContain(ME_EMAIL);
+        expect(text(main())).not.toContain(uk.boundary.failed.title);
+        expect(text(theOpener(main()))).toBe(W.change);
+      });
+
+      // The step owns the text: the time that runs out takes it with the field.
+      it('returns to the first state when the time runs out, the typed password gone', async () => {
+        vi.useFakeTimers({
+          toFake: ['setTimeout', 'clearTimeout', 'Date'],
+          shouldAdvanceTime: true,
+        });
+        await back(30);
+        await waitFor(() => expect(nextField()).not.toBeNull());
+        type(nextField(), NEW);
+        const until = (session.authTime()! + 300) * 1000;
+        await act(async () => void vi.advanceTimersByTime(until + 500 - Date.now()));
+        await waitFor(() => expect(statuses()).toContain(W.expired));
+        expect(text(dialog()!)).toContain(W.confirmTitle);
+        expect(buttonIn(dialog(), W.google)).toBeDefined();
+        expect(nextField()).toBeNull();
+        expect([...dialog()!.querySelectorAll('input')].map((i) => i.value)).not.toContain(NEW);
+        expect(api.passwordChanges).toEqual([]);
+      });
+    });
+
+    describe('inside the five minutes', () => {
+      it('opens straight on the field with the time left and no Google, focus in the field', async () => {
+        await toTheField();
+        const panel = dialog()!;
+        expect(titleText()).toBe(W.setTitle);
+        expect(describedText()).toContain(W.others);
+        expect(timeLeft()).toBe(W.timeLeft);
+        expect(panel.querySelectorAll('input[autocomplete="new-password"]')).toHaveLength(1);
+        expect(currentField()).toBeNull();
+        expect(buttonIn(panel, W.google)).toBeUndefined();
+        expect(panel.querySelector('[data-bot-check]')).toBeNull();
+        expect(api.googleBegun).toEqual([]);
+        expect(leaving.google).toEqual([]);
+        await waitFor(() => expect(document.activeElement).toBe(nextField()));
+      });
+
+      it('sets it, with the toast, the block reading «Змінити пароль…» and focus on its button', async () => {
+        const { main } = await toTheField();
+        type(nextField(), NEW);
+        await submit();
+        await waitFor(() => expect(dialog()).toBeNull());
+        expect(api.passwordChanges).toEqual([{ sub: ME_USER_ID, password: NEW }]);
+        expect(success).toHaveBeenCalledExactlyOnceWith(W.setToast);
+        expect(text(theOpener(main()))).toBe(W.change);
+        await waitFor(() => expect(document.activeElement).toBe(opener(main())));
+      });
+
+      it('is busy while it saves, nothing closes it, and a second submit sends nothing', async () => {
+        await toTheField();
+        type(nextField(), NEW);
+        const release = hold('/auth/password/change');
+        await submit();
+        const busy = buttonIn(dialog(), W.busy);
+        const cancel = buttonIn(dialog(), W.cancel);
+        expect(busy, '«Встановити пароль» does not read «Зберігаємо…»').toBeDefined();
+        for (const button of [busy!, cancel!]) {
+          expect(button.getAttribute('aria-disabled')).toBe('true');
+          expect(button.disabled).toBe(false);
+        }
+        await press(cancel);
+        await act(async () => void fireEvent.keyDown(dialog()!, { key: 'Escape' }));
+        await submit();
+        expect(dialog()).not.toBeNull();
+        release();
+        await waitFor(() => expect(dialog()).toBeNull());
+        expect(api.passwordChanges).toHaveLength(1);
+      });
+
+      const REFUSALS: [string, () => void, string, { sentence: string; field?: 'next' }, number][] =
+        [
+          ['an empty one', () => undefined, '', { sentence: W.rule, field: 'next' }, 0],
+          [
+            'one that breaks the rule',
+            () => void (api.passwordChange = ['rule']),
+            'short',
+            { sentence: W.rule, field: 'next' },
+            1,
+          ],
+          [
+            'the invitation’s temporary one',
+            () => void (api.passwordChange = ['reused']),
+            NEW,
+            { sentence: W.setReused, field: 'next' },
+            1,
+          ],
+          [
+            'too many tries',
+            () => void (api.passwordChange = ['tooMany']),
+            NEW,
+            { sentence: W.tooMany },
+            1,
+          ],
+          [
+            'no connection',
+            () => void unreachable.add('/auth/password/change'),
+            NEW,
+            { sentence: W.offline },
+            0,
+          ],
+          [
+            'any other failure',
+            () => void (api.passwordChange = ['failed']),
+            NEW,
+            { sentence: W.setFailed },
+            1,
+          ],
+        ];
+
+      it.each(REFUSALS)(
+        'says %s where it belongs, keeping what was typed',
+        async (_, arrange, typed, refusal, reached) => {
+          arrange();
+          await toTheField();
+          type(nextField(), typed);
+          await submit();
+          await expectRefused({ ...refusal, save: W.setSave }, { next: typed });
+          expect(api.passwordChanges).toHaveLength(reached);
+        },
+      );
+
+      it('returns to the first state, the typed password gone, when the relay finds the sign-in too old', async () => {
+        api.passwordChange = ['tooOld'];
+        await toTheField();
+        type(nextField(), NEW);
+        await submit();
+        await waitFor(() => expect(statuses()).toContain(W.expired));
+        expect(text(dialog()!)).toContain(W.confirmTitle);
+        expect(text(dialog()!)).toContain(W.lead);
+        expect(buttonIn(dialog(), W.google)).toBeDefined();
+        expect(nextField()).toBeNull();
+        expect([...dialog()!.querySelectorAll('input')].map((i) => i.value)).not.toContain(NEW);
+      });
+
+      // The relay says the account has a password, which this page had not read.
+      it('says the failure, and reads the account again, when the relay asks for a current password', async () => {
+        api.passwordChange = ['currentRequired'];
+        await toTheField();
+        const before = reads();
+        type(nextField(), NEW);
+        await submit();
+        await waitFor(() => expect(alerts()).toEqual([W.setFailed]));
+        await waitFor(() => expect(reads()).toBeGreaterThan(before));
+      });
+
+      // A 500 is also what an answer lost between the relay and Cognito reads as: the password may be set.
+      it('reads the account again after a failure, so the block tells a password that was set', async () => {
+        api.passwordChange = ['failed'];
+        await toTheField();
+        api.passwordSet = true;
+        type(nextField(), NEW);
+        await submit();
+        await waitFor(() => expect(alerts()).toEqual([W.setFailed]));
+        expect(nextField()!.value).toBe(NEW);
+        await waitFor(() =>
+          expect(document.querySelector('[data-password-open]')?.textContent).toBe(
+            uk.profile.password.openChange,
+          ),
+        );
+      });
+    });
+  });
+
+  // THE CONFIRMED STATE HOSTS A FIELD FOR A FIRST PASSWORD ALONE.
+  it('leaves creating a passkey as it was: its confirmed title, and no password field', async () => {
+    signIn.address.mockResolvedValue({ kind: 'password', email: ME_EMAIL });
+    signIn.password.mockImplementation(async () => {
+      await signedAgo(0);
+      return { kind: 'signedIn', offerPasskey: false };
+    });
+    await signedAgo(400);
+    const { main } = await open();
+    await press(buttonIn(card(main()), 'Створити ключ доступу'));
+    await pass();
+    await press(buttonIn(dialog(), uk.reauth.continue));
+    await waitFor(() => expect(text(dialog()!)).toContain(uk.auth.password.title));
+    type(dialog()!.querySelector<HTMLInputElement>('input[type="password"]'), 'secret');
+    await pass();
+    await press(buttonIn(dialog(), uk.reauth.continue));
+    await waitFor(() => expect(text(dialog()!)).toContain('Ви підтвердили, що це ви'));
+    expect(text(dialog()!)).toContain('Тепер можна створити ключ доступу.');
+    expect(text(dialog()!)).not.toContain(W.setTitle);
+    expect(nextField()).toBeNull();
+    expect(buttonIn(dialog(), 'Створити ключ доступу')).toBeDefined();
   });
 });

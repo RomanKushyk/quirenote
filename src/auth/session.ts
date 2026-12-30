@@ -42,6 +42,9 @@ export interface Session {
   respond(body: unknown): Promise<RelayAnswer>;
   /** Google's code and state, back from Cognito; it writes the session's cookie, so it takes the lock too. */
   complete(body: unknown): Promise<RelayAnswer>;
+  /** The password changed, or the first one set. The relay moves this browser's session to a new id, so
+   *  it writes the cookie and takes the lock; who is signed in, and since when, stays. */
+  changePassword(body: unknown): Promise<RelayAnswer>;
   /** `false` when the relay could not end the session, which keeps its cookie for a retry. */
   signOut(): Promise<false | SignedOut>;
   /** Ends every session the account holds, this browser's last, for the account this tab shows. A
@@ -180,6 +183,7 @@ export function createSession({
     check,
     respond: (body) => signIn('respond', body),
     complete: (body) => signIn('google/complete', body),
+    changePassword: (body) => locked(() => relay('password/change', body)),
     // Shared while one runs, as a check is: one sign-out, however many controls are pressed.
     // Told at both edges: a control mounted mid-run reads the store, and a failure changes no status.
     signOut() {

@@ -1082,6 +1082,28 @@ export const en = {
     google: 'Google',
     linked: 'Linked',
     notLinked: 'Not linked',
+    // The new password's label, rule and busy word are the first sign-in's (`auth.setPassword`).
+    password: {
+      title: 'Password',
+      none: 'You sign in with Google. With a password you can sign in without it too.',
+      openChange: 'Change password…',
+      openFirst: 'Set a password…',
+      others: 'Every other device is signed out.',
+      current: 'Current password',
+      change: {
+        title: 'Change password',
+        action: 'Change password',
+        reused: 'The new password must differ from the current one.',
+        failed: 'Couldn’t change the password. Try again.',
+        toast: 'Password changed',
+      },
+      first: {
+        lead: 'Before you set a password, confirm your sign-in.',
+        action: 'Set password',
+        failed: 'Couldn’t set the password. Try again.',
+        toast: 'Password set',
+      },
+    },
     passkeys: {
       title: 'Passkeys',
       helper: 'Sign in with your fingerprint, face or screen lock instead of a password.',
@@ -2835,6 +2857,27 @@ export const uk: Dict = {
     google: 'Google',
     linked: 'Підключено',
     notLinked: 'Не підключено',
+    password: {
+      title: 'Пароль',
+      none: 'Зараз ви входите через Google. З паролем зможете ввійти й без нього.',
+      openChange: 'Змінити пароль…',
+      openFirst: 'Встановити пароль…',
+      others: 'Вхід на всіх інших пристроях завершиться.',
+      current: 'Поточний пароль',
+      change: {
+        title: 'Змінити пароль',
+        action: 'Змінити пароль',
+        reused: 'Новий пароль має відрізнятися від поточного.',
+        failed: 'Не вдалося змінити пароль. Спробуйте ще раз.',
+        toast: 'Пароль змінено',
+      },
+      first: {
+        lead: 'Перш ніж встановити пароль, підтвердьте вхід.',
+        action: 'Встановити пароль',
+        failed: 'Не вдалося встановити пароль. Спробуйте ще раз.',
+        toast: 'Пароль встановлено',
+      },
+    },
     passkeys: {
       title: 'Ключі доступу',
       helper: 'Вхід відбитком, обличчям або блокуванням екрана замість пароля.',

@@ -336,11 +336,15 @@ const VIEWS: { view: string; holds: Holder[] }[] = [
  *  stack in one view. A wrapper would otherwise carry its fill anywhere unseen. */
 const REPEATED: [component: string, sites: number, why: string][] = [
   ['components/ui/EditActions.tsx#EditActions', 2, '/allocation and /portfolio, a page each'],
-  ['screens/profile/Reauthentication.tsx#Primary', 4, "three steps and the caller's confirm step"],
+  [
+    'screens/profile/Reauthentication.tsx#Primary',
+    5,
+    "three steps, the caller's confirm step, and the password change's own dialog",
+  ],
   [
     'screens/profile/Reauthentication.tsx#Reauthentication',
-    4,
-    "/profile's delete, sign-out-everywhere and two passkey dialogs, one open at a time",
+    5,
+    "/profile's delete, sign-out-everywhere, first password and two passkey dialogs, one open at a time",
   ],
   ['screens/archive/Repairs.tsx#ConfirmStart', 2, 'two panels, each its own modal dialog'],
   ['app/Boundaries.tsx#Failed', 2, 'the screen boundary and the app boundary, one at a time'],

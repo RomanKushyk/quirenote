@@ -72,6 +72,9 @@ const STEP: Record<Refusal, SignInRefusal> = {
   invalid: 'failed',
   invalidPassword: 'failed',
   reusedPassword: 'failed',
+  // A password change's, asked while signed in.
+  currentInvalid: 'failed',
+  currentRequired: 'failed',
   throttled: 'tooMany',
   offline: 'offline',
   failed: 'failed',

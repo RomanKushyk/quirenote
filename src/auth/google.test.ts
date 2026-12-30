@@ -5,6 +5,7 @@ import {
   REAUTHENTICATED,
   REAUTHENTICATION_REFUSED,
   arrivedGoogleFailed,
+  arrivedPurpose,
   arrivedReauthentication,
   beginGoogle,
   belowTheForm,
@@ -163,6 +164,17 @@ describe('the re-authentication this tab began', () => {
     expect(reauthenticationFor(storage)).toBe('signOutEverywhere');
     forgetReauthentication(storage);
     expect(reauthenticationFor(storage)).toBeUndefined();
+  });
+
+  // A first password's trip is its own purpose: it must never be read as a deletion's.
+  it('carries the purpose of a first password, and reads it back as it was named', () => {
+    const storage = tab();
+    carryReauthentication(storage, 'setPassword');
+    expect(reauthenticationFor(storage)).toBe('setPassword');
+    forgetReauthentication(storage);
+    expect(reauthenticationFor(storage)).toBeUndefined();
+    expect(arrivedPurpose({ ...REAUTHENTICATED, purpose: 'setPassword' })).toBe('setPassword');
+    expect(arrivedPurpose({ purpose: 'setPassword' })).toBe('setPassword');
   });
 
   it('is none where the tab refuses storage', () => {

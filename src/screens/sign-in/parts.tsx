@@ -176,6 +176,7 @@ export function PasswordInput({
   id,
   inputRef,
   autoComplete,
+  autoFocus = true,
   value,
   busy,
   invalid,
@@ -186,6 +187,9 @@ export function PasswordInput({
   inputRef: RefObject<HTMLInputElement | null>;
   /** `new-password` is what a password manager offers to generate into, and saves. */
   autoComplete: 'current-password' | 'new-password';
+  /** Off in a dialog that opens on the field: focus already inside as it opens would lose the control
+   *  it goes back to. */
+  autoFocus?: boolean;
   value: string;
   busy: boolean;
   invalid: boolean;
@@ -203,7 +207,7 @@ export function PasswordInput({
         type={shown ? 'text' : 'password'}
         name="password"
         autoComplete={autoComplete}
-        autoFocus
+        autoFocus={autoFocus}
         value={value}
         readOnly={busy}
         onChange={(event) => onChange(event.target.value)}

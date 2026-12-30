@@ -18,8 +18,8 @@ export interface PasskeyDeps {
 
 /** A plain 401 names no cause: the session over, or another tab's re-authentication that replaced it. One
  *  check settles which, and the call goes once more while the same account is signed in. */
-async function admitted(
-  { account, check }: PasskeyDeps,
+export async function admitted(
+  { account, check }: Pick<PasskeyDeps, 'account' | 'check'>,
   sub: string,
   call: () => Promise<RelayAnswer>,
 ): Promise<RelayAnswer> {

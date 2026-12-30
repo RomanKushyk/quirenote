@@ -43,9 +43,15 @@ export async function beginGoogle(
 export const REAUTHENTICATED = { reauthenticated: 'confirmed' } as const;
 export const REAUTHENTICATION_REFUSED = { reauthenticated: 'refused' } as const;
 
-/** What a re-authentication is for: signing out everywhere, or a deletion with its timing. */
-export type ReauthPurpose = 'signOutEverywhere' | 'delete:now' | 'delete:later';
-const PURPOSES: readonly ReauthPurpose[] = ['signOutEverywhere', 'delete:now', 'delete:later'];
+/** What a re-authentication is for: signing out everywhere, a deletion with its timing, or a first
+ *  password. */
+export type ReauthPurpose = 'signOutEverywhere' | 'delete:now' | 'delete:later' | 'setPassword';
+const PURPOSES: readonly ReauthPurpose[] = [
+  'signOutEverywhere',
+  'delete:now',
+  'delete:later',
+  'setPassword',
+];
 
 /** The purpose that state names; any other, sign-out everywhere's, the first one. */
 export function arrivedPurpose(state: unknown): ReauthPurpose {

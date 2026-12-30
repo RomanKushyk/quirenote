@@ -9,7 +9,8 @@ export type RelayRoute =
   | 'passkey/list'
   | 'passkey/start'
   | 'passkey/complete'
-  | 'passkey/delete';
+  | 'passkey/delete'
+  | 'password/change';
 
 /** Who the relay says is signed in. */
 export interface SignedInAs {
@@ -26,7 +27,8 @@ export interface Challenge {
   availableChallenges?: string[];
 }
 
-/** 400s: `invalid`, or a new password the pool's rule or history refuses; `botCheck`, the start's
+/** 400s: `invalid`, a new password the pool's rule or history refuses, or a password change's current
+ *  one, wrong or left out by an account that has one; `botCheck`, the start's
  *  403 for its token; `googleSession`, a passkey call's 403 for a token without the scope, which a
  *  Google sign-in's is; `reauthenticate`, the 401 that asks for a new sign-in (RFC 9470 §3):
  *  sign-out everywhere's and a passkey start's or delete's for one too old, any passkey call's for a token
@@ -39,6 +41,8 @@ export type Refusal =
   | 'invalid'
   | 'invalidPassword'
   | 'reusedPassword'
+  | 'currentInvalid'
+  | 'currentRequired'
   | 'throttled'
   | 'offline'
   | 'failed';
@@ -47,7 +51,7 @@ export type Refusal =
  *  check's word on whether Google is on; `logout`, Cognito's logout endpoint, which a sign-out names
  *  while it is, and so does a sign-out everywhere that finds this browser's session already over. The
  *  passkey calls answer the account's passkeys, the OS dialog's options, a registration done, and a
- *  passkey deleted. */
+ *  passkey deleted; the password change, a password set. */
 export type RelayAnswer =
   | { kind: 'signedIn' }
   | { kind: 'session'; account: SignedInAs; google?: boolean }
@@ -58,6 +62,7 @@ export type RelayAnswer =
   | { kind: 'options'; options: Record<string, unknown> }
   | { kind: 'registered' }
   | { kind: 'deleted' }
+  | { kind: 'passwordSet' }
   | { kind: 'refused'; reason: Refusal; google?: boolean; logout?: string };
 
 export type RelayCall = (route: RelayRoute, body?: unknown) => Promise<RelayAnswer>;
@@ -67,6 +72,8 @@ const REFUSED: Record<number, Refusal> = { 429: 'throttled' };
 const NAMED = new Map<unknown, Refusal>([
   ['invalid_password', 'invalidPassword'],
   ['reused_password', 'reusedPassword'],
+  ['current_password_invalid', 'currentInvalid'],
+  ['current_password_required', 'currentRequired'],
 ]);
 /** The 401 that is no refusal of the caller, only of how long ago they signed in. */
 const STALE = 'insufficient_user_authentication';
@@ -166,6 +173,7 @@ function read(route: RelayRoute, body: unknown): RelayAnswer {
   }
   if (b.status === 'registered') return { kind: 'registered' };
   if (b.status === 'deleted') return { kind: 'deleted' };
+  if (b.status === 'password_set') return { kind: 'passwordSet' };
   return { kind: 'refused', reason: 'failed' };
 }
 

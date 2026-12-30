@@ -84,6 +84,22 @@ describe('a relay call', () => {
     });
   });
 
+  it('reaches the password change under /auth/password/change, the account and both passwords as JSON', async () => {
+    const fetch = answer(200, { status: 'password_set' });
+    await createRelay({ base: 'https://api.test', fetch })('password/change', {
+      sub: 'u',
+      password: 'Brand-new-1!',
+      current: 'Old-pass-1!',
+    });
+    expect(fetch).toHaveBeenCalledWith('https://api.test/auth/password/change', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'x-csrf': '1', 'content-type': 'application/json' },
+      body: '{"sub":"u","password":"Brand-new-1!","current":"Old-pass-1!"}',
+      signal: expect.any(AbortSignal),
+    });
+  });
+
   it('sends no body where the relay reads none', async () => {
     const fetch = answer(401, { error: 'not_authorized' });
     await createRelay({ base: '/relay', fetch })('session');
@@ -192,6 +208,30 @@ describe('a relay call', () => {
   ])('reads %i %j as %j', async (status, body, expected) => {
     const relay = createRelay({ base: '', fetch: answer(status, body) });
     expect(await relay('respond', {})).toEqual(expected);
+  });
+
+  // A PASSWORD CHANGE'S ANSWERS: only its own status is a set password, and the two 400s the current
+  // password earns are told apart from the new one's.
+  it.each([
+    [200, { status: 'password_set' }, { kind: 'passwordSet' }],
+    [200, {}, { kind: 'refused', reason: 'failed' }],
+    [200, { status: 'done' }, { kind: 'refused', reason: 'failed' }],
+    [400, { error: 'current_password_invalid' }, { kind: 'refused', reason: 'currentInvalid' }],
+    [400, { error: 'current_password_required' }, { kind: 'refused', reason: 'currentRequired' }],
+    [400, { error: 'invalid_password' }, { kind: 'refused', reason: 'invalidPassword' }],
+    [400, { error: 'reused_password' }, { kind: 'refused', reason: 'reusedPassword' }],
+    [400, { error: 'invalid_request' }, { kind: 'refused', reason: 'invalid' }],
+    [
+      401,
+      { error: 'insufficient_user_authentication' },
+      { kind: 'refused', reason: 'reauthenticate' },
+    ],
+    [401, { error: 'not_authorized' }, { kind: 'refused', reason: 'notAuthorized' }],
+    [429, { error: 'too_many_attempts' }, { kind: 'refused', reason: 'throttled' }],
+    [500, { error: 'internal' }, { kind: 'refused', reason: 'failed' }],
+  ])('reads %i %j to a password change as %j', async (status, body, expected) => {
+    const relay = createRelay({ base: '', fetch: answer(status, body) });
+    expect(await relay('password/change', { sub: 'u', password: 'p' })).toEqual(expected);
   });
 
   // THE ANSWERS THAT ARE READ BY THEIR BODY, each on the route that gives it.
@@ -482,6 +522,7 @@ describe('a relay call', () => {
       'passkey/start',
       'passkey/complete',
       'passkey/delete',
+      'password/change',
     ] as const) {
       expect(await createRelay({ base: undefined, fetch })(route, {}), route).toEqual({
         kind: 'refused',

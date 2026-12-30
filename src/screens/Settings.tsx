@@ -36,7 +36,7 @@ export function SettingRow({
   children,
 }: {
   title: string;
-  helper: string;
+  helper?: string;
   children?: ReactNode;
 }) {
   return (
@@ -44,7 +44,7 @@ export function SettingRow({
       {/* min() caps the 200px floor to the container width, so the card interior never overflows at 360. */}
       <div className="min-w-[min(200px,100%)] flex-[1_1_260px]">
         <div className="text-body font-semibold">{title}</div>
-        <div className="mt-[3px] text-small text-muted">{helper}</div>
+        {helper !== undefined && <div className="mt-[3px] text-small text-muted">{helper}</div>}
       </div>
       {children}
     </div>

@@ -5,7 +5,7 @@
 // client that sends the wrong op, the wrong tag or the wrong bytes is refused as the API refuses it.
 // The relay's session check answers too, and the sign-in calls that open one, so a page can sign in
 // through it, and its passkey list, start, completion and delete, so the profile can read one, make
-// one and delete one.
+// one and delete one, and its password change, so the profile can set one.
 import { createHash } from 'node:crypto';
 
 import {
@@ -55,6 +55,20 @@ export interface FakeUser {
 
 /** A canned answer: a status and its body, or no answer at all. */
 export type Canned = { status: number; body: unknown } | 'offline';
+
+/** What a password change answers: it is set, or refused for its current password (wrong, or missing
+ *  where one is needed), its new one (the rule, or one used before), its sign-in (past five minutes,
+ *  or a session the relay does not know), too many tries, or a fault. */
+export type PasswordAnswer =
+  | 'set'
+  | 'wrongCurrent'
+  | 'currentRequired'
+  | 'rule'
+  | 'reused'
+  | 'tooOld'
+  | 'tooMany'
+  | 'notAuthorized'
+  | 'failed';
 
 export interface Sent {
   method: string;
@@ -193,6 +207,11 @@ export interface FakeApi {
   everywhere: ('signedOut' | 'tooOld' | 'endedHere' | 'cookieGone' | 'failed')[];
   /** Each sign-out everywhere's body, as sent. */
   everywhereSent: unknown[];
+  /** What each password change answers, one per call, then `set`, which marks the account as holding
+   *  a password. */
+  passwordChange: PasswordAnswer[];
+  /** Each password change's body, as sent. */
+  passwordChanges: unknown[];
   /** Each Google begin's body, as sent; none for a sign-in's. */
   googleBegun: unknown[];
   /** What Google's complete answers: a sign-in, a refused code, or the code of another account. */
@@ -252,6 +271,8 @@ export function fakeApi(
     passkeyDeletes: [],
     everywhere: [],
     everywhereSent: [],
+    passwordChange: [],
+    passwordChanges: [],
     googleBegun: [],
     googleComplete: 'signedIn',
     signedIn: true,
@@ -778,6 +799,20 @@ export function fakeApi(
         if (at >= 0) api.passkeys.splice(at, 1);
       }
       return json({ status: 'deleted' });
+    }
+    if (path === '/auth/password/change') {
+      api.passwordChanges.push(JSON.parse(await original.text()));
+      const answer = api.passwordChange.shift() ?? 'set';
+      if (answer === 'wrongCurrent') return json({ error: 'current_password_invalid' }, 400);
+      if (answer === 'currentRequired') return json({ error: 'current_password_required' }, 400);
+      if (answer === 'rule') return json({ error: 'invalid_password' }, 400);
+      if (answer === 'reused') return json({ error: 'reused_password' }, 400);
+      if (answer === 'tooOld') return json({ error: 'insufficient_user_authentication' }, 401);
+      if (answer === 'notAuthorized') return json({ error: 'not_authorized' }, 401);
+      if (answer === 'tooMany') return json({ error: 'too_many_attempts' }, 429);
+      if (answer === 'failed') return json({ error: 'internal' }, 500);
+      api.passwordSet = true;
+      return json({ status: 'password_set' });
     }
     if (path === '/auth/google/begin') {
       const body = await original.text();

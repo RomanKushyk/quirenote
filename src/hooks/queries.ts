@@ -350,6 +350,16 @@ export function useDeleteAccount(): (timing: DeletionTiming) => Promise<Deletion
   };
 }
 
+/** Reads the profile's fields again, once this page has learnt that they changed; `known` is shown
+ *  meanwhile, and stands if that read fails. */
+export function useReadAccountAgain(): (known?: Partial<AccountData>) => void {
+  const qc = useQueryClient();
+  return (known) => {
+    qc.setQueryData<AccountData>(accountKey, (was) => was && { ...was, ...known });
+    void qc.invalidateQueries({ queryKey: accountKey });
+  };
+}
+
 /** A held deletion cancelled from its gate. Cancelled, every read the gate left behind is reset, so
  *  the route that asked reads them again under the session it already has. */
 export function useCancelDeletion(): () => Promise<'cancelled' | 'failed'> {

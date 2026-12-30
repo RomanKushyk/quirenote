@@ -1188,6 +1188,72 @@ describe('signing out everywhere', () => {
   });
 });
 
+// A PASSWORD CHANGE'S ANSWER REPLACES THE SESSION'S COOKIE, so it takes the lock as a sign-in does,
+// and what became of the session is the caller's to ask.
+describe('changing the password', () => {
+  const scripted = (...answers: RelayAnswer[]) =>
+    vi.fn<RelayCall>(async () => answers.shift() ?? REFUSED('failed'));
+  const signedIn = ME('u-1', { email: 'a@b.cd' });
+  const body = { sub: 'u-1', password: 'Brand-new-1!', current: 'Old-pass-1!' };
+
+  it('sends the body it is given to the relay, inside the exclusive lock, and returns the answer', async () => {
+    const relay = scripted(signedIn, { kind: 'passwordSet' });
+    const asked: Asked[] = [];
+    const session = createSession({ relay, locks: webLocks(asked) });
+    await session.restore();
+
+    expect(await session.changePassword(body)).toEqual({ kind: 'passwordSet' });
+    expect(relay.mock.calls.at(-1)).toEqual(['password/change', body]);
+    expect(routesOf(relay)).toEqual(['session', 'password/change']);
+    expect(asked).toEqual([
+      { name: LOCK, mode: 'shared' },
+      { name: LOCK, mode: 'exclusive' },
+    ]);
+  });
+
+  it('keeps a check out until the answer has landed', async () => {
+    let land: (answer: RelayAnswer) => void = () => undefined;
+    const relay = vi.fn<RelayCall>((route) =>
+      route === 'password/change'
+        ? new Promise<RelayAnswer>((resolve) => (land = resolve))
+        : Promise.resolve(signedIn),
+    );
+    const session = createSession({ relay, locks: webLocks() });
+    await session.restore();
+
+    const changing = session.changePassword(body);
+    await vi.waitFor(() => expect(routesOf(relay)).toEqual(['session', 'password/change']));
+    const checking = session.check();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(routesOf(relay)).toEqual(['session', 'password/change']);
+
+    land({ kind: 'passwordSet' });
+    await Promise.all([changing, checking]);
+    expect(routesOf(relay)).toEqual(['session', 'password/change', 'session']);
+  });
+
+  // A plain refusal names no cause, and the caller's one check says which: the session asks none.
+  it.each<[string, RelayAnswer]>([
+    ['a password set', { kind: 'passwordSet' }],
+    ['a plain refusal', REFUSED('notAuthorized')],
+    ['a sign-in too old', { kind: 'refused', reason: 'reauthenticate' }],
+    ['a wrong current password', { kind: 'refused', reason: 'currentInvalid' }],
+    ['no connection', REFUSED('offline')],
+  ])(
+    'returns %s as the relay gave it, asking nothing and changing no status',
+    async (_, answer) => {
+      const relay = scripted(signedIn, answer);
+      const session = createSession({ relay, locks: webLocks() });
+      await session.restore();
+
+      expect(await session.changePassword(body)).toEqual(answer);
+      expect(routesOf(relay)).toEqual(['session', 'password/change']);
+      expect(session.status()).toBe('signedIn');
+      expect(session.account()).toBe('u-1');
+    },
+  );
+});
+
 // A SESSION THAT ENDED WHILE THE PAGE HELD IT, which `/sign-in` says, apart from a load that never
 // had one and from a sign-out, whose landing says its own line.
 describe('a session that ended', () => {

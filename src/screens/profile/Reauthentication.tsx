@@ -44,15 +44,15 @@ import type { Dict } from '../../i18n/messages';
 import { useT } from '../../i18n/useT';
 import { BotCheck } from '../sign-in/BotCheck';
 import { GoogleButton } from '../sign-in/GoogleButton';
-import { Field, LINK, PasswordInput, StepAlert } from '../sign-in/parts';
+import { Field, LINK, PasswordInput, RuleField, StepAlert } from '../sign-in/parts';
 import { type Reason as SignInReason, heldSpent } from '../sign-in/refusals';
 import { type BotCheckOf, afterPass, useBotCheck } from '../sign-in/useBotCheck';
 import { WINDOW_S, insideWindow } from './reauth-window';
 
 // THE RE-AUTHENTICATION STEP: the host's confirmation, a fresh sign-in, by a local credential or a
 // round trip to Google, then the host's action; a failed action keeps the proof, and its window
-// shows until it runs out. Sign-out everywhere, the deletion, a new passkey and a passkey's delete
-// each bring their own lines and action.
+// shows until it runs out. Sign-out everywhere, the deletion, a new passkey, a passkey's delete and
+// a first password each bring their own lines and action.
 
 /** The account's ways to prove it, from `GET /me/account` and the passkey list: Google is offered to an
  *  account with no password, alone or beside its passkey. */
@@ -79,13 +79,14 @@ export interface Confirming {
 }
 
 /** What the host's action came to: the page set out through Cognito's logout, or went its own way;
- *  a sign-in too old for it; or nothing done, which the same proof may ask again, said in the
- *  host's `failed` unless it names its own sentence. */
+ *  a sign-in too old for it; nothing done, which the same proof may ask again, said in the host's
+ *  `failed` unless it names its own sentence; or the new password refused, said on its field. */
 export type ActOutcome =
   | { kind: 'left' }
   | { kind: 'landed' }
   | { kind: 'reauthenticate' }
-  | { kind: 'failed'; sentence?: string };
+  | { kind: 'failed'; sentence?: string }
+  | { kind: 'refused'; sentence: string };
 
 type Step =
   | { name: 'confirm' }
@@ -96,13 +97,16 @@ type Step =
   | { name: 'password'; held?: HeldSession; opened?: true }
   | { name: 'confirmed' };
 
-type Reason = SignInReason | 'actionFailed';
+type Reason = SignInReason | 'actionFailed' | 'newPasswordRefused';
+/** Said on the step's one field, which takes focus; every other is said under the row. */
+const ON_THE_FIELD: readonly Reason[] = ['passwordMissing', 'newPasswordRefused'];
 /** A sentence, and a count that re-inserts its alert so a repeat is announced again. */
 type Said = { reason: Reason; n: number };
 
 function sentence(t: Dict, reason: Reason, failed: string): string {
   const own: Partial<Record<Reason, string>> = {
     actionFailed: failed,
+    newPasswordRefused: failed,
     googleFailed: t.reauth.google.failed,
     // The account is the signed-in one, so the sentence names the password alone.
     wrong: t.reauth.password.wrong,
@@ -128,11 +132,13 @@ export function Reauthentication({
   email,
   ways: given,
   arrived,
+  recent = false,
   onClose,
   lines,
   purpose,
   act: action,
   stopsConfirmed = false,
+  newPassword,
   confirm,
   confirmActs = false,
   onOpenAutoFocus,
@@ -144,16 +150,22 @@ export function Reauthentication({
   ways: Ways;
   /** Back from Google: the step confirmed, or refused there. */
   arrived?: 'confirmed' | 'refused';
+  /** The sign-in is inside the window already, so the step opens confirmed, focus on its field. */
+  recent?: boolean;
   onClose: () => void;
   lines: ReauthLines;
   /** What a trip to Google is for, carried across it so the return reopens this host; none, and
    *  Google is not offered, for an action its sign-in cannot take. */
   purpose?: ReauthPurpose;
-  /** The host's action, run on the fresh proof; it leaves the page itself when it is done. */
-  act: () => Promise<ActOutcome>;
+  /** The host's action, run on the fresh proof; it leaves the page itself when it is done. `typed` is
+   *  the new password, where the step asks for one. */
+  act: (typed: string) => Promise<ActOutcome>;
   /** A proof lands on the confirmed state and its press runs the action: one that opens the OS sheet
    *  needs a press of its own (*Auth model*). */
   stopsConfirmed?: boolean;
+  /** The confirmed state's title over a new password's field, in place of its own over none. The step
+   *  holds the text, so time that runs out takes it. */
+  newPassword?: string;
   /** The host's first state; `proceed` swaps in the proof's. None opens on the proof's. */
   confirm?: (proceed: () => void, cancel: ReactNode, confirming: Confirming) => ReactNode;
   /** `proceed` runs the action from the confirmation while the sign-in is inside the window, and asks
@@ -164,7 +176,7 @@ export function Reauthentication({
 }) {
   const t = useT();
   const [step, setStep] = useState<Step>(() =>
-    arrived === 'confirmed'
+    arrived === 'confirmed' || recent
       ? { name: 'confirmed' }
       : arrived === 'refused' || confirm === undefined
         ? { name: 'first' }
@@ -196,6 +208,8 @@ export function Reauthentication({
   const [failure, setFailure] = useState<string>();
   const [expired, setExpired] = useState(0);
   const expiredRef = useRef<HTMLDivElement>(null);
+  // Still on the step it opened confirmed on, whose field takes focus in the title's place.
+  const [opening, setOpening] = useState(recent);
   const passwordRef = useRef<HTMLInputElement>(null);
   // Each press and each close is a new run; an answer for an older one lands nowhere.
   const run = useRef(0);
@@ -236,7 +250,7 @@ export function Reauthentication({
   );
   // After the commit, so the field already carries `aria-invalid` and its sentence when focused.
   useEffect(() => {
-    if (said?.reason === 'passwordMissing') passwordRef.current?.focus();
+    if (said && ON_THE_FIELD.includes(said.reason)) passwordRef.current?.focus();
   }, [said]);
   // The sentence takes focus when focus was in the step that went.
   useEffect(() => {
@@ -289,6 +303,7 @@ export function Reauthentication({
     setSaid(undefined);
     setRetrySaid(undefined);
     setPassword('');
+    setOpening(false);
     setStep(next);
   }
 
@@ -330,7 +345,7 @@ export function Reauthentication({
     const current = begin();
     setProving(false);
     setActing(true);
-    const out = await action();
+    const out = await action(newPassword === undefined ? '' : password);
     // The page is signed out now and leaves; the dialog stays busy meanwhile.
     if (out.kind === 'left') return setLeft(true);
     if (out.kind === 'landed') return;
@@ -343,7 +358,7 @@ export function Reauthentication({
       setChecking(false);
       setFailure(out.sentence);
       if (from === 'proof') setStep({ name: 'confirmed' });
-      say('actionFailed');
+      say(out.kind === 'refused' ? 'newPasswordRefused' : 'actionFailed');
     }
   }
 
@@ -456,9 +471,8 @@ export function Reauthentication({
   }
 
   const words = (reason: Reason) => sentence(t, reason, failure ?? lines.failed);
-  // The one sentence said on the field; every other is said under the row.
-  const fieldError = said?.reason === 'passwordMissing' ? said : undefined;
-  const stepError = said && said.reason !== 'passwordMissing' ? said : undefined;
+  const fieldError = said && ON_THE_FIELD.includes(said.reason) ? said : undefined;
+  const stepError = fieldError ? undefined : said;
 
   const cancel = (
     <AlertDialogCancel asChild>
@@ -496,7 +510,8 @@ export function Reauthentication({
           ? onOpenAutoFocus
           : (event) => {
               event.preventDefault();
-              (event.currentTarget as HTMLElement).querySelector('h2')?.focus();
+              if (opening) passwordRef.current?.focus();
+              else (event.currentTarget as HTMLElement).querySelector('h2')?.focus();
             }
       }
       onCloseAutoFocus={onCloseAutoFocus}
@@ -595,15 +610,7 @@ export function Reauthentication({
               <Header title={<Title>{t.auth.password.title}</Title>} />
               <div className="flex flex-col" style={DIALOG_GUTTER}>
                 <Address email={email} spaced />
-                {/* The address rides along for the password manager, as on sign-in. */}
-                <input
-                  type="email"
-                  name="username"
-                  autoComplete="username"
-                  value={email}
-                  readOnly
-                  className="hidden"
-                />
+                <Username email={email} />
                 <Field label={t.auth.password.label} error={fieldError && words(fieldError.reason)}>
                   {(id, describedBy) => (
                     <PasswordInput
@@ -645,9 +652,15 @@ export function Reauthentication({
           )}
 
           {step.name === 'confirmed' && (
-            <>
+            <form
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!acting) void act();
+              }}
+            >
               <Header
-                title={<Title focus>{t.reauth.confirmed.title}</Title>}
+                title={<Title focus={!opening}>{newPassword ?? t.reauth.confirmed.title}</Title>}
                 lead={lines.confirmedLead}
               />
               {authTime !== undefined && (
@@ -655,15 +668,37 @@ export function Reauthentication({
                   <TimeLeft until={(authTime + WINDOW_S) * 1000} held={acting} onOut={expire} />
                 </div>
               )}
+              {newPassword !== undefined && (
+                <div className="flex flex-col pt-3" style={DIALOG_GUTTER}>
+                  <Username email={email} />
+                  <RuleField
+                    label={t.auth.setPassword.label}
+                    rule={t.auth.setPassword.rule}
+                    refusal={fieldError && { n: fieldError.n, sentence: words(fieldError.reason) }}
+                  >
+                    {(id, describedBy) => (
+                      <PasswordInput
+                        id={id}
+                        inputRef={passwordRef}
+                        autoComplete="new-password"
+                        autoFocus={false}
+                        value={password}
+                        busy={acting}
+                        invalid={Boolean(fieldError)}
+                        describedBy={describedBy}
+                        onChange={setPassword}
+                      />
+                    )}
+                  </RuleField>
+                </div>
+              )}
               <Footer>
                 <DialogActions cancel={cancel}>
-                  <Primary busy={acting} onPress={() => void act()}>
-                    {pressedLabel ?? lines.action}
-                  </Primary>
+                  <Primary busy={acting}>{pressedLabel ?? lines.action}</Primary>
                 </DialogActions>
                 {stepError && <StepAlert n={stepError.n}>{words(stepError.reason)}</StepAlert>}
               </Footer>
-            </>
+            </form>
           )}
         </StepBox>
       </StepEntry>
@@ -778,6 +813,21 @@ export function Body({ children }: { children: ReactNode }) {
     <div className="flex flex-col" style={DIALOG_GUTTER}>
       {children}
     </div>
+  );
+}
+
+/** The address, unseen, beside a password's field: the password manager files the one under the other,
+ *  as on sign-in. */
+export function Username({ email }: { email: string }) {
+  return (
+    <input
+      type="email"
+      name="username"
+      autoComplete="username"
+      value={email}
+      readOnly
+      className="hidden"
+    />
   );
 }
 

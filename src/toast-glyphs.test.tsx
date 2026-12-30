@@ -174,7 +174,8 @@ describe('no toast is raised without a signed glyph', () => {
       if (!/from 'sonner'/.test(src)) continue;
       const sf = ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
       const visit = (n: ts.Node): void => {
-        if (ts.isObjectLiteralExpression(n)) {
+        // A component's prop is never a toast's options; a dialog's lines name an action too.
+        if (ts.isObjectLiteralExpression(n) && !ts.isJsxExpression(n.parent)) {
           const named = (name: string) =>
             n.properties.find(
               (p): p is ts.PropertyAssignment =>

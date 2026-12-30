@@ -26,7 +26,7 @@ import { Card } from '../components/ui/Card';
 import { ScreenHeader } from '../components/ui/ScreenHeader';
 import { useHold } from '../hooks/loading';
 import { useFormat } from '../hooks/useFormat';
-import { useAccount, useMe } from '../hooks/queries';
+import { useAccount, useMe, useReadAccountAgain } from '../hooks/queries';
 import { useHeldList } from '../hooks/useHeldList';
 import {
   passkeysKey,
@@ -38,6 +38,7 @@ import { accountKey, meKey } from '../lib/me-key';
 import { useT } from '../i18n/useT';
 import type { AccountData, MeData } from '../lib/repository';
 import { usedUp } from '../auth/signed-out';
+import { ChangePassword } from './profile/ChangePassword';
 import { CreatePasskey } from './profile/CreatePasskey';
 import { DeleteAccount } from './profile/DeleteAccount';
 import { DeletePasskey } from './profile/DeletePasskey';
@@ -45,6 +46,7 @@ import { passkeyRefusal } from './profile/passkey-refusal';
 import { PasskeyCard } from './profile/PasskeyCard';
 import { insideWindow } from './profile/reauth-window';
 import type { Ways } from './profile/Reauthentication';
+import { SetPassword } from './profile/SetPassword';
 import { SignOutEverywhere } from './profile/SignOutEverywhere';
 import { Divider, SectionLabel, SettingRow } from './Settings';
 import { PasskeyMark, StepAlert } from './sign-in/parts';
@@ -80,14 +82,16 @@ export function Profile() {
   // callback in it is a sign-in's. The callback forgets its own before landing.
   useEffect(() => forgetReauthentication(tabStorage()), []);
   // Held here, outside the account: signing out everywhere empties the page before it leaves, and
-  // the dialog stays busy meanwhile. A fresh key per open resets it while a closed one exits; the
-  // four are siblings, so each key names its dialog too.
+  // the dialog stays busy meanwhile. A fresh key per open resets it while a closed one exits; they
+  // are siblings, so each key names its dialog too.
   const [everywhere, setEverywhere] = useState<Opened>(CLOSED);
   const [deletion, setDeletion] = useState<Opened & { timing?: 'now' | 'later' }>(CLOSED);
   const [creation, setCreation] = useState<Opened>(CLOSED);
   const [removal, setRemoval] = useState<Opened & { passkey?: Passkey; neighbours?: string[] }>(
     CLOSED,
   );
+  const [password, setPassword] = useState<Opened & { first?: boolean }>(CLOSED);
+  const readAccountAgain = useReadAccountAgain();
   const readPasskeysAgain = useReadPasskeysAgain();
   const dropPasskey = useDropPasskey();
   return (
@@ -106,6 +110,10 @@ export function Profile() {
             setDeletion(({ n }) => ({ n: n + 1, open: true, email, ways, arrived: from, timing }));
           }}
           onBackSpent={() => setBack(undefined)}
+          onPassword={(email, ways, first, from) => {
+            setBack(undefined);
+            setPassword(({ n }) => ({ n: n + 1, open: true, email, ways, first, arrived: from }));
+          }}
           onCreatePasskey={(email, ways) =>
             setCreation(({ n }) => ({ n: n + 1, open: true, email, ways }))
           }
@@ -136,6 +144,26 @@ export function Profile() {
           onClose={() => setDeletion((was) => (was.open ? { ...was, open: false } : was))}
         />
       )}
+      {password.n > 0 &&
+        (password.first ? (
+          <SetPassword
+            key={`password-${password.n}`}
+            open={password.open}
+            email={password.email}
+            ways={password.ways}
+            arrived={password.arrived}
+            onClose={closePassword}
+            onSet={() => readAccountAgain({ passwordSet: true })}
+            onReadAgain={readAccountAgain}
+          />
+        ) : (
+          <ChangePassword
+            key={`password-${password.n}`}
+            open={password.open}
+            email={password.email}
+            onClose={closePassword}
+          />
+        ))}
       {creation.n > 0 && (
         <CreatePasskey
           key={`creation-${creation.n}`}
@@ -164,6 +192,9 @@ export function Profile() {
   function closeEverywhere() {
     setEverywhere((was) => (was.open ? { ...was, open: false } : was));
   }
+  function closePassword() {
+    setPassword((was) => (was.open ? { ...was, open: false } : was));
+  }
 }
 
 const CARD = 'p-[22px]';
@@ -173,6 +204,7 @@ function Account({
   onSignOutEverywhere,
   onDelete,
   onBackSpent,
+  onPassword,
   onCreatePasskey,
   onPasskeyCreated,
   onDeletePasskey,
@@ -181,6 +213,8 @@ function Account({
   onSignOutEverywhere: (email: string, ways: Ways, arrived?: Arrived) => void;
   onDelete: (email: string, ways: Ways, arrived?: Arrived, timing?: 'now' | 'later') => void;
   onBackSpent: () => void;
+  /** The password's block: changing it, or the `first` one. */
+  onPassword: (email: string, ways: Ways, first: boolean, arrived?: Arrived) => void;
   /** «Створити ключ доступу» behind a sign-in too old for it. */
   onCreatePasskey: (email: string, ways: Ways) => void;
   onPasskeyCreated: () => void;
@@ -205,6 +239,11 @@ function Account({
     const { arrived, purpose } = back;
     if (purpose === 'signOutEverywhere')
       onSignOutEverywhere(answered.email, ways(answered), arrived);
+    else if (purpose === 'setPassword') {
+      // One set meanwhile, in another tab, leaves no first one to set.
+      if (answered.passwordSet) onBackSpent();
+      else onPassword(answered.email, ways(answered), true, arrived);
+    }
     // The only super-admin's card offers no deletion, so a return from Google opens none, and is
     // spent so a later read that no longer names them opens none either.
     else if (answered.soleSuperAdmin) onBackSpent();
@@ -258,6 +297,30 @@ function Account({
               <Divider />
             </>
           )}
+          {/* By what the account has, never by how this session signed in (§ Wave 57). One button for
+              both cases, so a first password renames it with focus on it. */}
+          <div data-password-block>
+            <SettingRow
+              title={t.profile.password.title}
+              helper={me?.passwordSet === false ? t.profile.password.none : undefined}
+            >
+              {me ? (
+                <Button
+                  variant="outline"
+                  data-password-open
+                  onClick={() => onPassword(me.email, ways(me), !me.passwordSet)}
+                >
+                  {me.passwordSet ? t.profile.password.openChange : t.profile.password.openFirst}
+                </Button>
+              ) : (
+                <Block
+                  kind="link"
+                  className="h-10 w-[176px] rounded-[10px] max-md:h-11 max-md:rounded-[11px]"
+                />
+              )}
+            </SettingRow>
+          </div>
+          <Divider />
           {/* Held until the account lands, whatever the list has answered. */}
           <Passkeys
             list={me === undefined ? undefined : passkeys}

@@ -1560,12 +1560,13 @@ the user `CONFIRMED`, since the factors list an invitation's password too
 Google keeps that one, `FORCE_CHANGE_PASSWORD`, "until they sign in and set their password"
 (`AdminCreateUser`), and past the pool's validity days "an administrator must reset their password"
 (`PasswordPolicyType`). It never becomes the account's own, so that account has no password,
-registration closed or not, until it sets its first (*Auth model*). Its reader is the re-authentication step on `/profile`,
-which offers Google where no password is, alone or beside a passkey. Both reads are IAM-authorized, so a Google
+registration closed or not, until it sets its first (*Auth model*). Its readers are on `/profile`: the password's block, which
+changes it or sets the first, and the re-authentication step, which offers Google where no password is,
+alone or beside a passkey. Both reads are IAM-authorized, so a Google
 sign-in's token, which lacks the admin scope, does not limit them. It looks the caller up by the
 token's `cognito:username`, since a `sub` names a local user only. ITS ONE READER IS THE PROFILE,
-`/profile`, three of whose choices are deliberate: it draws no «Пароль» row, since GitHub's *Password and authentication* page
-offers an action, not a status; it names the role for the super-admin alone,
+`/profile`, three of whose choices are deliberate: its «Пароль» block draws an action and no status, as GitHub's *Password and
+authentication* page does, chosen by `passwordSet` and never by how the session signed in; it names the role for the super-admin alone,
 as «Суперадміністратор», since a role is shown where it names a privilege, as Grafana lists one per
 organization, and so holds no role row while the read is out; and a copy the browser refuses reads
 «Не скопійовано» on its button for the 2 s «Скопійовано» would, is said in the same status line and
@@ -1574,7 +1575,7 @@ pattern: "Don't let a copy fail silently"); it takes the address, the ID and the
 load's `GET /me`. EACH TAG IS WEAK and a DIGEST OF ITS BODY (RFC 9110 §8.8.3): the profile's 304
 needs the pool's answer as much as a 200 does, so a tag composed from inputs would save no read;
 `private, no-cache`, as `/view`. A settings write moves `/me`'s tag and leaves `/me/account`'s as it
-was; a write of the dataset moves `/me/account`'s alone. Nothing writes through either.
+was; a write of the dataset moves `/me/account`'s alone, and so does a first password. Nothing writes through either.
 THE ARCHIVE'S DIAGNOSIS IS `GET /admin/archive/diagnosis`, a super-admin read on this API, served by a
 function of its own: past the gate it invokes the archive's capture function synchronously with the
 `diagnose` event and answers the capture's body unchanged; 502 `capture_failed` when the capture throws
@@ -2212,8 +2213,8 @@ rows could not be moved or ended, this browser then keeping the id it has. The S
 JS's, ported onto `BigInt` and WebCrypto; the WebAuthn JSON is `@simplewebauthn/browser`, because
 the native `parseRequestOptionsFromJSON` arrives in Safari 18.4 and the build targets Safari 16 —
 though sign-in starts at 16.4, the first to send the `Sec-Fetch-Site` the relay admits a caller by. ONE
-WEB LOCK ACROSS TABS covers every relay call that writes the session's cookie, a sign-in's last and a
-sign-out, held until the answer lands. A SESSION CHECK TAKES IT SHARED, the readers' half of a
+WEB LOCK ACROSS TABS covers every relay call that writes the session's cookie, a sign-in's last, a
+sign-out and a password change, held until the answer lands. A SESSION CHECK TAKES IT SHARED, the readers' half of a
 readers-writer lock (W3C Web Locks §2.3): checks never wait for each other, but one waits for another
 tab's sign-in, which ends the session the old cookie names before the new cookie lands, so a check
 asked in between would sign its tab out. A COMPLETED SIGN-IN IS FOLLOWED BY A CHECK UNDER THE SAME
