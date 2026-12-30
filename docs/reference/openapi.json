@@ -3276,6 +3276,186 @@
         }
       }
     },
+    "/auth/password/change": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "postAuthPasswordChange",
+        "summary": "POST /auth/password/change",
+        "parameters": [
+          {
+            "name": "x-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sub",
+                  "password"
+                ],
+                "properties": {
+                  "sub": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "current": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Accepted",
+            "headers": {
+              "set-cookie": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "cache-control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "examples": {
+                  "password_set_here": {
+                    "value": {
+                      "status": "password_set"
+                    }
+                  },
+                  "password_set": {
+                    "value": {
+                      "status": "password_set"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "current_password_invalid": {
+                    "value": {
+                      "error": "current_password_invalid"
+                    }
+                  },
+                  "current_password_required": {
+                    "value": {
+                      "error": "current_password_required"
+                    }
+                  },
+                  "invalid_password": {
+                    "value": {
+                      "error": "invalid_password"
+                    }
+                  },
+                  "reused_password": {
+                    "value": {
+                      "error": "reused_password"
+                    }
+                  },
+                  "invalid_request": {
+                    "value": {
+                      "error": "invalid_request"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_authorized": {
+                    "value": {
+                      "error": "not_authorized"
+                    }
+                  },
+                  "insufficient_user_authentication": {
+                    "value": {
+                      "error": "insufficient_user_authentication"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "csrf": {
+                    "value": {
+                      "error": "csrf"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "too_many_attempts": {
+                    "value": {
+                      "error": "too_many_attempts"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "internal": {
+                    "value": {
+                      "error": "internal"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/passkey/list": {
       "post": {
         "tags": [

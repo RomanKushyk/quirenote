@@ -1559,8 +1559,8 @@ the user `CONFIRMED`, since the factors list an invitation's password too
 (`docs/reference/COGNITO-POOL-PARAMS.md`), and an approved account that only ever signs in through
 Google keeps that one, `FORCE_CHANGE_PASSWORD`, "until they sign in and set their password"
 (`AdminCreateUser`), and past the pool's validity days "an administrator must reset their password"
-(`PasswordPolicyType`). It never becomes the account's own (*Auth model*), so that account has no
-password, registration closed or not. Its reader is the re-authentication step on `/profile`,
+(`PasswordPolicyType`). It never becomes the account's own, so that account has no password,
+registration closed or not, until it sets its first (*Auth model*). Its reader is the re-authentication step on `/profile`,
 which offers Google where no password is, alone or beside a passkey. Both reads are IAM-authorized, so a Google
 sign-in's token, which lacks the admin scope, does not limit them. It looks the caller up by the
 token's `cognito:username`, since a `sub` names a local user only. ITS ONE READER IS THE PROFILE,
@@ -2041,9 +2041,10 @@ it signed in and whether through Google, and 401 otherwise, both naming whether 
 moves neither limit, and the 401 clears no cookie, since the browser may hold a newer one by then. IT ENDS HERE OR EVERYWHERE: a
 sign-out, and a sign-out everywhere that finds the session over at Cognito, end this browser's row, and sign-out everywhere, a disable, a decline and a deletion end
 every row under the account's `sub`, the last three under its address too, which reaches a Google
-profile left unlinked; a password reset ends every row under the address, all it knows of the account.
+profile left unlinked; a password reset ends every row under the address, all it knows of the account,
+and a password change every row under both but this browser's, which moves to a new id.
 A row that cannot be ended answers a failure with the cookie kept, so
-asking again ends it, except at a reset, whose code is spent. A SIGN-IN RACING ANY OF THESE LEAVES NO SESSION, but for the one gap named at sign-out everywhere: the rows are ended once more
+asking again ends it, except at a reset or a change, whose password is set by then. A SIGN-IN RACING ANY OF THESE LEAVES NO SESSION, but for the two gaps named at sign-out everywhere and at a password change: the rows are ended once more
 after Cognito's own sign-out, for one that stored meanwhile, and a sign-in asks Cognito with its new
 access token once its row is in, so one that stored later finds that token dead, ends its row and
 fails, as one that cannot be stored does. The browser's earlier session is ended after that check, so
@@ -2071,8 +2072,9 @@ invitation mail, and OWASP ASVS 5.0 6.4.1 says initial secrets "must not be perm
 long term password". So the pool keeps a password history of 1, which refuses it at the first
 sign-in. One is the current password alone: Microsoft Entra's rule on a change ("The last password
 can't be used again") and the least that meets 6.4.1, and nothing cited asks for more. The relay
-answers that refusal apart from a weak password, and the app says it in a sentence of its own that
-names the temporary password, since under a history of 1 it can be no other. THEN A PASSKEY IS
+answers that refusal apart from a weak password, and at the first sign-in the app says it in a sentence of
+its own that names the temporary password, since under a history of 1 it can be no other there; at a reset or
+a change it is the current one. THEN A PASSKEY IS
 OFFERED, ONCE TO AN ACCOUNT IN A BROWSER: after the first sign-in, and after a password sign-in while
 `ListWebAuthnCredentials` lists none; an answer Cognito cannot give offers nothing. «НЕ ЗАРАЗ» OR A
 PASSKEY CREATED ANSWERS IT, for good in that browser, since repeating a declined prompt is nagging
@@ -2177,9 +2179,36 @@ ANSWER ENDS THE SESSIONS TOO, behind a 500, since the password may be set; it is
 SDK's retry would meet the spent code and answer a password that was set as a wrong code, and on a new
 connection, because one kept while Lambda was frozen would fail the same way. A code or a password past
 Cognito's own limits is refused unsent, so that no stranger can break the call to sign an account out. A SECRET COGNITO
-REFUSES IS A 500 ON BOTH ROUTES, told by its message from a disabled account's refusal of the same name. NO LOG LINE
-OF EITHER ROUTE CARRIES MORE THAN AN ERROR'S NAME, as Cognito's validation messages can quote the value
-they refuse. The SRP maths is Amplify
+REFUSES IS A 500 ON EVERY PASSWORD ROUTE, told by its message from a disabled account's refusal of the same name. NO LOG LINE
+OF ANY OF THEM CARRIES MORE THAN AN ERROR'S NAME AND A SERVER'S CODE, as Cognito's validation messages can quote the value
+they refuse. A KNOWN PASSWORD IS CHANGED WHILE SIGNED IN, through `/auth/password/change`, for the account
+the tab shows and only while the session is that account's. THE CURRENT ONE PROVES IT, by a sign-in with it
+under the session's own username, and `ChangePassword` runs with that sign-in's token, which goes no
+further: a Google session's token cannot change a password, and one path then serves every kind of session. It travels in
+the body, as the new one does, since that call takes both as they are. NO AGE IS ASKED BESIDE IT, the
+password being the full re-authentication ASVS 5.0 7.5.1 wants. A wrong one is a 400,
+`current_password_invalid`, Supabase's name and status for it, and never a 401, which the app answers by
+sending the call again and Cognito would count twice; the lockout is the sign-in's own and answered
+as there. WITHOUT THE CURRENT ONE ONLY A FIRST PASSWORD IS SET, whatever the page claims: Cognito is asked,
+and any status but `FORCE_CHANGE_PASSWORD` is refused as `current_password_required`, or a session left open
+would be enough to take the account over. That status is an account invited and never signed in with its
+temporary password, which one that uses Google alone keeps. It binds a new way in, so the sign-in must be under
+five minutes old, as a passkey's must, and one Cognito still takes, asked as sign-out everywhere asks: a row
+can outlive its sign-in, and a dead one must not set a password that outlives both. `AdminSetUserPassword` then makes the password permanent. Google
+signs in to the same account afterwards (`reference/COGNITO-POOL-PARAMS.md`). A Google profile never linked
+to a local account is refused with the rest, AWS warning against a password on one. THE BROWSER THAT CHANGED IT STAYS SIGNED IN UNDER A NEW ID, and every
+other session ends: OWASP's Session Management Cheat Sheet has the id "renewed or regenerated" at a password
+change, ASVS 5.0 7.4.3 asks for the end of the others, and Django does both. The new row is the old one
+copied, its sign-in time and both limits with it, the token sealed again under the new id; the copy locks
+the old row, so a sign-out that ends it meanwhile leaves no copy standing. AN ANSWER LOST AFTER THAT SIGNS THIS
+BROWSER OUT, though the password is set: accepted, since keeping the old id would keep it for whoever saw it. THE ROWS
+ALONE END, with no sign-out at Cognito, which would kill the token this session keeps for its passkeys.
+SO A SECOND GAP IS ACCEPTED: a sign-in with the old password that Cognito had already taken, and whose row is
+stored after the ending, stands until its own limits. The rest is as at a reset: the write is sent once, on a new
+connection and within the same limits, and not at all once the proof has left too little time to end the
+sessions after it; one Cognito did not answer ends the other sessions behind a
+500 and leaves this one its id; and the answer says the password changed even when the
+rows could not be moved or ended, this browser then keeping the id it has. The SRP maths is Amplify
 JS's, ported onto `BigInt` and WebCrypto; the WebAuthn JSON is `@simplewebauthn/browser`, because
 the native `parseRequestOptionsFromJSON` arrives in Safari 18.4 and the build targets Safari 16 —
 though sign-in starts at 16.4, the first to send the `Sec-Fetch-Site` the relay admits a caller by. ONE

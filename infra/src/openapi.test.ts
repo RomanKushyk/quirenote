@@ -56,6 +56,8 @@ import {
   PASSKEY_DELETE_ROUTE,
   PASSKEY_LIST_ROUTE,
   PASSKEY_START_ROUTE,
+  PASSWORD_CHANGE_BODY,
+  PASSWORD_CHANGE_ROUTE,
   PASSWORD_FORGOT_BODY,
   PASSWORD_FORGOT_ROUTE,
   PASSWORD_RESET_BODY,
@@ -497,6 +499,7 @@ describe('each operation publishes its own route’s answers', () => {
       [GOOGLE_COMPLETE_ROUTE, GOOGLE_COMPLETE_BODY],
       [PASSWORD_FORGOT_ROUTE, PASSWORD_FORGOT_BODY],
       [PASSWORD_RESET_ROUTE, PASSWORD_RESET_BODY],
+      [PASSWORD_CHANGE_ROUTE, PASSWORD_CHANGE_BODY],
       [PASSKEY_LIST_ROUTE, PASSKEY_BODY],
       [PASSKEY_START_ROUTE, PASSKEY_BODY],
       [PASSKEY_COMPLETE_ROUTE, PASSKEY_COMPLETE_BODY],
@@ -581,6 +584,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
     GOOGLE_COMPLETE_ROUTE,
     PASSWORD_FORGOT_ROUTE,
     PASSWORD_RESET_ROUTE,
+    PASSWORD_CHANGE_ROUTE,
     PASSKEY_LIST_ROUTE,
     PASSKEY_START_ROUTE,
     PASSKEY_COMPLETE_ROUTE,
@@ -588,7 +592,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
     SESSION_ROUTE,
   ];
 
-  it('declares the forty-one routes and no others', () => {
+  it('declares the forty-two routes and no others', () => {
     expect(specRoutes(spec).sort()).toEqual(
       [
         APPLY_ROUTE,
@@ -632,7 +636,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
 
   // WRITTEN OUT HERE TOO: the document, the walk of the gate and the terms walk all read this list, so
   // a route added to it by mistake would leave every one of them at once.
-  it('lists the application and the relay’s thirteen as the public routes, and nothing else', () => {
+  it('lists the application and the relay’s fourteen as the public routes, and nothing else', () => {
     expect([...PUBLIC_ROUTES].sort()).toEqual([APPLY_ROUTE, ...RELAY].sort());
   });
 
@@ -723,7 +727,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
         ),
       })),
     );
-    expect(asked).toHaveLength(41);
+    expect(asked).toHaveLength(42);
     for (const { route, shared } of asked) {
       const wanted =
         route === APPLY_ROUTE ? [] : RELAY.includes(route) ? ASKING_FOR_THE_HEADER : SIGNED_IN;
@@ -941,6 +945,14 @@ describe('the document groups and names its operations', () => {
   it('files the sign-out under auth, as a literal and not by the same split', () => {
     expect(spec.paths['/auth/sign-out'].post.tags).toEqual(['auth']);
     expect(spec.paths['/auth/sign-out'].post.operationId).toBe('postAuthSignOut');
+  });
+
+  it('files the password change under auth, as a literal and not by the same split', () => {
+    const change = Object.entries(spec.paths).find(([path]) => path === '/auth/password/change');
+    expect([change?.[1].post.tags, change?.[1].post.operationId]).toEqual([
+      ['auth'],
+      'postAuthPasswordChange',
+    ]);
   });
 
   it('lists each tag once, described, in the order its operations first appear', () => {

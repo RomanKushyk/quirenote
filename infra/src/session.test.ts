@@ -21,6 +21,7 @@ import {
   endSessionsOf,
   openSession,
   readSession,
+  renewSession,
 } from './session';
 
 const HOUR = 3_600_000;
@@ -326,6 +327,185 @@ describe('ending a session', () => {
   });
 });
 
+// A password change renews the session: the same sign-in under a new id, so that an id seen before the
+// change opens nothing after it. The old row is its caller's to end, once the new one stands.
+describe('renewing a session', () => {
+  const at = (ms: number) => NOW + ms;
+  const ID = /^[A-Za-z0-9_-]{43}$/;
+
+  /** The new id of a renewal that stands, which every test below but the refused ones asks for. */
+  const renewed = async (id: string, token = ACCESS_TOKEN) => {
+    const next = await renewSession(cluster, id, token);
+    expect(next).toMatch(ID);
+    return next as string;
+  };
+  const rowOf = async (id: string) => (await rows()).find((row) => row.id_hash === hashOf(id));
+
+  it('answers a new 32-byte id as 43 base64url characters, a new one every time, and keeps the old row', async () => {
+    const id = await openSession(cluster, WHO, NOW);
+    const next: string[] = [];
+    for (let i = 0; i < 5; i += 1) next.push(await renewed(id));
+
+    for (const each of next) expect(Buffer.from(each, 'base64url')).toHaveLength(32);
+    expect(new Set([id, ...next]).size).toBe(6);
+    expect(await hashes()).toEqual([id, ...next].map(hashOf).sort());
+  });
+
+  it('copies the row under the hash of the new id, every column but the token as it was', async () => {
+    const id = await openSession(cluster, { ...WHO, google: true, emailVerified: false }, NOW);
+    await db.query('UPDATE "session" SET last_used_at = $1::timestamptz', [
+      new Date(at(HOUR)).toISOString(),
+    ]);
+    const [before] = await rows();
+
+    const next = await renewed(id);
+
+    expect(await rowOf(next)).toEqual({
+      ...before,
+      id_hash: hashOf(next),
+      access_token: expect.any(String),
+    });
+  });
+
+  it('seals the token again under a key the new id alone gives', async () => {
+    const id = await openSession(cluster, WHO, NOW);
+
+    const next = await renewed(id);
+    const stored = (await rowOf(next))?.access_token ?? '';
+
+    expect(unseal(accessKeyOf(next), stored)).toBe(ACCESS_TOKEN);
+    expect(unseal(accessKeyOf(id), stored)).toBeUndefined();
+  });
+
+  it('seals the token it is given, not another', async () => {
+    const id = await openSession(cluster, WHO, NOW);
+
+    const next = await renewed(id, 'another.access.token');
+
+    expect(await readSession(cluster, next, at(1_000))).toMatchObject({
+      accessToken: 'another.access.token',
+    });
+  });
+
+  it('holds neither the new id nor the token, or any part of either, in any column', async () => {
+    const id = await openSession(cluster, WHO, NOW);
+    const next = await renewed(id);
+    const row = (await rowOf(next)) as Row;
+
+    for (const [column, value] of Object.entries(row)) {
+      const text = value instanceof Date ? value.toISOString() : String(value);
+      const decoded = Buffer.from(text, 'base64url').toString('latin1');
+      for (const secret of [next, ACCESS_TOKEN, ...ACCESS_TOKEN.split('.')]) {
+        expect([column, text.includes(secret), decoded.includes(secret)]).toEqual([
+          column,
+          false,
+          false,
+        ]);
+      }
+    }
+  });
+
+  it('reads as the same account under the new id, and the old one reads as before until it is ended', async () => {
+    const id = await openSession(cluster, { ...WHO, google: true }, NOW);
+    const same = {
+      userId: ALICE,
+      email: ALICE_EMAIL,
+      username: 'alice-username',
+      google: true,
+      authenticatedAt: AUTH_TIME,
+      accessToken: ACCESS_TOKEN,
+    };
+
+    const next = await renewed(id);
+
+    expect(await readSession(cluster, next, at(1_000))).toEqual(same);
+    expect(await readSession(cluster, id, at(1_000))).toEqual(same);
+    await endSession(cluster, id);
+    expect(await readSession(cluster, next, at(1_000))).toEqual(same);
+  });
+
+  it('leaves the old row exactly as it was', async () => {
+    const id = await openSession(cluster, WHO, NOW);
+    const [before] = await rows();
+
+    await renewed(id);
+
+    expect(await rowOf(id)).toEqual(before);
+  });
+
+  // ONE CONNECTION CANNOT SHOW THE RACE: on the cluster a plain read conflicts with nothing, so a sign-out
+  // that ends the old row while it is copied would leave the copy standing.
+  it('locks the row it copies', async () => {
+    const id = await openSession(cluster, WHO, NOW);
+    const sent: string[] = [];
+    const listening: SqlClient = {
+      query: (text, values) => {
+        sent.push(text);
+        return cluster.query(text, values);
+      },
+    };
+
+    await renewSession(listening, id, ACCESS_TOKEN);
+
+    expect(sent).toEqual([expect.stringMatching(/WHERE id_hash = \$1\s+FOR UPDATE/)]);
+  });
+
+  // NO CLOCK IS GIVEN, so no limit can be given a new start: the day ends where it ended, and the last use
+  // is the old row's.
+  it('moves neither limit: the day ends where it did, and the idle limit counts from the old last use', async () => {
+    const id = await openSession(cluster, WHO, NOW);
+    await db.query('UPDATE "session" SET last_used_at = $1::timestamptz', [
+      new Date(at(23 * HOUR)).toISOString(),
+    ]);
+
+    const next = await renewed(id);
+
+    expect(await readSession(cluster, next, at(24 * HOUR - 1))).toBeDefined();
+    expect(await readSession(cluster, next, at(24 * HOUR))).toBeUndefined();
+    expect(await readSession(cluster, next, at(25 * HOUR - 1))).toBeUndefined();
+  });
+
+  it('writes nothing, and answers nothing, for a row that is gone or an id the table does not hold', async () => {
+    const id = await openSession(cluster, WHO, NOW);
+    const other = await openSession(cluster, { ...WHO, userId: BOB, email: BOB_EMAIL }, NOW);
+    await endSession(cluster, id);
+    const before = await rows();
+
+    expect(await renewSession(cluster, id, ACCESS_TOKEN)).toBeUndefined();
+    for (const unheld of [randomBytes(32).toString('base64url'), '', 'x']) {
+      expect([unheld, await renewSession(cluster, unheld, ACCESS_TOKEN)]).toEqual([
+        unheld,
+        undefined,
+      ]);
+    }
+
+    expect(await rows()).toEqual(before);
+    expect(await hashes()).toEqual([hashOf(other)]);
+  });
+
+  // A TOKEN THE ID'S KEY DID NOT OPEN IS NONE, as `readSession` reads it: the session is renewed all the
+  // same, and asks for a new sign-in wherever a token is wanted.
+  it('copies the row when the old one’s token could not be opened, and leaves the new one’s unopenable', async () => {
+    const id = await openSession(cluster, { ...WHO, google: true }, NOW);
+
+    const next = (await renewSession(cluster, id, undefined)) as string;
+    const stored = (await rowOf(next))?.access_token;
+
+    expect(next).toMatch(ID);
+
+    expect(typeof stored).toBe('string');
+    expect(unseal(accessKeyOf(next), stored as string)).toBeUndefined();
+    expect(await readSession(cluster, next, at(1_000))).toEqual({
+      userId: ALICE,
+      email: ALICE_EMAIL,
+      username: 'alice-username',
+      google: true,
+      authenticatedAt: AUTH_TIME,
+      accessToken: undefined,
+    });
+  });
+});
+
 // ASVS 5.0 7.4.2: every session of an account, which a disable, a decline and a deletion end. A
 // pending application's id is a placeholder and an unlinked Google profile has a `sub` of its own, so
 // the address finds what the id cannot.
@@ -487,6 +667,20 @@ describe('a write the cluster refuses', () => {
         expect(await hashes()).toEqual([hashOf(sibling)]);
         expect(writes()).toBe(2);
       });
+
+      it(`renews a session once after ${code}, ${lands ? 'which had landed' : 'which had not'}, and lands one row`, async () => {
+        const id = await openSession(cluster, WHO, NOW);
+        const { client, writes } = conflicting(code, { lands });
+
+        const next = await renewSession(client, id, ACCESS_TOKEN);
+
+        expect(next).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(await hashes()).toEqual([hashOf(id), hashOf(next as string)].sort());
+        expect(await readSession(cluster, next as string, NOW + 1_000)).toMatchObject({
+          accessToken: ACCESS_TOKEN,
+        });
+        expect(writes()).toBe(2);
+      });
     }
   }
 
@@ -497,6 +691,26 @@ describe('a write the cluster refuses', () => {
 
     expect(writes()).toBe(RETRY_DELAYS_MS.length + 1);
     expect(await hashes()).toEqual([]);
+  });
+
+  it('gives up renewing after the delays the other writes take, with nothing written', async () => {
+    const id = await openSession(cluster, WHO, NOW);
+    const { client, writes } = conflicting('40001', { times: Infinity });
+
+    await expect(renewSession(client, id, ACCESS_TOKEN)).rejects.toMatchObject({ code: '40001' });
+
+    expect(writes()).toBe(RETRY_DELAYS_MS.length + 1);
+    expect(await hashes()).toEqual([hashOf(id)]);
+  });
+
+  it('does not retry a renewal for any other code', async () => {
+    const id = await openSession(cluster, WHO, NOW);
+    const { client, writes } = conflicting('08006', { times: Infinity });
+
+    await expect(renewSession(client, id, ACCESS_TOKEN)).rejects.toMatchObject({ code: '08006' });
+
+    expect(writes()).toBe(1);
+    expect(await hashes()).toEqual([hashOf(id)]);
   });
 
   it('is not retried for any other code', async () => {

@@ -43,6 +43,19 @@ const INSERT = `INSERT INTO session (id_hash, user_id, email, username, email_ve
                 VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8, $9::timestamptz,
                         $9::timestamptz, $10::timestamptz)
                 ON CONFLICT (id_hash) DO NOTHING`;
+// `FOR UPDATE`, or a sign-out that ends the old row while it is copied would leave the copy standing: a
+// plain read conflicts with nothing. ON A CONFLICT THE ROW IS THIS RENEWAL'S OWN, landed by a try that
+// was refused, and is answered as it stands.
+const RENEW = `INSERT INTO session (id_hash, user_id, email, username, email_verified, google,
+                                    authenticated_at, access_token, created_at, last_used_at,
+                                    expires_at)
+               SELECT $2, user_id, email, username, email_verified, google, authenticated_at,
+                      COALESCE($3, access_token), created_at, last_used_at, expires_at
+                 FROM session
+                WHERE id_hash = $1
+                  FOR UPDATE
+               ON CONFLICT (id_hash) DO UPDATE SET email = EXCLUDED.email
+               RETURNING id_hash`;
 const END = `DELETE FROM session WHERE id_hash = $1`;
 // THE CONDITION AGAIN: of the calls a page load makes together, the first moves it and the rest
 // match nothing.
@@ -96,6 +109,20 @@ export async function openSession(client: SqlClient, who: SignIn, now: number): 
   ];
   await retrying(() => client.query(INSERT, row));
   return id;
+}
+
+/** The same sign-in under a new id, both limits where they were, or nothing when the session is over. The
+ *  old row is its caller's to end. A token that could not be opened is copied as it is, and the new id
+ *  does not open it either. */
+export async function renewSession(
+  client: SqlClient,
+  id: string,
+  accessToken: string | undefined,
+): Promise<string | undefined> {
+  const renewed = randomBytes(ID_BYTES).toString('base64url');
+  const sealed = accessToken === undefined ? null : seal(accessKeyOf(renewed), accessToken);
+  const { rows } = await retrying(() => client.query(RENEW, [hashOf(id), hashOf(renewed), sealed]));
+  return rows.length > 0 ? renewed : undefined;
 }
 
 /** The account of a live session and the token it holds, or nothing. It moves neither limit. A token

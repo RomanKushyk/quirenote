@@ -87,7 +87,8 @@
         "cognito-idp:ListUsers",
         "cognito-idp:AdminLinkProviderForUser",
         "cognito-idp:DescribeUserPoolClient",
-        "cognito-idp:AdminUserGlobalSignOut"
+        "cognito-idp:AdminUserGlobalSignOut",
+        "cognito-idp:AdminSetUserPassword"
       ],
       "Resource": "arn:aws:cognito-idp:eu-north-1:*:userpool/*",
       "Condition": {

@@ -23,6 +23,7 @@ import {
   PASSKEY_DELETE_ROUTE,
   PASSKEY_LIST_ROUTE,
   PASSKEY_START_ROUTE,
+  PASSWORD_CHANGE_ROUTE,
   PASSWORD_FORGOT_ROUTE,
   PASSWORD_RESET_ROUTE,
   RESPOND_ROUTE,
@@ -236,6 +237,17 @@ describe('the route is throttled below the stage it sits in', () => {
     expect(settings[ROUTE]).toEqual({ ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 });
   });
 
+  // THE PASSWORD CHANGE SPENDS COGNITO'S LOCKOUT AS THE RESET SPENDS ITS ATTEMPT LIMIT, so it is throttled
+  // as the reset is, in rate and in burst.
+  it('throttles the password change as the reset', () => {
+    const settings = props('PublicApi').RouteSettings as Record<string, Record<string, unknown>>;
+    expect(settings[PASSWORD_RESET_ROUTE]).toEqual({
+      ThrottlingRateLimit: 2,
+      ThrottlingBurstLimit: 5,
+    });
+    expect(settings[PASSWORD_CHANGE_ROUTE]).toEqual(settings[PASSWORD_RESET_ROUTE]);
+  });
+
   // A throttle key naming no real route configures nothing and fails nowhere, so it is derived.
   it('throttles the routes that exist and no others', () => {
     expect(Object.keys(props('PublicApi').RouteSettings as object).sort()).toEqual(
@@ -246,10 +258,10 @@ describe('the route is throttled below the stage it sits in', () => {
   });
 });
 
-describe('the relay: thirteen public POSTs, reading its two secrets', () => {
+describe('the relay: fourteen public POSTs, reading its two secrets', () => {
   const relay = ['Resources', 'AuthRelayFunction', 'Properties', 'Policies', 0, 'Statement'];
 
-  it('routes the five sign-in routes, sign-out everywhere, the two for a forgotten password, the four passkey calls and the session at the relay', () => {
+  it('routes the five sign-in routes, sign-out everywhere, the two for a forgotten password, the password change, the four passkey calls and the session at the relay', () => {
     const routes = declaredRoutes().filter((r) => r.fn === 'AuthRelayFunction');
     expect(routes.map((r) => r.key)).toEqual([
       START_ROUTE,
@@ -260,6 +272,7 @@ describe('the relay: thirteen public POSTs, reading its two secrets', () => {
       GOOGLE_COMPLETE_ROUTE,
       PASSWORD_FORGOT_ROUTE,
       PASSWORD_RESET_ROUTE,
+      PASSWORD_CHANGE_ROUTE,
       PASSKEY_LIST_ROUTE,
       PASSKEY_START_ROUTE,
       PASSKEY_COMPLETE_ROUTE,
@@ -296,13 +309,15 @@ describe('the relay: thirteen public POSTs, reading its two secrets', () => {
     }
   });
 
-  // TWO ACTIONS ON ONE POOL — the secret's read, pool-wide by the accepted cost of storing it nowhere,
-  // and the sign-out of every session, which a Google token's scope cannot authorize and a reset has no
-  // token for — and the one bot-check parameter; the passkey calls take the user's access token, which
-  // Cognito checks alone, and the two for a forgotten password the secret alone. The user
+  // THREE GRANTS ON ONE POOL — the secret's read, pool-wide by the accepted cost of storing it nowhere;
+  // the sign-out of every session, which a Google token's scope cannot authorize and a reset has no
+  // token for; and the account's password, read to tell an account that has one from one that has
+  // none and set where it has none, which no token of that account can do — and the one bot-check
+  // parameter; the passkey calls and a password changed with the current one take the user's access
+  // token, which Cognito checks alone, and the two for a forgotten password the secret alone. The user
   // cluster is where its sessions are, and the mail function is asked for the three notices the relay
   // is the only producer of.
-  it('may read the client secret and end a user’s sessions in this pool, read its bot-check secret, reach the user cluster, ask for a notice, and do nothing else', () => {
+  it('may read the client secret, end a user’s sessions, read a user and set a user’s password in this pool, read its bot-check secret, reach the user cluster, ask for a notice, and do nothing else', () => {
     const policies = props('AuthRelayFunction').Policies as {
       Statement: Record<string, unknown>[];
     }[];
@@ -312,6 +327,7 @@ describe('the relay: thirteen public POSTs, reading its two secrets', () => {
       'ssm:GetParameter',
       'kms:Decrypt',
       'cognito-idp:AdminUserGlobalSignOut',
+      ['cognito-idp:AdminGetUser', 'cognito-idp:AdminSetUserPassword'],
       'dsql:DbConnectAdmin',
       'lambda:InvokeFunction',
     ]);
@@ -324,6 +340,10 @@ describe('the relay: thirteen public POSTs, reading its two secrets', () => {
         { tag: '!GetAtt', value: 'UserPool.Arn' },
       ]);
     }
+    // ONE STATEMENT FOR BOTH, on this pool alone: the read is what lets the write be asked for.
+    expect(
+      grantAt(doc, relay, ['cognito-idp:AdminGetUser', 'cognito-idp:AdminSetUserPassword']),
+    ).toEqual({ tag: '!GetAtt', value: 'UserPool.Arn' });
     expect(grantAt(doc, relay, 'ssm:GetParameter')).toEqual({
       tag: '!Sub',
       value:
@@ -332,6 +352,30 @@ describe('the relay: thirteen public POSTs, reading its two secrets', () => {
     const decrypt = policies[0].Statement[2] as { Condition?: unknown };
     expect(JSON.stringify(decrypt.Condition)).toContain('kms:ViaService');
   });
+
+  // THE BOUNDARY CAPS EACH GRANT: where it admits the sign-out, under its environment's tag, it admits
+  // the password's two as well, or the first call is refused after a green deploy.
+  it.each(['dev', 'prod'])(
+    '%s: lets the boundary admit the relay’s two password actions where it admits the sign-out',
+    (env) => {
+      const boundary = JSON.parse(
+        readFileSync(
+          new URL(`../iam/quirenote-backend-boundary-${env}.json`, import.meta.url),
+          'utf8',
+        ),
+      ) as { Statement: { Effect?: string; Action?: string | string[]; Condition?: unknown }[] };
+      const actionsOf = (statement: { Action?: string | string[] }) =>
+        [statement.Action ?? []].flat().map((action) => action.toLowerCase());
+      const holding = boundary.Statement.filter(
+        (s) => s.Effect === 'Allow' && actionsOf(s).includes('cognito-idp:adminuserglobalsignout'),
+      );
+      expect(holding).toHaveLength(1);
+      expect(actionsOf(holding[0])).toEqual(
+        expect.arrayContaining(['cognito-idp:admingetuser', 'cognito-idp:adminsetuserpassword']),
+      );
+      expect(holding[0].Condition).toEqual({ StringEquals: { 'aws:ResourceTag/env': env } });
+    },
+  );
 
   // It asks for the notices and holds no SES grant: the mail function alone sends.
   it('may invoke the mail function and no other', () => {

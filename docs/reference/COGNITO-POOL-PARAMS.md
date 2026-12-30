@@ -563,6 +563,38 @@ Google sign-in's lacks, and `ChangePassword` took it:
 The token that made the change still answered `GetUser` after it, and the new password signed in.
 Whether the Google session outlives the change was not read.
 
+A fifth throwaway pool, of the third's settings and with dev's client flows, `ALLOW_USER_AUTH` and
+`ALLOW_USER_SRP_AUTH`, was asked the rest. It was deleted afterwards, and `DescribeUserPool` answered
+`ResourceNotFoundException`.
+
+**One call proves a password.** `InitiateAuth`, `USER_AUTH`, with `PREFERRED_CHALLENGE: PASSWORD` and
+`PASSWORD` beside the username and the secret's hash; those two flows are enough:
+
+| Account | `PASSWORD` | Answer |
+|---|---|---|
+| confirmed, by its username or its address | right | the three tokens, the access one's scope `aws.cognito.signin.user.admin` |
+| confirmed | wrong, past 256 characters, of one character, or with a space in front | `NotAuthorizedException`, "Incorrect username or password." |
+| confirmed, with a passkey | right, then wrong | as without one |
+| confirmed | the sixth try after five wrong ones, the right one too | `NotAuthorizedException`, "Password attempts exceeded" |
+| disabled | right | `NotAuthorizedException`, "User is disabled." |
+| in `FORCE_CHANGE_PASSWORD` | its temporary one | the challenge `NEW_PASSWORD_REQUIRED`, no tokens |
+
+**The lockout is the account's, whichever way the password is proved:** a start preferring `PASSWORD_SRP`
+met it too.
+
+**`ChangePassword` has a limit of its own.** Five wrong `PreviousPassword`s in a row answered as a wrong one
+does and the sixth `LimitExceededException`, "Attempt limit exceeded, please try after some time.", while a
+sign-in with the right password straight after still worked.
+
+**What each write says of a password it refuses:**
+
+| New password | `ChangePassword` | `AdminSetUserPassword` |
+|---|---|---|
+| too short; without upper case, a number or a symbol (the first call alone) | `InvalidPasswordException` | `InvalidPasswordException` |
+| past 256 characters, of one character, or with a space in front | `InvalidParameterException`, "… at 'proposedPassword' failed to satisfy constraint …" | the same, "… at 'password' …" |
+
+Every refusal here is a 400.
+
 ### A first password for an account linked to Google
 
 `AdminSetUserPassword` with `Permanent: true`, on a local account in `FORCE_CHANGE_PASSWORD` that Google is

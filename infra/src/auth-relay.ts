@@ -7,7 +7,10 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import {
   type ChallengeNameType,
   type CompleteWebAuthnRegistrationCommandInput,
+  AdminGetUserCommand,
+  AdminSetUserPasswordCommand,
   AdminUserGlobalSignOutCommand,
+  ChangePasswordCommand,
   CognitoIdentityProviderClient,
   CompleteWebAuthnRegistrationCommand,
   ConfirmForgotPasswordCommand,
@@ -65,6 +68,7 @@ import {
   endSessionsOf,
   openSession,
   readSession,
+  renewSession,
 } from './session';
 
 export const START_ROUTE = 'POST /auth/start';
@@ -81,6 +85,9 @@ export const GOOGLE_COMPLETE_ROUTE = 'POST /auth/google/complete';
  *  in (OWASP, *Forgot Password Cheat Sheet*). */
 export const PASSWORD_FORGOT_ROUTE = 'POST /auth/password/forgot';
 export const PASSWORD_RESET_ROUTE = 'POST /auth/password/reset';
+/** A PASSWORD CHANGED WHILE SIGNED IN, proved by the current one, or the first of an account that has
+ *  none, behind a fresh sign-in. */
+export const PASSWORD_CHANGE_ROUTE = 'POST /auth/password/change';
 /** THE ACCOUNT'S PASSKEYS, which take the access token: RFC 10017 §6.2.2.3 keeps a token wider than
  *  the frontend needs with the backend, and this one's scope authorizes `DeleteUser` as well. */
 export const PASSKEY_LIST_ROUTE = 'POST /auth/passkey/list';
@@ -272,6 +279,17 @@ export const PASSWORD_RESET_BODY = {
   required: true,
   content: { 'application/json': { schema: exactObject(RESET_KEYS) } },
 };
+/** `current` is left out by an account that has none, and whether it has is Cognito's word. */
+const CHANGE_KEYS = [...ACCOUNT_KEYS, 'password'] as const;
+const CHANGE_WITH_CURRENT_KEYS = [...CHANGE_KEYS, 'current'] as const;
+export const PASSWORD_CHANGE_BODY = {
+  required: true,
+  content: {
+    'application/json': {
+      schema: { ...exactObject(CHANGE_WITH_CURRENT_KEYS), required: [...CHANGE_KEYS] },
+    },
+  },
+};
 
 const SIGNED_IN = derived({
   statusCode: 200,
@@ -379,13 +397,25 @@ const ANOTHER_ACCOUNT = derived({
 /** RFC 6750 §3.1: a good token without the scope a call requires, which a Google sign-in's is. */
 const INSUFFICIENT_SCOPE = json(403, '{"error":"insufficient_scope"}');
 const INVALID_PASSWORD = json(400, '{"error":"invalid_password"}');
-/** The pool's history refusing the temporary password as the new one, which meets the rule. */
+/** The pool's history refusing the current password, or an invitation's temporary one, as the new one,
+ *  which meets the rule. */
 const REUSED_PASSWORD = json(400, '{"error":"reused_password"}');
 /** RFC 6585 §4, with no `Retry-After`: Cognito never says how long its lockout lasts. */
 const TOO_MANY = json(429, '{"error":"too_many_attempts"}');
 /** Whatever the address holds: RFC 9110 §15.3.3 calls a 202 "intentionally noncommittal". */
 const REQUESTED = json(202, '{"status":"requested"}');
 const PASSWORD_SET = json(200, '{"status":"password_set"}');
+/** The same with this browser's session under its new id. */
+const PASSWORD_SET_HERE = derived({
+  statusCode: 200,
+  name: 'password_set_here',
+  headers: ['set-cookie', 'cache-control'],
+  example: { status: 'password_set' },
+});
+/** A 400 AND NEVER A 401, which the app answers by sending the call again: a wrong password would count
+ *  twice toward Cognito's lockout. */
+const CURRENT_PASSWORD_INVALID = json(400, '{"error":"current_password_invalid"}');
+const CURRENT_PASSWORD_REQUIRED = json(400, '{"error":"current_password_required"}');
 /** A wrong code and an expired one alike: apart, they give an invited account away
  *  (`docs/reference/COGNITO-POOL-PARAMS.md`). */
 const INVALID_CODE = json(400, '{"error":"invalid_code"}');
@@ -434,6 +464,20 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
     INVALID_PASSWORD,
     REUSED_PASSWORD,
     TOO_MANY,
+    INVALID,
+    CSRF,
+    INTERNAL,
+  ],
+  [PASSWORD_CHANGE_ROUTE]: [
+    PASSWORD_SET_HERE,
+    PASSWORD_SET,
+    CURRENT_PASSWORD_INVALID,
+    CURRENT_PASSWORD_REQUIRED,
+    INVALID_PASSWORD,
+    REUSED_PASSWORD,
+    TOO_MANY,
+    NOT_AUTHORIZED,
+    INSUFFICIENT_USER_AUTHENTICATION,
     INVALID,
     CSRF,
     INTERNAL,
@@ -527,21 +571,42 @@ const RESET_REFUSED_AS = new Map<string, ApiResult>([
   ['TooManyFailedAttemptsException', TOO_MANY],
   ['InvalidParameterException', INVALID],
 ]);
-/** How long a reset waits for the account's sessions to end: the function lives five seconds and the
- *  cluster's connection has no timeout, so a hang would answer a changed password with a failure. */
+/** What a sign-in with the current password is refused for that says it is not the account's. */
+const NOT_THE_CURRENT = new Set([
+  'NotAuthorizedException',
+  'UserNotFoundException',
+  'PasswordResetRequiredException',
+]);
+/** What either write of a new password is refused for. */
+const CHANGE_REFUSED_AS = new Map<string, ApiResult>([
+  ['InvalidPasswordException', INVALID_PASSWORD],
+  ['PasswordHistoryPolicyViolationException', REUSED_PASSWORD],
+  ['LimitExceededException', TOO_MANY],
+]);
+/** The status of an account that was invited and never set a password: the one state in which it has none
+ *  of its own. */
+const NO_PASSWORD_YET = 'FORCE_CHANGE_PASSWORD';
+/** How long a reset or a change waits for the account's sessions to end: the function lives five seconds
+ *  and the cluster's connection has no timeout, so a hang would answer a changed password with a
+ *  failure. */
 export const ENDING_MS = 2500;
 /** What the function keeps of its own timeout to answer in. */
 const ANSWERING_MS = 300;
-/** SENT ONCE: a retry after a lost answer meets the spent code, and a password that was set would answer
- *  as a wrong code. A throttle is not retried either, and answers a 500. ON A CONNECTION OF ITS OWN: one
- *  kept while Lambda was frozen is dead, and no retry is left to hide it. */
+/** SENT ONCE: a retry after a lost answer meets the spent code or the changed password, and a password
+ *  that was set would answer as a wrong code or a wrong password. A throttle is not retried either, and
+ *  answers a 500. ON A CONNECTION OF ITS OWN: one kept while Lambda was frozen is dead, and no retry is
+ *  left to hide it. */
 export const CONFIRM_CONFIG = {
   maxAttempts: 1,
   requestHandler: { httpsAgent: { keepAlive: false } },
 };
 const CONFIRM_MS = 2000;
+/** What a change must have left before it is sent: half of it for Cognito, and the rest to end the sessions
+ *  and answer. The proof before it is not timed. */
+const CHANGING_MS = 1500;
 /** Cognito's own limits (`docs/reference/COGNITO-POOL-PARAMS.md`). Nothing past them is sent: a body big
- *  enough to break the call would end the sessions of any address a stranger names. */
+ *  enough to break the call would leave its outcome unknown, and end the sessions of the account it
+ *  names. */
 const CODE_CHARS = 2048;
 const PASSWORD_CHARS = 256;
 
@@ -653,6 +718,17 @@ export type IdentityClient = {
     input: { UserPoolId: string; Username: string },
     options?: { abortSignal: AbortSignal },
   ): Promise<unknown>;
+  /** `ChangePassword` takes the token of the sign-in that proved the current password, whatever this
+   *  session's own can do. The two under it are IAM's: only they reach an account with no password. */
+  changePassword(
+    input: { AccessToken: string; PreviousPassword: string; ProposedPassword: string },
+    options?: { abortSignal: AbortSignal },
+  ): Promise<unknown>;
+  adminGetUser(input: { UserPoolId: string; Username: string }): Promise<{ UserStatus?: string }>;
+  adminSetUserPassword(
+    input: { UserPoolId: string; Username: string; Password: string; Permanent: true },
+    options?: { abortSignal: AbortSignal },
+  ): Promise<unknown>;
   /** Whether Cognito still takes a token: `GetUser` for an API sign-in's, which carries the admin
    *  scope, and `/oauth2/userInfo` for a Google one's, which carries `openid`. */
   getUser(input: { AccessToken: string }): Promise<unknown>;
@@ -682,6 +758,24 @@ const resetRefusal = (err: unknown): ApiResult | undefined => {
     if (message.includes("at 'password'")) return INVALID_PASSWORD;
   }
   return RESET_REFUSED_AS.get(name);
+};
+
+/** What the app is told of a current password Cognito did not take, or nothing for a failure of ours. */
+const currentRefusal = (err: unknown): ApiResult | undefined => {
+  if (refusedSecret(err)) return undefined;
+  if ((err as { message?: unknown } | undefined)?.message === LOCKED_OUT) return TOO_MANY;
+  return NOT_THE_CURRENT.has(nameOf(err) ?? '') ? CURRENT_PASSWORD_INVALID : undefined;
+};
+
+/** What the app is told of a new password Cognito refused, or nothing for a failure of ours. The two
+ *  writes name the field apart. */
+const changeRefusal = (err: unknown): ApiResult | undefined => {
+  const name = nameOf(err) ?? '';
+  if (name === 'InvalidParameterException') {
+    const message = String((err as { message?: unknown }).message);
+    return /at '(?:proposedPassword|password)'/.test(message) ? INVALID_PASSWORD : undefined;
+  }
+  return CHANGE_REFUSED_AS.get(name);
 };
 
 /** Whether Cognito refused the call, as opposed to failing at it or not answering. A success whose body
@@ -782,6 +876,15 @@ const resetOf = (event: ApiEvent) => {
   const address = canonicalAddress(body?.address);
   if (body === undefined || address === undefined) return undefined;
   return { address, code: body.code, password: body.password };
+};
+
+const changeOf = (event: ApiEvent) => {
+  const body = parsed(event);
+  const given = typeof body === 'object' && body !== null && 'current' in body;
+  const asked = exactly(body, given ? CHANGE_WITH_CURRENT_KEYS : CHANGE_KEYS);
+  if (asked === undefined) return undefined;
+  const { sub, password } = asked;
+  return { sub, password, current: given ? asked.current : undefined };
 };
 
 /** Cognito's hash over the USERNAME the same call carries: "any user pool sign-in attribute". */
@@ -902,7 +1005,7 @@ const refusedBy = (route: string, err: unknown): ApiResult => {
   return INTERNAL;
 };
 
-/** A failure of ours on either password route. BY NAME ALONE: Cognito's validation messages quote the
+/** A failure of ours on a password route. BY NAME ALONE: Cognito's validation messages quote the
  *  value they refuse, which here is an address, a code or a password. */
 const passwordFault = (route: string, err: unknown): ApiResult => {
   const cause = nameOf((err as { cause?: unknown } | undefined)?.cause);
@@ -937,6 +1040,9 @@ const tokensOf = (answered: CodeTokens): Tokens => ({
 /** What the relay reads of its client: the secret, whether Google is among its providers, and the
  *  one callback Cognito sends Google's code to. */
 type Client = { secret: string; google: boolean; callback: string | undefined };
+
+/** The one call that sets a new password, once the request has earned it. */
+type PasswordWrite = (options: { abortSignal: AbortSignal }) => Promise<unknown>;
 
 /** One connection to the user cluster, where the sessions are. */
 type Store = SqlClient & {
@@ -1054,6 +1160,15 @@ export const createRelay = (
         .catch((err: unknown) => console.error('auth-relay: disconnect failed', nameOf(err)));
     }
   };
+
+  /** The same until `stopped`. A CLOSED CONNECTION SENDS NOTHING MORE, the statement it hangs on and the
+   *  next batch alike. */
+  const withStoreUntil = (stopped: AbortSignal, work: (store: Store) => Promise<void>) =>
+    withStore((store) => {
+      stopped.throwIfAborted();
+      stopped.addEventListener('abort', () => void store.end().catch(() => undefined));
+      return work(store);
+    });
 
   /** Ends the session this browser presents, or says it could not. */
   const endPresented = async (event: ApiEvent): Promise<boolean> => {
@@ -1336,12 +1451,7 @@ export const createRelay = (
         console.error('auth-relay: the sign-out after a password reset failed', nameOf(err));
       }
       try {
-        await withStore((store) => {
-          stopped.throwIfAborted();
-          // A CLOSED CONNECTION SENDS NOTHING MORE, the statement it hangs on and the next batch alike.
-          stopped.addEventListener('abort', () => void store.end().catch(() => undefined));
-          return endSessionsOf(store, undefined, address);
-        });
+        await withStoreUntil(stopped, (store) => endSessionsOf(store, undefined, address));
       } catch (err) {
         if (stopped.aborted) return;
         const [name, code] = [nameOf(err), codeOf(err)];
@@ -1397,6 +1507,167 @@ export const createRelay = (
     const id = cookieIn(event, SESSION_COOKIE);
     if (id === undefined) return undefined;
     return withStore((store) => readSession(store, id, now()));
+  };
+
+  /** THE CURRENT PASSWORD, PROVED BY A SIGN-IN WITH IT, whatever kind this session came from, and the write
+   *  made with that sign-in's own token: a Google one's cannot change a password. No tokens is no proof,
+   *  which is how an invitation's temporary password answers. */
+  const provedByCurrent = async (
+    ids: Ids,
+    username: string,
+    password: string,
+    current: string,
+  ): Promise<ApiResult | PasswordWrite> => {
+    let token: string | undefined;
+    try {
+      const answered = await withSecret(ids, 'NotAuthorizedException', (s) =>
+        idp.initiateAuth({
+          AuthFlow: 'USER_AUTH',
+          ClientId: ids.client,
+          AuthParameters: {
+            USERNAME: username,
+            PREFERRED_CHALLENGE: 'PASSWORD',
+            PASSWORD: current,
+            SECRET_HASH: hashOf(s, username, ids.client),
+          },
+        }),
+      );
+      token = answered.AuthenticationResult?.AccessToken;
+    } catch (err) {
+      return currentRefusal(err) ?? passwordFault(PASSWORD_CHANGE_ROUTE, err);
+    }
+    if (token === undefined) return CURRENT_PASSWORD_INVALID;
+    const input = { AccessToken: token, PreviousPassword: current, ProposedPassword: password };
+    return (options) => idp.changePassword(input, options);
+  };
+
+  /** THE FIRST PASSWORD, of an account Cognito says has none, whatever the page claims: a session alone must
+   *  not replace one. A new way in takes a fresh sign-in (*Auth model*), judged after that, since a newer
+   *  one would still need the current password. AND ONE COGNITO STILL TAKES: a row can outlive its sign-in,
+   *  and IAM asks for no token, so nothing else would stop it. */
+  const provedBySignIn = async (
+    ids: Ids,
+    held: { username: string; authenticatedAt: number; accessToken: string | undefined },
+    password: string,
+  ): Promise<ApiResult | PasswordWrite> => {
+    const { username, authenticatedAt, accessToken } = held;
+    try {
+      const user = await idp.adminGetUser({ UserPoolId: ids.pool, Username: username });
+      if (user.UserStatus !== NO_PASSWORD_YET) return CURRENT_PASSWORD_REQUIRED;
+    } catch (err) {
+      if (nameOf(err) === 'UserNotFoundException') return NOT_AUTHORIZED;
+      return passwordFault(PASSWORD_CHANGE_ROUTE, err);
+    }
+    if (accessToken === undefined || now() / 1000 - authenticatedAt >= REAUTHENTICATED_SECONDS) {
+      return INSUFFICIENT_USER_AUTHENTICATION;
+    }
+    try {
+      await stillLive(ids, accessToken);
+    } catch (err) {
+      if (NOT_LIVE.has(nameOf(err) ?? '')) return INSUFFICIENT_USER_AUTHENTICATION;
+      return passwordFault(PASSWORD_CHANGE_ROUTE, err);
+    }
+    return (options) =>
+      idp.adminSetUserPassword(
+        { UserPoolId: ids.pool, Username: username, Password: password, Permanent: true },
+        options,
+      );
+  };
+
+  /** EVERY OTHER SESSION OF THE ACCOUNT ENDS, and this browser's moves to the new id it answers when `renew`
+   *  asks for one. Whatever goes wrong with the move, this browser keeps the row it has. No failure is the
+   *  answer's: the password is what it is. */
+  const keepThisSession = async (
+    id: string,
+    held: { userId: string; email: string; accessToken: string | undefined },
+    renew: boolean,
+    ms: number,
+  ): Promise<string | undefined> => {
+    let renewed: string | undefined;
+    const failed = (what: string, err: unknown) =>
+      console.error(`auth-relay: ${what} after a password change failed`, nameOf(err), codeOf(err));
+    const moving = async (stopped: AbortSignal) => {
+      try {
+        await withStoreUntil(stopped, async (store) => {
+          if (renew) {
+            try {
+              renewed = await renewSession(store, id, held.accessToken);
+            } catch (err) {
+              if (stopped.aborted) throw err;
+              failed('renewing the session', err);
+            }
+          }
+          await endSessionsOf(store, held.userId, held.email, renewed ?? id);
+        });
+      } catch (err) {
+        if (!stopped.aborted) failed('ending the sessions', err);
+      }
+    };
+    await within(ms, moving).catch(() =>
+      console.error('auth-relay: ending the sessions after a password change took too long'),
+    );
+    return renewed;
+  };
+
+  const changePassword = async (event: ApiEvent, context?: Context): Promise<ApiResult> => {
+    const asked = changeOf(event);
+    if (asked === undefined) return INVALID;
+    const ids = idsOf();
+    if (ids === undefined) return INTERNAL;
+    const left = () => context?.getRemainingTimeInMillis() ?? Infinity;
+    const id = cookieIn(event, SESSION_COOKIE);
+    let held: Awaited<ReturnType<typeof presented>>;
+    try {
+      held = await presented(event);
+    } catch (err) {
+      console.error(
+        'auth-relay: reading the session to change a password failed',
+        nameOf(err),
+        codeOf(err),
+      );
+      return INTERNAL;
+    }
+    if (id === undefined || held?.userId !== asked.sub) return NOT_AUTHORIZED;
+    const { password, current } = asked;
+    if (password.length > PASSWORD_CHARS) return INVALID_PASSWORD;
+    if (current !== undefined && current.length > PASSWORD_CHARS) return CURRENT_PASSWORD_INVALID;
+    const write =
+      current === undefined
+        ? await provedBySignIn(ids, held, password)
+        : await provedByCurrent(ids, held.username, password, current);
+    if (typeof write !== 'function') return write;
+    if (left() < CHANGING_MS) {
+      return passwordFault(
+        PASSWORD_CHANGE_ROUTE,
+        named('TimeoutError', 'too little time to change it'),
+      );
+    }
+    let set = true;
+    try {
+      // HALF OF WHAT IS LEFT AT MOST, as a reset waits, so that the sessions can still be ended.
+      await within(Math.min(CONFIRM_MS, left() / 2), (abortSignal) => write({ abortSignal }));
+    } catch (err) {
+      const refused = changeRefusal(err);
+      if (refused) return refused;
+      // THE PASSWORD CHANGED SINCE THE SIGN-IN THAT PROVED IT. Only beside a current one: IAM refuses the
+      // relay itself under this name too.
+      if (current !== undefined && nameOf(err) === 'NotAuthorizedException') {
+        return CURRENT_PASSWORD_INVALID;
+      }
+      passwordFault(PASSWORD_CHANGE_ROUTE, err);
+      if (refusedByCognito(err)) return INTERNAL;
+      // NO ANSWER IS NO REFUSAL: the password may be set, so the other sessions end all the same.
+      set = false;
+    }
+    const ms = Math.min(ENDING_MS, left() - ANSWERING_MS);
+    const renewed = await keepThisSession(id, held, set, ms);
+    if (!set) return INTERNAL;
+    if (renewed === undefined) return PASSWORD_SET;
+    return respond(
+      PASSWORD_SET_HERE,
+      { 'set-cookie': [sessionOf(renewed)], 'cache-control': NO_STORE },
+      PASSWORD_SET.body,
+    );
   };
 
   /** A PASSKEY CALL, with the token the session's row holds, for the account the tab names: the cookie
@@ -1664,6 +1935,8 @@ export const createRelay = (
           return await forgotPassword(event);
         case PASSWORD_RESET_ROUTE:
           return await resetPassword(event, context);
+        case PASSWORD_CHANGE_ROUTE:
+          return await changePassword(event, context);
         case PASSKEY_LIST_ROUTE:
           return await listPasskeys(event);
         case PASSKEY_START_ROUTE:
@@ -1744,6 +2017,10 @@ const sdk: IdentityClient = {
   forgotPassword: (input) => cognito.send(new ForgotPasswordCommand(input)),
   confirmForgotPassword: (input, options) =>
     confirming.send(new ConfirmForgotPasswordCommand(input), options),
+  changePassword: (input, options) => confirming.send(new ChangePasswordCommand(input), options),
+  adminGetUser: (input) => cognito.send(new AdminGetUserCommand(input)),
+  adminSetUserPassword: (input, options) =>
+    confirming.send(new AdminSetUserPasswordCommand(input), options),
   redeemCode: redeemWith((url, init) => fetch(url, init)),
   listWebAuthnCredentials: (input) => cognito.send(new ListWebAuthnCredentialsCommand(input)),
   startWebAuthnRegistration: (input) => cognito.send(new StartWebAuthnRegistrationCommand(input)),
