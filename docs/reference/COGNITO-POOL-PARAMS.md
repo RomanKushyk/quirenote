@@ -187,11 +187,12 @@ active for your user pool", and that "the exception to the requirement for a pas
 user pool supports passwordless sign-in with email or SMS OTPs". The dev pool offers `WEB_AUTHN` and
 no OTP, and generated one. The readings are on #295.
 
-**`ForgotPassword` refuses an account in `FORCE_CHANGE_PASSWORD`.** On the same throwaway pool,
-through an app client with no secret and `PreventUserExistenceErrors: LEGACY`, it answered
-`NotAuthorizedException`, "User password cannot be reset in the current state.", and the account
-stayed in `FORCE_CHANGE_PASSWORD`. The pool was deleted afterwards, and `DescribeUserPool`
-answered `ResourceNotFoundException`.
+**`ForgotPassword` never resets an account in `FORCE_CHANGE_PASSWORD`, and says so only under
+`LEGACY`.** On the same throwaway pool, through an app client with no secret and
+`PreventUserExistenceErrors: LEGACY`, it answered `NotAuthorizedException`, "User password cannot be
+reset in the current state.", and the account stayed in `FORCE_CHANGE_PASSWORD`. That pool was deleted
+afterwards, and `DescribeUserPool` answered `ResourceNotFoundException`. Under `ENABLED`, which the real
+client sets, it answers that a code was sent and sends none (*A reset, a change and a resend*, below).
 
 **Alias resolution does not wait for confirmation, and `Enabled` is independent of `UserStatus`.**
 On a throwaway pool carrying the same `UsernameAttributes: ["email"]` and
@@ -461,6 +462,148 @@ wording has it, and a history of 1 refuses the temporary password while it is th
 the first sign-in.
 
 The pool was deleted afterwards, and `DescribeUserPool` answered `ResourceNotFoundException`.
+
+## A reset, a change and a resend, rehearsed on a third throwaway pool
+
+The pool copied what `DescribeUserPool` and `DescribeUserPoolClient` read off dev: `ESSENTIALS`,
+`UsernameAttributes: ["email"]`, `CaseSensitive: false`, admin-only creation, the default password rule
+with a history of 1, recovery by verified email, Cognito's own mail, and a client with a secret,
+`PreventUserExistenceErrors: ENABLED` and rotation. What differed on purpose: a temporary password valid
+1 day, no deletion protection, no trigger, no domain, and a Google provider with invented credentials,
+so that `AdminLinkProviderForUser` could link an account nobody signed in to. Accounts were made by
+`AdminCreateUser` with `SUPPRESS` and a `TemporaryPassword`, and sign-ins walked the app's own path, as
+in *Password history* above. What needs a real Google sign-in or the deployed trigger ran on the dev
+pool, with one throwaway user.
+
+### Asking for a code
+
+`ForgotPassword`, with `ClientId`, `Username` (the address) and `SecretHash`. Ten requests for each kind
+of address, two for each of five addresses, the kinds interleaved, timed from one PC in milliseconds:
+
+| Address | Answer to all ten | Mail | Min | Median | Max |
+|---|---|---|---|---|---|
+| a confirmed account | 200, `CodeDeliveryDetails` | the code | 210 | 250.5 | 282 |
+| no account | the same | — | 169 | 240 | 258 |
+| a disabled account | the same | none | 175 | 241.5 | 252 |
+| an account in `FORCE_CHANGE_PASSWORD` | the same | none | 197 | 227.5 | 253 |
+
+**The answer does not tell the four apart.** `CodeDeliveryDetails` names `EMAIL`, `email` and the
+submitted address masked, an invented one's too. The ranges overlap, and ten requests are too few to say
+that no difference in time exists. No account changed: the invited one kept its status and its temporary
+password still worked. The timed addresses were Amazon's mailbox simulator's, so the Mail column comes
+from further accounts at a real mailbox: three confirmed ones' codes arrived, and one invited and one
+disabled account, asked once each, got nothing.
+
+**Some addresses with no account are refused instead, and keep that answer.** Of 25 invented addresses,
+each asked twice, 22 answered as above both times. Three answered `InvalidParameterException`, "Cannot
+reset password for the user as there is no registered/verified email or phone_number", both times. AWS
+says the behaviour "alternates between" the two (*Managing user existence error responses*); here each
+address gave the same one twice running. None of the fifteen accounts answered so, so a relay that
+passes the exception on tells such an address from an account.
+
+**The sixth request for one address is refused, account or not:** `LimitExceededException`, "Attempt limit
+exceeded, please try after some time.", for an invited account and an invented address alike. AWS gives the
+limit as 5 to 20 an hour, by risk.
+
+### Setting the password with it
+
+`ConfirmForgotPassword`, with the same three, `ConfirmationCode` and `Password`:
+
+| Case | Answer |
+|---|---|
+| a wrong code: a confirmed account, a disabled one, an address with no account, each having asked | `CodeMismatchException`, "Invalid verification code provided, please try again." |
+| an invented code, none having been asked for: a confirmed account, an address with no account | `ExpiredCodeException`, "Invalid code provided, please request a code again." |
+| an invented code, an account in `FORCE_CHANGE_PASSWORD` that had asked | the same `ExpiredCodeException` |
+| the right code, used already | the same `ExpiredCodeException` |
+| over an hour after the request: the right code, then a wrong one | the same `ExpiredCodeException` |
+| the right code, a password too short | `InvalidPasswordException` |
+| the right code, the current password | `PasswordHistoryPolicyViolationException`, "Password has previously been used" |
+| the right code, a new password | 200 |
+| the sixth wrong code in a row, account or not | `LimitExceededException`, "Attempt limit exceeded, please try after some time." |
+
+**So the confirm step does tell an invited account apart:** for an hour after a code was asked for,
+a wrong one answers `ExpiredCodeException` for it and `CodeMismatchException` for the other three kinds. A relay
+that must not say so answers the two alike.
+
+A refused password does not use the code up: the last 200 came with the code the two refusals before it
+had carried. AWS lists the two calls under one hourly limit, yet once wrong codes had met it, a new
+`ForgotPassword` still answered 200, for the account and the invented address.
+
+**A reset ends no token.** An access token from before it still answered `GetUser` straight after and
+again about five minutes later, and the refresh token still answered `GetTokensFromRefreshToken`. So
+whatever must end at a reset, the app ends.
+
+**A reset does not clear a running lockout.** Two accounts each took twelve counted wrong passwords, and
+one was then reset, which the lockout did not stop. Its new password met "Password attempts exceeded",
+as the other's right password did. It signed in some 130 seconds on; the other, not tried again until
+then, signed in at its first try.
+
+### Changing a known password from a server
+
+A dev user signed in with Google, and seconds after its session row was read a script signed the same
+user in with its password. The access token carried the scope `aws.cognito.signin.user.admin`, which the
+Google sign-in's lacks, and `ChangePassword` took it:
+
+| `PreviousPassword` | `ProposedPassword` | Answer |
+|---|---|---|
+| wrong | new | `NotAuthorizedException`, "Incorrect username or password." |
+| right | the same one | `PasswordHistoryPolicyViolationException` |
+| right | new | 200 |
+
+The token that made the change still answered `GetUser` after it, and the new password signed in.
+Whether the Google session outlives the change was not read.
+
+### A first password for an account linked to Google
+
+`AdminSetUserPassword` with `Permanent: true`, on a local account in `FORCE_CHANGE_PASSWORD` that Google is
+linked to:
+
+| `Password` | Answer | Status after |
+|---|---|---|
+| its temporary password | `PasswordHistoryPolicyViolationException` | `FORCE_CHANGE_PASSWORD` |
+| a new one | 200 | `CONFIRMED` |
+| that one again | `PasswordHistoryPolicyViolationException` | |
+| one too short | `InvalidPasswordException` | |
+
+So the history binds the admin call too. The link stayed, and the password signed in. **Google still
+signs in:** on dev, with a real Google identity, the sign-in after the call reached the same user, with
+one identity and no `Google_…` profile. `AdminSetUserPassword`'s reference warns against a password on a
+federated profile, which this is not.
+
+**A linked account's Google sign-in carries the LOCAL username.** The ID token's `cognito:username`, as the
+relay stored it, was the user's UUID username, equal to its `sub`, on the sign-in that made the link and on
+the one after it. A `Google_…` username belongs to a profile that was never linked.
+
+### Sending an invitation again
+
+`AdminCreateUser` with `MessageAction: RESEND`:
+
+| Account | Answer |
+|---|---|
+| in `FORCE_CHANGE_PASSWORD`, linked to Google or not | 200, the status unchanged |
+| in `FORCE_CHANGE_PASSWORD`, not linked, disabled | 200, still disabled: the call does not look at `Enabled` |
+| `CONFIRMED` | `UnsupportedUserStateException`, "Resend not possible. … status is not FORCE_CHANGE_PASSWORD" |
+| none | `UserNotFoundException` |
+
+**The password before it stops working at once,** with "Incorrect username or password.", and a
+`TemporaryPassword` in the call becomes the new one. Without one the call still answers 200 and the
+earlier password stops working; what replaces it was not read. The link stayed.
+
+**It does not fire `PreSignUp`.** On dev the trigger's log holds a run for the user's creation and one for
+its first Google sign-in, and none for the `RESEND` between them.
+
+**It moves `UserLastModifiedDate`, and so do other calls,** so a moved date does not show that an
+invitation went out. Nor does an unmoved one show that nothing changed: `ChangePassword` leaves it.
+
+| Moves it | Leaves it |
+|---|---|
+| `RESEND`, `AdminLinkProviderForUser`, `AdminSetUserPassword`, `ConfirmForgotPassword` | `ForgotPassword`, `ChangePassword`, a Google sign-in once linked |
+
+### What waits for a temporary password to expire
+
+Two answers are not measured: what sign-in says to an expired temporary password, and at which step; and
+what `RESEND` does once it has expired. The shortest validity is one day, since `PasswordPolicyType`
+turns 0 into the default 7, and the pool is kept for that. The readings are #996's.
 
 ## Google and the managed-login session, measured on the dev pool
 
