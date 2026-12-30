@@ -385,6 +385,59 @@ describe('ending every session of an account', () => {
     expect(await hashes()).toEqual(kept.sort());
     expect(seen.peak).toBe(BATCH_ROWS);
   });
+
+  // A RESET KNOWS THE ADDRESS AND NOT THE USER: the account may be one the pool names by `sub`, and a
+  // profile left unlinked is under a `sub` of its own.
+  it('ends every session under the address with no user, whichever user each is under', async () => {
+    const { other } = await seeded();
+
+    await endSessionsOf(cluster, undefined, ALICE_EMAIL);
+
+    expect(await hashes()).toEqual([hashOf(other)]);
+  });
+
+  it('ends nothing for an address no session carries', async () => {
+    await seeded();
+    const before = await hashes();
+
+    await endSessionsOf(cluster, undefined, 'nobody@quirenote.com');
+
+    expect(await hashes()).toEqual(before);
+    expect(before).toHaveLength(4);
+  });
+
+  it('ends none when it is given neither a user nor an address', async () => {
+    await seeded();
+    const before = await hashes();
+
+    await endSessionsOf(cluster, undefined);
+    await endSessionsOf(cluster, undefined, undefined);
+    await endSessionsOf(cluster, undefined, undefined, 'an-id-no-row-holds');
+
+    expect(await hashes()).toEqual(before);
+    expect(before).toHaveLength(4);
+  });
+
+  it('keeps the session it is told to keep, with no user as with one', async () => {
+    const { other } = await seeded();
+    const kept = await openSession(cluster, { ...WHO, userId: u(4) }, NOW);
+
+    await endSessionsOf(cluster, undefined, ALICE_EMAIL, kept);
+
+    expect(await hashes()).toEqual([hashOf(kept), hashOf(other)].sort());
+  });
+
+  it('ends more than a batch under the address alone, a batch at a time', async () => {
+    await insertSessions(db, u(3), BATCH_ROWS * 2 + 100, { email: ALICE_EMAIL });
+    await insertSessions(db, u(4), BATCH_ROWS + 1, { expired: true, email: ALICE_EMAIL });
+    const kept = await insertSessions(db, BOB, 3, { email: BOB_EMAIL });
+    const { client, seen } = ceilingClient(db, BATCH_ROWS);
+
+    await endSessionsOf(client, undefined, ALICE_EMAIL);
+
+    expect(await hashes()).toEqual(kept.sort());
+    expect(seen.peak).toBe(BATCH_ROWS);
+  });
 });
 
 // DSQL REFUSES A CONFLICTING WRITE WITH `40001` OR `XX000`, and may have committed it all the same.

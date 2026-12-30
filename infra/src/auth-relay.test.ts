@@ -2,6 +2,13 @@
 // these tests pin is that no token reaches the browser, only the session's id in an HttpOnly cookie,
 // and what a request must carry to be answered at all.
 import { createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto';
+import { createServer, type RequestListener, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { inspect } from 'node:util';
+import {
+  CognitoIdentityProviderClient,
+  ConfirmForgotPasswordCommand,
+} from '@aws-sdk/client-cognito-identity-provider';
 import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +16,7 @@ import { u } from './__fixtures__/account-rows';
 import { ADDRESS, watchConsole } from './__fixtures__/console';
 import { userDb } from './__fixtures__/pglite';
 import {
+  ENDING_MS,
   GOOGLE_BEGIN_ROUTE,
   GOOGLE_COMPLETE_ROUTE,
   PASSKEY_COMPLETE_ROUTE,
@@ -16,6 +24,10 @@ import {
   PASSKEY_DELETE_ROUTE,
   PASSKEY_LIST_ROUTE,
   PASSKEY_START_ROUTE,
+  PASSWORD_FORGOT_BODY,
+  PASSWORD_FORGOT_ROUTE,
+  PASSWORD_RESET_BODY,
+  PASSWORD_RESET_ROUTE,
   RESPOND_ROUTE,
   RESPONSES,
   SESSION_ROUTE,
@@ -23,13 +35,24 @@ import {
   SIGN_OUT_ROUTE,
   START_BODY,
   START_ROUTE,
+  type Checks,
   type IdentityClient,
+  CONFIRM_CONFIG,
+  checksWith,
   createRelay,
   handler as rawHandler,
   redeemWith,
   userInfoWith,
 } from './auth-relay';
-import { BYPASS_HEADER, type Verify, type Verdict, withBypass } from './bot-check';
+import {
+  BYPASS_HEADER,
+  TOKEN as TOKEN_SCHEMA,
+  type BotCheckConfig,
+  type Check,
+  type Verify,
+  type Verdict,
+  withBypass,
+} from './bot-check';
 import type { ApiEvent, ApiResult } from './http';
 import type { MailEvent } from './mail';
 import type { SqlClient } from './migrate';
@@ -252,6 +275,14 @@ const cognito = (
       log('adminUserGlobalSignOut', input);
       return script.adminUserGlobalSignOut ? script.adminUserGlobalSignOut(input) : {};
     },
+    forgotPassword: async (input) => {
+      log('forgotPassword', input);
+      return script.forgotPassword ? script.forgotPassword(input) : {};
+    },
+    confirmForgotPassword: async (input) => {
+      log('confirmForgotPassword', input);
+      return script.confirmForgotPassword ? script.confirmForgotPassword(input) : {};
+    },
     getUser: async (input) => {
       if (settingUp) return {};
       log('getUser', input);
@@ -319,16 +350,20 @@ const recording: Notifier = {
 /** The mail events those invokes carry, as the mail function reads them. */
 const sent = () => invoked.map(({ Payload }) => JSON.parse(Payload) as MailEvent);
 
-/** One execution environment: a relay whose secret cache survives between the calls it answers. */
+/** One execution environment: a relay whose secret cache survives between the calls it answers. One
+ *  `Verify` checks both forms; a test of one form's own check gives `Checks`. */
 const environment = (
   idp: IdentityClient,
   now?: () => number,
-  verify: Verify = PASSES,
+  verify: Verify | Checks = PASSES,
   open: Open = withLiveSession(),
   notifier: Notifier = recording,
 ) => {
-  const relay = createRelay(idp, verify, open, notifier, now);
-  return async (event: ApiEvent): Promise<ApiResult> => seen(event, await relay(event));
+  const checks: Checks =
+    typeof verify === 'function' ? { signIn: verify, passwordReset: verify } : verify;
+  const relay = createRelay(idp, checks, open, notifier, now);
+  return async (event: ApiEvent, context?: { getRemainingTimeInMillis(): number }) =>
+    seen(event, await relay(event, context));
 };
 
 const handler = async (event: ApiEvent) => seen(event, await rawHandler(event));
@@ -3862,6 +3897,1604 @@ describe('a sign-in is kept only while Cognito still takes the token it was give
   });
 });
 
+// A FORGOTTEN PASSWORD: a code is asked for, then the password is set with it. Neither signs anybody
+// in, and the first answers alike whatever the address holds (OWASP Forgot Password Cheat Sheet).
+const RESET_CODE = '603917';
+const CHOSEN_PASSWORD = 'a-long-new-password-8341';
+
+describe('a forgotten password: a code is asked for, then the password is set with it', () => {
+  let db: PGlite;
+  let watched: ReturnType<typeof watchConsole>;
+  beforeEach(async () => {
+    watched = watchConsole();
+    db = await userDb();
+  });
+  afterEach(() => watched.restore());
+
+  const CALLER = '203.0.113.7';
+  const TOKEN = 'the-turnstile-token';
+  const BYPASS = 'the-dev-bypass-value-of-forty-characters';
+  const DISABLED_EMAIL = 'disabled@quirenote.com';
+  const INVITED_EMAIL = 'invited@quirenote.com';
+  /** What a typed address looks like before the pool is given it: Cognito keeps the case it was
+   *  signed up with, and a form leaves its spaces. */
+  const TYPED = '  Owner@Quirenote.COM ';
+  const UNLINKED = u(902);
+
+  const REQUESTED = [202, '{"status":"requested"}'];
+  const PASSWORD_SET = [200, '{"status":"password_set"}'];
+  const INVALID_CODE = [400, '{"error":"invalid_code"}'];
+  const REFUSED_PASSWORD = [400, '{"error":"invalid_password"}'];
+  const REUSED_PASSWORD = [400, '{"error":"reused_password"}'];
+  const TOO_MANY = [429, '{"error":"too_many_attempts"}'];
+  const INVALID_REQUEST = [400, '{"error":"invalid_request"}'];
+  const BOT_REFUSED = [403, '{"error":"bot_check_failed"}'];
+  const FAULT = [500, INTERNAL];
+
+  const forgot = (
+    over: Record<string, unknown> = {},
+    headers: Record<string, string | undefined> = {},
+  ) => post(PASSWORD_FORGOT_ROUTE, { address: EMAIL, botCheck: BOT_CHECK, ...over }, headers);
+  const reset = (over: Record<string, unknown> = {}) =>
+    post(PASSWORD_RESET_ROUTE, {
+      address: EMAIL,
+      code: RESET_CODE,
+      password: CHOSEN_PASSWORD,
+      ...over,
+    });
+  const fromCaller = (event: ApiEvent): ApiEvent => ({
+    ...event,
+    requestContext: { http: { sourceIp: CALLER } },
+  });
+  const notJson = (route: string): ApiEvent => ({
+    ...post(route),
+    body: '{',
+    isBase64Encoded: false,
+  });
+  const shown = (res: ApiResult) => [res.statusCode, res.body, res.cookies];
+  /** No cookie, whichever way an answer could set one. */
+  const cookieless = (res: ApiResult) => [
+    res.cookies,
+    Object.keys(res.headers).filter((name) => name.toLowerCase() === 'set-cookie'),
+  ];
+
+  // A REFUSAL IS PROVED AGAINST THE ROUTE'S OWN SUCCESS, or a route that did not exist would pass
+  // every one of them.
+  const answersAtAll = async (event: ApiEvent, status: number) =>
+    expect((await environment(cognito().idp, after(0))(event)).statusCode).toBe(status);
+
+  /** What one form's check was asked, in order: the token, the caller and the bypass header's value. */
+  type Asked = [string, string | undefined, string | undefined][];
+  const checking = (
+    verdict: (token: string) => Verdict = (token) => (token ? 'passed' : 'refused'),
+  ) => {
+    const asked: Asked = [];
+    const check: Check = async (token, remoteip, bypass) => {
+      asked.push([token, remoteip, bypass]);
+      return verdict(token);
+    };
+    return { check, asked };
+  };
+  /** A check for each form, the password reset's given and the sign-in's another. */
+  const forms = (passwordReset: Check, signIn: Check = checking().check): Checks => ({
+    signIn,
+    passwordReset,
+  });
+
+  /** An error whose message says what the request held, as a validation error of Cognito's can. */
+  const quoting = (name: string) =>
+    refusal(name, `${name}: ${EMAIL} ${RESET_CODE} ${CHOSEN_PASSWORD}`);
+
+  /** What the four levels were given, as a person reading the log would see it: an Error's name,
+   *  message, stack and cause among it. */
+  const heard = (): string[] =>
+    (['log', 'info', 'warn', 'error', 'debug'] as const).flatMap((level) =>
+      vi
+        .mocked(console[level])
+        .mock.calls.flatMap((call) =>
+          call.map((arg: unknown) =>
+            typeof arg === 'string' ? arg : inspect(arg, { depth: null, showHidden: true }),
+          ),
+        ),
+    );
+  /** Which of the three a line holds, in any case, and any line that reads as an address. */
+  const holds = () =>
+    heard().flatMap((line) => [
+      ...[EMAIL, RESET_CODE, CHOSEN_PASSWORD].filter((secret) =>
+        line.toLowerCase().includes(secret.toLowerCase()),
+      ),
+      ...(ADDRESS.test(line) ? [`an address in: ${line}`] : []),
+    ]);
+
+  // THE WATCH IS ONLY AS GOOD AS WHAT IT SEES: every level, and an error's message and stack.
+  describe('the watch over the log', () => {
+    for (const level of ['log', 'info', 'warn', 'error'] as const) {
+      it(`sees an error logged at ${level}, its message and its stack`, () => {
+        console[level]('a line', quoting('AnyException'));
+        expect(holds()).toEqual(expect.arrayContaining([EMAIL, RESET_CODE, CHOSEN_PASSWORD]));
+      });
+    }
+
+    it('sees a value quoted in a cause or in a field of an object', () => {
+      console.error(
+        'a line',
+        { detail: `Key (email)=(${EMAIL})` },
+        new Error('x', { cause: quoting('E') }),
+      );
+      expect(holds()).toEqual(expect.arrayContaining([EMAIL, RESET_CODE, CHOSEN_PASSWORD]));
+    });
+
+    it('sees nothing in a line that holds none', () => {
+      console.error('a line', new TypeError('fetch failed'));
+      expect(holds()).toEqual([]);
+    });
+  });
+
+  /** What an address is refused as, for it is no address the session rows can be found by. */
+  const NOT_ADDRESSES: [string, unknown][] = [
+    ['a UUID, which Cognito also takes as a username', ACCOUNT],
+    ['a federated username', GOOGLE_USERNAME],
+    ['text with no @', 'owner'],
+    ['two addresses', `${EMAIL},${OTHER_EMAIL}`],
+    ['an address past 254 characters', `${'a'.repeat(250)}@quirenote.com`],
+  ];
+
+  describe('asking for a code', () => {
+    const DELIVERED = {
+      CodeDeliveryDetails: {
+        Destination: 'o***@q***.com',
+        DeliveryMedium: 'EMAIL',
+        AttributeName: 'email',
+      },
+    };
+    const NO_CHANNEL =
+      'Cannot reset password for the user as there is no registered/verified email or phone_number';
+    const ATTEMPTS = 'Attempt limit exceeded, please try after some time.';
+    const DAILY = 'Exceeded daily email limit for the operation or the account.';
+
+    const delivering: Partial<IdentityClient> = { forgotPassword: async () => DELIVERED };
+    const throwing = (name: string, message = name): Partial<IdentityClient> => ({
+      forgotPassword: async () => {
+        throw refusal(name, message);
+      },
+    });
+    const answering = async (address: string, script: Partial<IdentityClient>) => {
+      const { idp, of } = cognito(script);
+      return { res: await environment(idp)(forgot({ address })), of };
+    };
+
+    it('has Cognito send a code to the address as the pool holds it, and answers that it was requested', async () => {
+      const { idp, of, calls } = cognito(delivering);
+      const res = await environment(idp)(forgot({ address: TYPED }));
+      expect(shown(res)).toEqual([...REQUESTED, undefined]);
+      expect(cookieless(res)).toEqual([undefined, []]);
+      expect(of('forgotPassword')).toEqual([
+        { ClientId: CLIENT, Username: EMAIL, SecretHash: hashOf(SECRET, EMAIL) },
+      ]);
+      // NOBODY IS SIGNED IN, and nothing but the secret and the code is asked of the pool.
+      expect(calls.map(({ op }) => op)).toEqual(['describeUserPoolClient', 'forgotPassword']);
+    });
+
+    // ONE ANSWER, whoever the address belongs to: the status, the headers and the body, whatever
+    // Cognito says of it (OWASP; ASVS 5.0 6.3.8).
+    const ADDRESSES: [string, string, Partial<IdentityClient>[]][] = [
+      ['an account', EMAIL, [delivering]],
+      [
+        'an address with no account',
+        OTHER_EMAIL,
+        [
+          delivering,
+          throwing('UserNotFoundException'),
+          throwing('InvalidParameterException', NO_CHANNEL),
+        ],
+      ],
+      ['a disabled account', DISABLED_EMAIL, [delivering]],
+      ['an invited account', INVITED_EMAIL, [delivering]],
+    ];
+    for (const [what, address, outcomes] of ADDRESSES) {
+      it(`answers ${what} as it answers an account, however Cognito answers it`, async () => {
+        const { res: account } = await answering(EMAIL, delivering);
+        expect([account.statusCode, account.body]).toEqual(REQUESTED);
+        for (const outcome of outcomes) {
+          const { res, of } = await answering(address, outcome);
+          expect(res).toEqual(account);
+          expect(of('forgotPassword').map((input) => input.Username)).toEqual([address]);
+        }
+      });
+    }
+
+    it('shows nothing of where the code went', async () => {
+      const { res } = await answering(EMAIL, delivering);
+      expect([res.statusCode, res.body]).toEqual(REQUESTED);
+      expect(JSON.stringify(res)).not.toMatch(/Destination|Delivery|o\*\*\*/);
+    });
+
+    // WHAT COGNITO REFUSES THAT DEPENDS ON THE ADDRESS answers as a code sent does.
+    const NEUTRAL: [string, string][] = [
+      ['UserNotFoundException', 'User does not exist.'],
+      ['InvalidParameterException', NO_CHANNEL],
+      ['NotAuthorizedException', 'User is disabled.'],
+      ['CodeDeliveryFailureException', 'Delivery of the code failed.'],
+      ['InvalidEmailRoleAccessPolicyException', 'The role may not send mail.'],
+      ['LimitExceededException', DAILY],
+      ['LimitExceededException', ''],
+    ];
+    for (const [name, message] of NEUTRAL) {
+      it(`answers ${name} (${message || 'no message'}) as it answers a code sent, header for header`, async () => {
+        const { res: sent } = await answering(EMAIL, delivering);
+        const { res } = await answering(EMAIL, throwing(name, message));
+        expect([res.statusCode, res.body]).toEqual(REQUESTED);
+        expect(res).toEqual(sent);
+      });
+    }
+
+    // THE ONES AN OPERATOR MUST SEE are logged, by name, while the answer stays the same.
+    for (const name of [
+      'CodeDeliveryFailureException',
+      'InvalidEmailRoleAccessPolicyException',
+      'LimitExceededException',
+    ]) {
+      it(`logs ${name} by its name`, async () => {
+        const { res } = await answering(EMAIL, throwing(name, DAILY));
+        expect(res.statusCode).toBe(202);
+        expect(heard().some((line) => line.includes(name))).toBe(true);
+      });
+    }
+
+    // THE ATTEMPT LIMIT'S OWN TEXT, which an address with no account meets too, is the one throttle
+    // that is told; the daily mail limit has the same name and is not.
+    it('answers the attempt limit with its own 429', async () => {
+      const { res } = await answering(EMAIL, throwing('LimitExceededException', ATTEMPTS));
+      expect(shown(res)).toEqual([...TOO_MANY, undefined]);
+    });
+
+    for (const [name, error] of [
+      ['InternalErrorException', refusal('InternalErrorException')],
+      ['TooManyRequestsException', refusal('TooManyRequestsException')],
+      ['a network error', new TypeError('fetch failed')],
+    ] as const) {
+      it(`answers ${name} with a 500`, async () => {
+        const { res } = await answering(EMAIL, {
+          forgotPassword: async () => {
+            throw error;
+          },
+        });
+        expect(shown(res)).toEqual([...FAULT, undefined]);
+        expect(heard().some((line) => line.includes(error.name))).toBe(true);
+      });
+    }
+
+    // A REQUEST FOR A CODE ENDS NOBODY'S SESSION: it is a stranger's to make.
+    it('ends no session, and opens no connection to the table', async () => {
+      const [a, b] = [await plant(db, ACCOUNT), await plant(db, OTHER_ACCOUNT, OTHER_EMAIL)];
+      const store = storing(db);
+      const { idp, of } = cognito(delivering);
+      const res = await environment(idp, after(0), PASSES, store.open)(forgot());
+      expect(res.statusCode).toBe(202);
+      expect(of('adminUserGlobalSignOut')).toEqual([]);
+      expect(await hashesOf(db)).toEqual(hashed(a, b));
+      expect(store.opened).toBe(0);
+    });
+
+    // THE BODY, THE CONFIGURATION AND THE CLIENT SECRET FIRST, as a start's, so no failure of ours
+    // spends a single-use token; THEN THE TOKEN, which is this form's own.
+    describe('the bot check, before Cognito is asked', () => {
+      it('checks the token with the caller and the bypass header, asks for the code without it', async () => {
+        const { idp, of } = cognito(delivering);
+        const passwordReset = checking(() => 'passed');
+        const signIn = checking(() => 'passed');
+        const res = await environment(
+          idp,
+          undefined,
+          forms(passwordReset.check, signIn.check),
+        )(fromCaller(forgot({ botCheck: TOKEN }, { [BYPASS_HEADER]: BYPASS })));
+        expect(res.statusCode).toBe(202);
+        expect(passwordReset.asked).toEqual([[TOKEN, CALLER, BYPASS]]);
+        expect(signIn.asked).toEqual([]);
+        expect(JSON.stringify(of('forgotPassword'))).not.toContain(TOKEN);
+      });
+
+      // THE SIGN-IN'S CHECK IS NOT THIS FORM'S, nor this one the sign-in's.
+      it('is asked of the password reset’s check alone, and a start asks the sign-in’s alone', async () => {
+        const passwordReset = checking(() => 'passed');
+        const signIn = checking(() => 'passed');
+        const relay = environment(
+          cognito(delivering).idp,
+          undefined,
+          forms(passwordReset.check, signIn.check),
+        );
+        await relay(fromCaller(forgot({ botCheck: TOKEN })));
+        expect([signIn.asked.length, passwordReset.asked.length]).toEqual([0, 1]);
+        await relay(
+          fromCaller(
+            post(START_ROUTE, {
+              USERNAME: EMAIL,
+              PREFERRED_CHALLENGE: 'WEB_AUTHN',
+              botCheck: TOKEN,
+            }),
+          ),
+        );
+        expect([signIn.asked.length, passwordReset.asked.length]).toEqual([1, 1]);
+      });
+
+      it('refuses a token the check refuses, asking for no code', async () => {
+        const { idp, of, calls } = cognito(delivering);
+        const { check } = checking(() => 'refused');
+        const res = await environment(idp, undefined, forms(check))(forgot({ botCheck: TOKEN }));
+        expect([res.statusCode, res.body]).toEqual(BOT_REFUSED);
+        expect(of('forgotPassword')).toEqual([]);
+        // THE SECRET IS READ BEFORE THE TOKEN, which is why an unreadable one spends none.
+        expect(calls.map(({ op }) => op)).toEqual(['describeUserPoolClient']);
+      });
+
+      it('refuses a token used before, as siteverify refuses a replay', async () => {
+        const { idp, of } = cognito(delivering);
+        const spent = new Set<string>();
+        const { check } = checking((token) => {
+          if (spent.has(token)) return 'refused';
+          spent.add(token);
+          return 'passed';
+        });
+        const relay = environment(idp, undefined, forms(check));
+        const first = await relay(forgot({ botCheck: TOKEN }));
+        const again = await relay(forgot({ botCheck: TOKEN }));
+        expect(first.statusCode).toBe(202);
+        expect([again.statusCode, again.body]).toEqual(BOT_REFUSED);
+        expect(of('forgotPassword')).toHaveLength(1);
+      });
+
+      it('admits nobody when the check cannot run', async () => {
+        const { idp, of } = cognito(delivering);
+        const { check } = checking(() => 'unavailable');
+        const res = await environment(idp, undefined, forms(check))(forgot({ botCheck: TOKEN }));
+        expect([res.statusCode, res.body]).toEqual(FAULT);
+        expect(of('forgotPassword')).toEqual([]);
+      });
+
+      // A MISSING TOKEN IS A REFUSED ONE, as a start's: the check reads it as empty.
+      it('hands the check an empty token for one that is missing, empty or not text', async () => {
+        for (const botCheck of [undefined, '', 7, null]) {
+          const { idp, of } = cognito(delivering);
+          const { check, asked } = checking();
+          const res = await environment(
+            idp,
+            undefined,
+            forms(check),
+          )(fromCaller(forgot({ botCheck })));
+          expect([res.statusCode, res.body]).toEqual(BOT_REFUSED);
+          expect(asked).toEqual([['', CALLER, undefined]]);
+          expect(of('forgotPassword')).toEqual([]);
+        }
+      });
+
+      // THE BODY FIRST: a 400 spends no token, and asks Cognito nothing, the secret included.
+      const MALFORMED: [string, unknown][] = [
+        ['no address', { botCheck: BOT_CHECK }],
+        ['an empty address', { address: '', botCheck: BOT_CHECK }],
+        ['an address that is not text', { address: 7, botCheck: BOT_CHECK }],
+        ['a key beside the two', { address: EMAIL, botCheck: BOT_CHECK, code: RESET_CODE }],
+        ['a password beside them', { address: EMAIL, botCheck: BOT_CHECK, password: 'p' }],
+        ['a list', [EMAIL]],
+        ['null', null],
+        ['an empty object', {}],
+        ...NOT_ADDRESSES.map(([what, address]): [string, unknown] => [
+          `${what} as the address`,
+          { address, botCheck: BOT_CHECK },
+        ]),
+      ];
+      for (const [what, body] of MALFORMED) {
+        it(`refuses ${what}, spending no token and asking Cognito nothing`, async () => {
+          await answersAtAll(forgot(), 202);
+          const { idp, calls } = cognito(delivering);
+          const { check, asked } = checking();
+          const res = await environment(
+            idp,
+            undefined,
+            forms(check),
+          )(post(PASSWORD_FORGOT_ROUTE, body));
+          expect([res.statusCode, res.body, res.cookies]).toEqual([...INVALID_REQUEST, undefined]);
+          expect(asked).toEqual([]);
+          expect(calls).toEqual([]);
+        });
+      }
+
+      it('refuses a body that is not JSON, spending no token and asking Cognito nothing', async () => {
+        await answersAtAll(forgot(), 202);
+        const { idp, calls } = cognito(delivering);
+        const { check, asked } = checking();
+        const res = await environment(idp, undefined, forms(check))(notJson(PASSWORD_FORGOT_ROUTE));
+        expect(shown(res)).toEqual([...INVALID_REQUEST, undefined]);
+        expect([asked, calls]).toEqual([[], []]);
+      });
+
+      it('spends no token when the function is missing its pool', async () => {
+        vi.stubEnv('USER_POOL_ID', '');
+        const { idp, calls } = cognito(delivering);
+        const { check, asked } = checking();
+        const res = await environment(idp, undefined, forms(check))(forgot({ botCheck: TOKEN }));
+        expect([res.statusCode, res.body]).toEqual(FAULT);
+        expect([asked, calls]).toEqual([[], []]);
+      });
+
+      it('spends no token when the client secret cannot be read', async () => {
+        const { idp, of } = cognito(delivering, [refusal('TooManyRequestsException')]);
+        const { check, asked } = checking();
+        const res = await environment(idp, undefined, forms(check))(forgot({ botCheck: TOKEN }));
+        expect([res.statusCode, res.body]).toEqual(FAULT);
+        expect(asked).toEqual([]);
+        expect(of('forgotPassword')).toEqual([]);
+      });
+
+      // THE DEV API'S TEST BYPASS (*Auth model*) covers this form as it covers a start.
+      describe('with a bypass this environment holds', () => {
+        const bypassing = () => {
+          const siteverify = checking(() => 'refused');
+          return { siteverify, check: withBypass(siteverify.check, async () => BYPASS) };
+        };
+
+        it('asks for the code when the header matches, without asking siteverify', async () => {
+          const { idp, of } = cognito(delivering);
+          const { siteverify, check } = bypassing();
+          const res = await environment(
+            idp,
+            undefined,
+            forms(check),
+          )(forgot({ botCheck: TOKEN }, { [BYPASS_HEADER]: BYPASS }));
+          expect(res.statusCode).toBe(202);
+          expect(siteverify.asked).toEqual([]);
+          expect(of('forgotPassword')).toHaveLength(1);
+        });
+
+        it('refuses a header that does not match, asking for no code', async () => {
+          const { idp, of } = cognito(delivering);
+          const { siteverify, check } = bypassing();
+          const res = await environment(
+            idp,
+            undefined,
+            forms(check),
+          )(forgot({ botCheck: TOKEN }, { [BYPASS_HEADER]: 'not-the-value' }));
+          expect([res.statusCode, res.body]).toEqual(BOT_REFUSED);
+          expect(siteverify.asked).toEqual([]);
+          expect(of('forgotPassword')).toEqual([]);
+        });
+
+        it('leaves a request without the header to siteverify', async () => {
+          const { idp, of } = cognito(delivering);
+          const { siteverify, check } = bypassing();
+          const res = await environment(idp, undefined, forms(check))(forgot({ botCheck: TOKEN }));
+          expect([res.statusCode, res.body]).toEqual(BOT_REFUSED);
+          expect(siteverify.asked).toEqual([[TOKEN, undefined, undefined]]);
+          expect(of('forgotPassword')).toEqual([]);
+        });
+      });
+    });
+
+    describe('the secret, as every call with it reads it', () => {
+      it('asks again once with a secret that changed since it was read', async () => {
+        const { idp, of } = cognito(
+          {
+            forgotPassword: async (input) => {
+              if (input.SecretHash !== hashOf(ROTATED_SECRET, EMAIL)) {
+                throw refusal('NotAuthorizedException', 'Unable to verify secret hash for client');
+              }
+              return DELIVERED;
+            },
+          },
+          [SECRET, ROTATED_SECRET],
+        );
+        const res = await environment(idp)(forgot());
+        expect(shown(res)).toEqual([...REQUESTED, undefined]);
+        expect(of('forgotPassword').map((input) => input.SecretHash)).toEqual([
+          hashOf(SECRET, EMAIL),
+          hashOf(ROTATED_SECRET, EMAIL),
+        ]);
+      });
+
+      // OUR SECRET, NOT THE ADDRESS: a 202 would say a code is on its way while none can be sent.
+      it('answers a secret Cognito still refuses with a logged 500', async () => {
+        const { res } = await answering(
+          EMAIL,
+          throwing('NotAuthorizedException', 'Unable to verify secret hash for client abc'),
+        );
+        expect(shown(res)).toEqual([...FAULT, undefined]);
+        expect(watched.lines()).toHaveLength(1);
+      });
+
+      it('does not ask again when the secret has not changed', async () => {
+        const { idp, of } = cognito(throwing('NotAuthorizedException'));
+        const res = await environment(idp)(forgot());
+        expect(shown(res)).toEqual([...REQUESTED, undefined]);
+        expect(of('forgotPassword')).toHaveLength(1);
+      });
+    });
+  });
+
+  describe('setting the password with the code', () => {
+    const answeringWith = async (
+      script: Partial<IdentityClient>,
+      over: Record<string, unknown> = {},
+    ) => {
+      const store = storing(db);
+      const { idp, of, calls } = cognito(script);
+      const res = await environment(idp, after(0), PASSES, store.open)(reset(over));
+      return { res, of, calls, store };
+    };
+    /** A refusal as the SDK throws one: Cognito answered, so it carries the answer's status. */
+    const refusingWith = (
+      name: string,
+      message = name,
+      httpStatusCode = 400,
+    ): Partial<IdentityClient> => ({
+      confirmForgotPassword: async () => {
+        throw Object.assign(refusal(name, message), { $metadata: { httpStatusCode } });
+      },
+    });
+
+    it('sets the password with the code, for the address as the pool holds it, and answers so', async () => {
+      const { res, of } = await answeringWith({}, { address: TYPED });
+      expect(shown(res)).toEqual([...PASSWORD_SET, undefined]);
+      expect(of('confirmForgotPassword')).toEqual([
+        {
+          ClientId: CLIENT,
+          Username: EMAIL,
+          SecretHash: hashOf(SECRET, EMAIL),
+          ConfirmationCode: RESET_CODE,
+          Password: CHOSEN_PASSWORD,
+        },
+      ]);
+    });
+
+    // OWASP: "Don't automatically log the user in": the password is set and nobody is signed in.
+    it('signs nobody in: no cookie, no session row, no token and no call that makes one', async () => {
+      const { res, calls } = await answeringWith({});
+      expect(shown(res)).toEqual([...PASSWORD_SET, undefined]);
+      expect(cookieless(res)).toEqual([undefined, []]);
+      expect(res.body).not.toMatch(TOKEN_KEY);
+      expect(calls.map(({ op }) => op)).toEqual([
+        'describeUserPoolClient',
+        'confirmForgotPassword',
+        'adminUserGlobalSignOut',
+      ]);
+      expect(await tableOf(db)).toEqual([]);
+    });
+
+    describe('every session of the account ends', () => {
+      // THE ADDRESS IS ALL THE RESET KNOWS: the account may be under a `sub` the pool names, a
+      // pending application's placeholder or an unlinked Google profile, and the address finds each.
+      it('ends every session under the address, whichever user it is under, and no other account’s', async () => {
+        await plant(db, ACCOUNT);
+        await plant(db, UNLINKED);
+        const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+        const { res } = await answeringWith({});
+        expect(res.statusCode).toBe(200);
+        expect(await hashesOf(db)).toEqual(hashed(c));
+      });
+
+      it('ends live and expired sessions of the address alike', async () => {
+        await plant(db, ACCOUNT);
+        await plant(db, ACCOUNT, EMAIL, T0 - 48 * HOUR);
+        const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+        const { res } = await answeringWith({});
+        expect(res.statusCode).toBe(200);
+        expect(await hashesOf(db)).toEqual(hashed(c));
+      });
+
+      it('ends the sessions under the address as the form folds it, not as it was typed', async () => {
+        await plant(db, ACCOUNT);
+        const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+        const { res } = await answeringWith({}, { address: TYPED });
+        expect(res.statusCode).toBe(200);
+        expect(await hashesOf(db)).toEqual(hashed(c));
+      });
+
+      // COGNITO FIRST, THEN THE ROWS: a sign-in racing the reset either has its row ended or finds
+      // its token dead.
+      it('asks Cognito to sign the account out by the address, with the rows still there, then ends them', async () => {
+        const [a, b] = [await plant(db, ACCOUNT), await plant(db, UNLINKED)];
+        let leftWhenAsked: string[] | undefined;
+        const { res, of, calls } = await answeringWith({
+          adminUserGlobalSignOut: async () => {
+            leftWhenAsked = await hashesOf(db);
+            return {};
+          },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(of('adminUserGlobalSignOut')).toEqual([{ UserPoolId: POOL, Username: EMAIL }]);
+        expect(calls.map(({ op }) => op)).toEqual([
+          'describeUserPoolClient',
+          'confirmForgotPassword',
+          'adminUserGlobalSignOut',
+        ]);
+        expect(leftWhenAsked).toEqual(hashed(a, b));
+        expect(await hashesOf(db)).toEqual([]);
+      });
+
+      it('signs the account out at Cognito by the address as the pool holds it, whatever was typed', async () => {
+        const { of } = await answeringWith({}, { address: TYPED });
+        expect(of('adminUserGlobalSignOut')).toEqual([{ UserPoolId: POOL, Username: EMAIL }]);
+      });
+
+      // A SIGN-IN WITH THE OLD PASSWORD whose row lands while Cognito is signing the account out: its
+      // tokens were issued before, and its row is in by the time the rows are ended.
+      it('ends the session a sign-in with the old password stores while Cognito signs the account out', async () => {
+        const signing = environment(cognito().idp, after(0), PASSES, storing(db).open);
+        let racing = '';
+        const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+        const { res } = await answeringWith({
+          adminUserGlobalSignOut: async () => {
+            racing = sessionIn(await signing(SIGN_IN));
+            return {};
+          },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(racing).not.toBe('');
+        expect(await hashesOf(db)).toEqual(hashed(c));
+        const asked = await environment(
+          cognito().idp,
+          after(0),
+          PASSES,
+          storing(db).open,
+        )(bySession(SESSION_ROUTE, racing));
+        expect([asked.statusCode, asked.cookies]).toEqual([401, undefined]);
+      });
+    });
+
+    // A REFUSED RESET ENDS NOTHING: a stranger who guesses a code wrong must not sign the owner out.
+    describe('a refused reset ends nothing', () => {
+      const REFUSALS: [string, (number | string)[]][] = [
+        ['CodeMismatchException', INVALID_CODE],
+        ['ExpiredCodeException', INVALID_CODE],
+        ['UserNotFoundException', INVALID_CODE],
+        ['NotAuthorizedException', INVALID_CODE],
+        ['UserNotConfirmedException', INVALID_CODE],
+        ['InvalidPasswordException', REFUSED_PASSWORD],
+        ['PasswordHistoryPolicyViolationException', REUSED_PASSWORD],
+        ['LimitExceededException', TOO_MANY],
+        ['TooManyFailedAttemptsException', TOO_MANY],
+        ['InvalidParameterException', INVALID_REQUEST],
+        ['TooManyRequestsException', FAULT],
+        ['ResourceNotFoundException', FAULT],
+      ];
+      for (const [name, expected] of REFUSALS) {
+        it(`answers ${name} with ${expected.join(' ')}, signing nobody out and ending no row`, async () => {
+          const [a, b] = [await plant(db, ACCOUNT), await plant(db, OTHER_ACCOUNT, OTHER_EMAIL)];
+          const { res, of, store } = await answeringWith(refusingWith(name));
+          expect(shown(res)).toEqual([...expected, undefined]);
+          expect(cookieless(res)).toEqual([undefined, []]);
+          expect(of('confirmForgotPassword')).toHaveLength(1);
+          expect(of('adminUserGlobalSignOut')).toEqual([]);
+          expect(await hashesOf(db)).toEqual(hashed(a, b));
+          expect(store.opened).toBe(0);
+        });
+      }
+
+      // OUR SECRET, NOT THE CODE: Cognito names both refusals alike, and the re-read that would find a
+      // changed secret waits five minutes after any other.
+      it('answers a client secret Cognito refuses with a logged 500, not as a wrong code', async () => {
+        const a = await plant(db, ACCOUNT);
+        const { res, store } = await answeringWith(
+          refusingWith('NotAuthorizedException', 'Unable to verify secret hash for client abc'),
+        );
+        expect(shown(res)).toEqual([...FAULT, undefined]);
+        expect(watched.lines()).toHaveLength(1);
+        expect(await hashesOf(db)).toEqual(hashed(a));
+        expect(store.opened).toBe(0);
+      });
+
+      it('answers an unreadable client secret with a 500, asking for nothing and ending nothing', async () => {
+        const a = await plant(db, ACCOUNT);
+        const store = storing(db);
+        const { idp, of } = cognito({}, [refusal('TooManyRequestsException')]);
+        const res = await environment(idp, after(0), PASSES, store.open)(reset());
+        expect(shown(res)).toEqual([...FAULT, undefined]);
+        expect([of('confirmForgotPassword'), of('adminUserGlobalSignOut')]).toEqual([[], []]);
+        expect(await hashesOf(db)).toEqual(hashed(a));
+        expect(store.opened).toBe(0);
+      });
+    });
+
+    // NO ANSWER IS NO REFUSAL: the password may be set, and whoever held a session would keep it.
+    describe('when nobody can say whether the password was set', () => {
+      const LOST: [string, () => Error][] = [
+        ['a connection that dropped', () => new TypeError('fetch failed')],
+        ['a wait that ran out', () => refusal('TimeoutError')],
+        [
+          'a fault of Cognito’s own',
+          () =>
+            Object.assign(refusal('InternalErrorException'), {
+              $metadata: { httpStatusCode: 500 },
+            }),
+        ],
+        // THE SDK PUTS THE STATUS ON THE ERROR when only the body was lost: the password is set.
+        [
+          'a success whose body was lost',
+          () => Object.assign(refusal('Error', 'aborted'), { $metadata: { httpStatusCode: 200 } }),
+        ],
+      ];
+      for (const [what, error] of LOST) {
+        it(`ends every session of the account and answers a 500: ${what}`, async () => {
+          await plant(db, ACCOUNT);
+          const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+          const { res, of } = await answeringWith({
+            confirmForgotPassword: async () => {
+              throw error();
+            },
+          });
+          expect(shown(res)).toEqual([...FAULT, undefined]);
+          expect(of('confirmForgotPassword')).toHaveLength(1);
+          expect(of('adminUserGlobalSignOut')).toHaveLength(1);
+          expect(await hashesOf(db)).toEqual(hashed(c));
+        });
+      }
+
+      // THE WHOLE CALL, a stalled body included, and out of the time the function has left, so that some
+      // of it is kept for the sessions.
+      for (const [what, left, waited] of [
+        ['two seconds at most', undefined, 2000],
+        ['half of what the function has left when that is less', 1500, 750],
+      ] as const) {
+        it(`stops waiting for Cognito and still ends the sessions: ${what}`, async () => {
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          try {
+            await plant(db, ACCOUNT);
+            const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+            const { idp, of } = cognito({
+              confirmForgotPassword: () => new Promise<never>(() => undefined),
+            });
+            const pending = environment(
+              idp,
+              after(0),
+              PASSES,
+              storing(db).open,
+            )(reset(), left === undefined ? undefined : { getRemainingTimeInMillis: () => left });
+            await vi.advanceTimersByTimeAsync(waited);
+            expect(shown(await pending)).toEqual([...FAULT, undefined]);
+            expect(of('adminUserGlobalSignOut')).toHaveLength(1);
+            expect(await hashesOf(db)).toEqual(hashed(c));
+          } finally {
+            vi.useRealTimers();
+          }
+        });
+      }
+
+      /** The client a reset is sent with, at a server of the test's own. */
+      const sending = async (
+        listener: RequestListener,
+        work: (send: () => Promise<unknown>, server: Server) => Promise<void>,
+      ) => {
+        const server = createServer(listener);
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        try {
+          const client = new CognitoIdentityProviderClient({
+            ...CONFIRM_CONFIG,
+            // The test's server speaks plain HTTP, which the SDK keeps an agent of its own for.
+            requestHandler: {
+              ...CONFIRM_CONFIG.requestHandler,
+              httpAgent: CONFIRM_CONFIG.requestHandler.httpsAgent,
+            },
+            region: 'eu-north-1',
+            endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+            credentials: { accessKeyId: 'a', secretAccessKey: 'b' },
+          });
+          await work(
+            () =>
+              client.send(
+                new ConfirmForgotPasswordCommand({
+                  ClientId: CLIENT,
+                  Username: EMAIL,
+                  ConfirmationCode: RESET_CODE,
+                  Password: CHOSEN_PASSWORD,
+                }),
+              ),
+            server,
+          );
+        } finally {
+          server.closeAllConnections();
+          server.close();
+        }
+      };
+
+      // THE SDK'S OWN RETRY would meet the spent code and answer a password that was set as a wrong code.
+      it('sends the code once, though the connection drops', async () => {
+        let asked = 0;
+        await sending(
+          (req) => {
+            asked += 1;
+            req.socket.destroy();
+          },
+          async (send) => {
+            await expect(send()).rejects.toThrow();
+            expect(asked).toBe(1);
+          },
+        );
+      });
+
+      // A CONNECTION KEPT WHILE LAMBDA IS FROZEN is dead by the next reset, which no retry would hide: it
+      // would fail as an unknown outcome and end the sessions of whoever it names.
+      it('opens a connection for each reset', async () => {
+        let connections = 0;
+        await sending(
+          (_req, res) => res.end('{}'),
+          async (send, server) => {
+            server.on('connection', () => {
+              connections += 1;
+            });
+            await send();
+            await send();
+            expect(connections).toBe(2);
+          },
+        );
+      });
+    });
+
+    // FOUR ANSWERS THE APP TELLS APART: the code, the password, the history and the attempts.
+    describe('the four refusals the app can tell apart', () => {
+      const refusedAs = async (name: string) => {
+        const { res } = await answeringWith(refusingWith(name));
+        return shown(res);
+      };
+
+      it('answers a wrong code, a refused password, a reused one and too many attempts each its own way', async () => {
+        const answers = [
+          await refusedAs('CodeMismatchException'),
+          await refusedAs('InvalidPasswordException'),
+          await refusedAs('PasswordHistoryPolicyViolationException'),
+          await refusedAs('TooManyFailedAttemptsException'),
+        ];
+        expect(answers).toEqual([
+          [...INVALID_CODE, undefined],
+          [...REFUSED_PASSWORD, undefined],
+          [...REUSED_PASSWORD, undefined],
+          [...TOO_MANY, undefined],
+        ]);
+        expect(new Set(answers.map((answer) => answer.join(' '))).size).toBe(4);
+      });
+
+      it('answers an expired code as a wrong one, and too many attempts alike however Cognito says it', async () => {
+        const wrong = await refusedAs('CodeMismatchException');
+        expect(wrong).toEqual([...INVALID_CODE, undefined]);
+        expect(await refusedAs('ExpiredCodeException')).toEqual(wrong);
+        const attempts = await refusedAs('TooManyFailedAttemptsException');
+        expect(attempts).toEqual([...TOO_MANY, undefined]);
+        expect(await refusedAs('LimitExceededException')).toEqual(attempts);
+      });
+
+      // COGNITO'S OWN RULE ON THE INPUT comes before the code and the policy, and names what it refused.
+      const constraint = (field: string, value = '') =>
+        `Value${value} at '${field}' failed to satisfy constraint: Member must satisfy a pattern`;
+      const SHAPES: [string, string, (number | string)[]][] = [
+        ['a code with a space', constraint('confirmationCode', " '603 917'"), INVALID_CODE],
+        ['a password it cannot take', constraint('password'), REFUSED_PASSWORD],
+        [
+          'both, the code first as Cognito checks it',
+          `${constraint('confirmationCode', " '603 917'")}; ${constraint('password')}`,
+          INVALID_CODE,
+        ],
+        ['anything else', constraint('username'), INVALID_REQUEST],
+      ];
+      for (const [what, message, expected] of SHAPES) {
+        it(`answers a request Cognito finds malformed by what it names: ${what}`, async () => {
+          const { res } = await answeringWith(refusingWith('InvalidParameterException', message));
+          expect(shown(res)).toEqual([...expected, undefined]);
+          expect(holds()).toEqual([]);
+        });
+      }
+
+      // PAST COGNITO'S OWN LIMITS NOTHING IS SENT: a body big enough to break the call would leave its
+      // outcome unknown, and end the sessions of any address a stranger names.
+      const LONG_CODE = '0'.repeat(2049);
+      const LONG_PASSWORD = `Aa1!${'x'.repeat(253)}`;
+      const OVERSIZED: [string, Record<string, unknown>, (number | string)[]][] = [
+        ['a code', { code: LONG_CODE }, INVALID_CODE],
+        ['a password', { password: LONG_PASSWORD }, REFUSED_PASSWORD],
+        ['both', { code: LONG_CODE, password: LONG_PASSWORD }, INVALID_CODE],
+      ];
+      for (const [what, over, expected] of OVERSIZED) {
+        it(`asks Cognito nothing past its own limits: ${what}`, async () => {
+          const { res, calls, store } = await answeringWith({}, over);
+          expect(shown(res)).toEqual([...expected, undefined]);
+          expect(calls).toEqual([]);
+          expect(store.opened).toBe(0);
+        });
+      }
+
+      it('asks Cognito at its limits', async () => {
+        const { res, of } = await answeringWith(
+          {},
+          { code: LONG_CODE.slice(1), password: LONG_PASSWORD.slice(0, 256) },
+        );
+        expect(shown(res)).toEqual([...PASSWORD_SET, undefined]);
+        expect(of('confirmForgotPassword')).toHaveLength(1);
+      });
+
+      // WRONG AND EXPIRED ARE ONE ANSWER for every kind of address, or the code's own answer tells an
+      // account from none (AWS, *Managing user existence error responses*).
+      const KINDS_OF_ADDRESS: [string, string, [string, string][]][] = [
+        [
+          'an account',
+          EMAIL,
+          [
+            ['CodeMismatchException', 'Invalid verification code provided, please try again.'],
+            ['ExpiredCodeException', 'Invalid code provided, please request a code again.'],
+          ],
+        ],
+        [
+          'an address with no account',
+          OTHER_EMAIL,
+          [
+            ['CodeMismatchException', 'Invalid verification code provided, please try again.'],
+            ['ExpiredCodeException', 'Invalid code provided, please request a code again.'],
+            ['UserNotFoundException', 'User does not exist.'],
+          ],
+        ],
+        [
+          'a disabled account',
+          DISABLED_EMAIL,
+          [
+            ['CodeMismatchException', 'Invalid verification code provided, please try again.'],
+            ['ExpiredCodeException', 'Invalid code provided, please request a code again.'],
+            ['NotAuthorizedException', 'User is disabled.'],
+          ],
+        ],
+        [
+          'an invited account',
+          INVITED_EMAIL,
+          [
+            ['ExpiredCodeException', 'Invalid code provided, please request a code again.'],
+            ['CodeMismatchException', 'Invalid verification code provided, please try again.'],
+            ['UserNotConfirmedException', 'User is not confirmed.'],
+          ],
+        ],
+      ];
+      for (const [what, address, says] of KINDS_OF_ADDRESS) {
+        it(`answers a wrong code and an expired one alike for ${what}`, async () => {
+          const wrongForAnAccount = await refusedAs('CodeMismatchException');
+          expect(wrongForAnAccount).toEqual([...INVALID_CODE, undefined]);
+          for (const [name, message] of says) {
+            const { res, of } = await answeringWith(refusingWith(name, message), { address });
+            expect([name, ...shown(res)]).toEqual([name, ...wrongForAnAccount]);
+            expect(of('confirmForgotPassword').map((input) => input.Username)).toEqual([address]);
+          }
+        });
+      }
+    });
+
+    describe('the body, which holds the address, the code and the password and nothing else', () => {
+      const MALFORMED: [string, unknown][] = [
+        ['no address', { code: RESET_CODE, password: CHOSEN_PASSWORD }],
+        ['no code', { address: EMAIL, password: CHOSEN_PASSWORD }],
+        ['no password', { address: EMAIL, code: RESET_CODE }],
+        ['an empty address', { address: '', code: RESET_CODE, password: CHOSEN_PASSWORD }],
+        ['an empty code', { address: EMAIL, code: '', password: CHOSEN_PASSWORD }],
+        ['an empty password', { address: EMAIL, code: RESET_CODE, password: '' }],
+        ['a code that is not text', { address: EMAIL, code: 603917, password: CHOSEN_PASSWORD }],
+        ['a password that is not text', { address: EMAIL, code: RESET_CODE, password: 7 }],
+        [
+          'an address that is not text',
+          { address: 7, code: RESET_CODE, password: CHOSEN_PASSWORD },
+        ],
+        [
+          'a token beside the three',
+          { address: EMAIL, code: RESET_CODE, password: CHOSEN_PASSWORD, botCheck: BOT_CHECK },
+        ],
+        [
+          'a key beside the three',
+          { address: EMAIL, code: RESET_CODE, password: CHOSEN_PASSWORD, username: EMAIL },
+        ],
+        ['a list', [EMAIL, RESET_CODE, CHOSEN_PASSWORD]],
+        ['null', null],
+        ['an empty object', {}],
+        ...NOT_ADDRESSES.map(([what, address]): [string, unknown] => [
+          `${what} as the address`,
+          { address, code: RESET_CODE, password: CHOSEN_PASSWORD },
+        ]),
+      ];
+      for (const [what, body] of MALFORMED) {
+        it(`refuses ${what}, asking Cognito nothing and ending nothing`, async () => {
+          await answersAtAll(reset(), 200);
+          const a = await plant(db, ACCOUNT);
+          const store = storing(db);
+          const { idp, calls } = cognito();
+          const res = await environment(
+            idp,
+            after(0),
+            PASSES,
+            store.open,
+          )(post(PASSWORD_RESET_ROUTE, body));
+          expect([res.statusCode, res.body, res.cookies]).toEqual([...INVALID_REQUEST, undefined]);
+          expect(calls).toEqual([]);
+          expect(await hashesOf(db)).toEqual(hashed(a));
+          expect(store.opened).toBe(0);
+        });
+      }
+
+      it('refuses a body that is not JSON, asking Cognito nothing', async () => {
+        await answersAtAll(reset(), 200);
+        const { idp, calls } = cognito();
+        const res = await environment(idp)(notJson(PASSWORD_RESET_ROUTE));
+        expect(shown(res)).toEqual([...INVALID_REQUEST, undefined]);
+        expect(calls).toEqual([]);
+      });
+
+      it('asks nobody’s bot check, which a code and a password come after', async () => {
+        const { check, asked } = checking();
+        const res = await environment(cognito().idp, after(0), forms(check, check))(reset());
+        expect(res.statusCode).toBe(200);
+        expect(asked).toEqual([]);
+      });
+    });
+
+    describe('the secret, as every call with it reads it', () => {
+      it('asks again once with a secret that changed since it was read', async () => {
+        const { idp, of } = cognito(
+          {
+            confirmForgotPassword: async (input) => {
+              if (input.SecretHash !== hashOf(ROTATED_SECRET, EMAIL)) {
+                throw refusal('NotAuthorizedException', 'Unable to verify secret hash for client');
+              }
+              return {};
+            },
+          },
+          [SECRET, ROTATED_SECRET],
+        );
+        const res = await environment(idp, after(0), PASSES, storing(db).open)(reset());
+        expect(shown(res)).toEqual([...PASSWORD_SET, undefined]);
+        expect(of('confirmForgotPassword').map((input) => input.SecretHash)).toEqual([
+          hashOf(SECRET, EMAIL),
+          hashOf(ROTATED_SECRET, EMAIL),
+        ]);
+      });
+
+      // A WRONG CODE IS NEVER SUBMITTED TWICE: Cognito counts each toward its attempt limit.
+      it('does not ask again when the secret has not changed', async () => {
+        const { res, of } = await answeringWith(refusingWith('NotAuthorizedException'));
+        expect(shown(res)).toEqual([...INVALID_CODE, undefined]);
+        expect(of('confirmForgotPassword')).toHaveLength(1);
+      });
+    });
+
+    // THE PASSWORD IS SET WHATEVER BECOMES OF THE SESSIONS, and the answer says so: a changed
+    // password with a failed answer would have the person set it again with a code already spent.
+    describe('when the sessions cannot be ended once the password is set', () => {
+      const setAnyway = (res: ApiResult) =>
+        expect(shown(res)).toEqual([...PASSWORD_SET, undefined]);
+
+      it('answers that the password changed, and still ends the rows, when Cognito cannot sign the account out', async () => {
+        await plant(db, ACCOUNT);
+        const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+        const { res, of } = await answeringWith({
+          adminUserGlobalSignOut: async () => {
+            throw quoting('TooManyRequestsException');
+          },
+        });
+        setAnyway(res);
+        expect(of('adminUserGlobalSignOut')).toHaveLength(1);
+        expect(await hashesOf(db)).toEqual(hashed(c));
+        expect(heard().some((line) => line.includes('TooManyRequestsException'))).toBe(true);
+        expect(holds()).toEqual([]);
+      });
+
+      const FAILURES: [string, (store: Store) => void][] = [
+        [
+          'the cluster is down',
+          (store) => {
+            store.down = true;
+          },
+        ],
+        [
+          'the rows cannot be deleted',
+          (store) => {
+            store.refuse = { match: /\bDELETE\b/i, code: '08006' };
+          },
+        ],
+      ];
+      for (const [what, fail] of FAILURES) {
+        it(`answers that the password changed, having asked Cognito to sign the account out, when ${what}`, async () => {
+          const a = await plant(db, ACCOUNT);
+          const store = storing(db);
+          fail(store);
+          const { idp, of } = cognito();
+          const res = await environment(idp, after(0), PASSES, store.open)(reset());
+          setAnyway(res);
+          expect(of('adminUserGlobalSignOut')).toHaveLength(1);
+          expect(watched.lines()).not.toEqual([]);
+          expect(holds()).toEqual([]);
+          store.refuse = undefined;
+          store.down = false;
+          expect(await hashesOf(db)).toEqual(hashed(a));
+        });
+      }
+
+      it('answers that the password changed when neither Cognito nor the cluster can end them', async () => {
+        const store = storing(db);
+        store.down = true;
+        const { idp } = cognito({
+          adminUserGlobalSignOut: async () => {
+            throw quoting('InternalErrorException');
+          },
+        });
+        const res = await environment(idp, after(0), PASSES, store.open)(reset());
+        setAnyway(res);
+        expect(watched.lines()).not.toEqual([]);
+        expect(holds()).toEqual([]);
+      });
+
+      it('answers that the password changed when the connection cannot be closed', async () => {
+        const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+        await plant(db, ACCOUNT);
+        const open: Open = async () => ({
+          ...(await storing(db).open()),
+          end: async () => {
+            throw quoting('ConnectionError');
+          },
+        });
+        const res = await environment(cognito().idp, after(0), PASSES, open)(reset());
+        setAnyway(res);
+        expect(await hashesOf(db)).toEqual(hashed(c));
+        expect(holds()).toEqual([]);
+      });
+    });
+
+    // THE CLUSTER'S CONNECTION HAS NO TIMEOUT of its own, so one that never answers would turn a changed
+    // password into the gateway's failure once the function itself times out.
+    describe('the limit on ending the sessions', () => {
+      afterEach(() => vi.useRealTimers());
+
+      it('is two and a half seconds', () => {
+        expect(ENDING_MS).toBe(2500);
+      });
+
+      it('answers that the password changed, and logs one line, when the cluster never answers', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const { idp, of } = cognito();
+        const hanging: Open = () => new Promise<never>(() => undefined);
+        let answered: ApiResult | undefined;
+        const pending = environment(
+          idp,
+          after(0),
+          PASSES,
+          hanging,
+        )(reset()).then((res) => {
+          answered = res;
+        });
+        await vi.advanceTimersByTimeAsync(ENDING_MS - 1);
+        expect(answered).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1);
+        await pending;
+        expect(answered && shown(answered)).toEqual([...PASSWORD_SET, undefined]);
+        expect(of('adminUserGlobalSignOut')).toHaveLength(1);
+        expect(watched.lines()).toHaveLength(1);
+        expect(holds()).toEqual([]);
+      });
+
+      it('answers that the password changed, and logs one line, when Cognito’s sign-out never answers', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const { idp } = cognito({
+          adminUserGlobalSignOut: () => new Promise<never>(() => undefined),
+        });
+        await plant(db, ACCOUNT);
+        const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+        const pending = environment(idp, after(0), PASSES, storing(db).open)(reset());
+        await vi.advanceTimersByTimeAsync(ENDING_MS / 2);
+        expect(shown(await pending)).toEqual([...PASSWORD_SET, undefined]);
+        expect(await hashesOf(db)).toEqual(hashed(c));
+        expect(watched.lines()).toHaveLength(1);
+        expect(holds()).toEqual([]);
+      });
+
+      // LAMBDA FREEZES WHAT IS LEFT and runs it on the next request: by then the row may be of a sign-in
+      // with the new password.
+      it('ends no row once it has answered, though the cluster comes back', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        let connected = () => {};
+        const store = storing(db);
+        const slow: Open = async () => {
+          await new Promise<void>((resolve) => {
+            connected = resolve;
+          });
+          return store.open();
+        };
+        const pending = environment(cognito().idp, after(0), PASSES, slow)(reset());
+        await vi.advanceTimersByTimeAsync(ENDING_MS);
+        expect(shown(await pending)).toEqual([...PASSWORD_SET, undefined]);
+        const newer = await plant(db, ACCOUNT);
+        connected();
+        await vi.waitFor(() => expect(store.ended).toBe(1));
+        expect(await hashesOf(db)).toEqual(hashed(newer));
+        expect(watched.lines()).toHaveLength(1);
+      });
+
+      it('closes the connection a statement hangs on, so that the statement is not sent later', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const store = storing(db);
+        const stuck: Open = async () => ({
+          ...(await store.open()),
+          query: () => new Promise<never>(() => undefined),
+        });
+        const pending = environment(cognito().idp, after(0), PASSES, stuck)(reset());
+        await vi.advanceTimersByTimeAsync(ENDING_MS);
+        expect(shown(await pending)).toEqual([...PASSWORD_SET, undefined]);
+        expect(store.ended).toBe(1);
+        expect(watched.lines()).toHaveLength(1);
+      });
+
+      // THE FUNCTION'S OWN TIMEOUT counts from the request, a cold start's reads among it.
+      it('answers before the function runs out of time, however little is left', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const hanging: Open = () => new Promise<never>(() => undefined);
+        const pending = environment(
+          cognito().idp,
+          after(0),
+          PASSES,
+          hanging,
+        )(reset(), { getRemainingTimeInMillis: () => 1500 });
+        let answered = false;
+        void pending.then(() => {
+          answered = true;
+        });
+        await vi.advanceTimersByTimeAsync(1400);
+        expect(answered).toBe(true);
+        expect(shown(await pending)).toEqual([...PASSWORD_SET, undefined]);
+      });
+
+      it('ends the rows and answers when the cluster answers within the limit', async () => {
+        const c = await plant(db, OTHER_ACCOUNT, OTHER_EMAIL);
+        await plant(db, ACCOUNT);
+        const res = await environment(cognito().idp, after(0), PASSES, storing(db).open)(reset());
+        expect(res.statusCode).toBe(200);
+        expect(await hashesOf(db)).toEqual(hashed(c));
+      });
+    });
+  });
+
+  // EACH FORM'S CHECK IS SOLVED FOR ITS OWN ACTION: a pass for the sign-in is no pass for a reset
+  // (Turnstile: "Validate the action and hostname when specified").
+  describe('each form’s bot check is the pass solved for its own action', () => {
+    const HOST = 'dev.quirenote.com';
+    const IP = '198.51.100.7';
+    const solved = (action: string) =>
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ success: true, action, hostname: HOST, 'error-codes': [] }),
+          ),
+      );
+    const config = (): BotCheckConfig => ({
+      secret: async () => 'the-siteverify-secret',
+      forget: () => undefined,
+      hostnames: [HOST],
+    });
+
+    it('admits a pass solved for the sign-in there, and refuses it for a password reset', async () => {
+      const fetch = solved('sign-in');
+      const checks = checksWith(fetch, config, undefined);
+      expect(await checks.signIn(TOKEN, IP)).toBe('passed');
+      expect(await checks.passwordReset(TOKEN, IP)).toBe('refused');
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('admits a pass solved for a password reset there, and refuses it for the sign-in', async () => {
+      const fetch = solved('password-reset');
+      const checks = checksWith(fetch, config, undefined);
+      expect(await checks.passwordReset(TOKEN, IP)).toBe('passed');
+      expect(await checks.signIn(TOKEN, IP)).toBe('refused');
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses a pass solved for another action at both', async () => {
+      const checks = checksWith(solved('apply'), config, undefined);
+      expect([await checks.signIn(TOKEN, IP), await checks.passwordReset(TOKEN, IP)]).toEqual([
+        'refused',
+        'refused',
+      ]);
+    });
+
+    // THE DEV BYPASS covers both forms, so a reset can be walked on dev as a sign-in is.
+    it('admits the dev bypass at both forms, without asking siteverify', async () => {
+      const fetch = solved('apply');
+      const checks = checksWith(fetch, config, async () => BYPASS);
+      expect(await checks.signIn(TOKEN, IP, BYPASS)).toBe('passed');
+      expect(await checks.passwordReset(TOKEN, IP, BYPASS)).toBe('passed');
+      expect(await checks.passwordReset(TOKEN, IP, 'not-the-value')).toBe('refused');
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('leaves a request without the bypass header to siteverify, bypass or none', async () => {
+      const fetch = solved('password-reset');
+      const checks = checksWith(fetch, config, async () => BYPASS);
+      expect(await checks.passwordReset(TOKEN, IP)).toBe('passed');
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // THE BODIES THE DOCUMENT PUBLISHES are the rules the handler checks, as the other bodies are.
+  describe('the published bodies', () => {
+    const schemaOf = (body: typeof PASSWORD_FORGOT_BODY) => {
+      const { required, ...rest } = body.content['application/json'].schema;
+      return { ...rest, required: [...required].sort() };
+    };
+    const TEXT = { type: 'string', minLength: 1 };
+
+    it('name the address and the token for a code, and nothing else', () => {
+      expect(PASSWORD_FORGOT_BODY.required).toBe(true);
+      expect(schemaOf(PASSWORD_FORGOT_BODY)).toEqual({
+        type: 'object',
+        additionalProperties: false,
+        required: ['address', 'botCheck'],
+        properties: { address: TEXT, botCheck: TOKEN_SCHEMA },
+      });
+    });
+
+    it('name the address, the code and the password for a reset, and nothing else', () => {
+      expect(PASSWORD_RESET_BODY.required).toBe(true);
+      expect(schemaOf(PASSWORD_RESET_BODY)).toEqual({
+        type: 'object',
+        additionalProperties: false,
+        required: ['address', 'code', 'password'],
+        properties: { address: TEXT, code: TEXT, password: TEXT },
+      });
+    });
+  });
+
+  // EVERY LOG LINE ON THESE TWO ROUTES carries an error's name and nothing it said: Cognito's
+  // validation messages quote the value they refuse, and a server's `detail` quotes the row.
+  describe('what the log lines hold, on every path', () => {
+    /** What the pool was asked on the path just run: one that never reached it proves nothing. */
+    let asked: unknown[] = [];
+    const pooled = (script: Partial<IdentityClient>, secrets?: (string | Error)[]) => {
+      const pool = cognito(script, secrets);
+      asked = pool.calls;
+      return pool.idp;
+    };
+    const viaForgot = (
+      script: Partial<IdentityClient>,
+      over: Record<string, unknown> = {},
+      secrets?: (string | Error)[],
+      check: Check = checking().check,
+    ) =>
+      environment(
+        pooled(script, secrets),
+        after(0),
+        forms(check),
+        storing(db).open,
+      )(forgot({ address: TYPED, ...over }));
+    const viaReset = (script: Partial<IdentityClient>, open?: Open, secrets?: (string | Error)[]) =>
+      environment(
+        pooled(script, secrets),
+        after(0),
+        PASSES,
+        open ?? storing(db).open,
+      )(reset({ address: TYPED }));
+
+    const failing = (name: string): (() => Promise<never>) => {
+      return async () => {
+        throw quoting(name);
+      };
+    };
+    const network = async (): Promise<never> => {
+      throw new TypeError(`fetch failed for ${EMAIL} ${RESET_CODE} ${CHOSEN_PASSWORD}`);
+    };
+    /** A server's error as `pg` raises it, which `loggable` lets most of through. */
+    const server = () =>
+      Object.assign(quoting('error'), {
+        code: '23505',
+        severity: 'ERROR',
+        detail: `Key (email)=(${EMAIL}) already exists.`,
+        constraint: 'session_email_key',
+      });
+    const refusingQueries: Open = async () => ({
+      query: async () => {
+        throw server();
+      },
+      end: async () => undefined,
+      on: () => undefined,
+    });
+    const unopenable: Open = async () => {
+      throw quoting('ConnectionError');
+    };
+
+    // A STATUS LEFT OPEN is one the brief names no answer for.
+    const FORGOT_PATHS: [string, number | undefined, () => Promise<ApiResult>][] = [
+      ['a code sent', 202, () => viaForgot({ forgotPassword: async () => ({}) })],
+      ...[
+        'UserNotFoundException',
+        'InvalidParameterException',
+        'NotAuthorizedException',
+        'CodeDeliveryFailureException',
+        'InvalidEmailRoleAccessPolicyException',
+        'LimitExceededException',
+      ].map((name): [string, number, () => Promise<ApiResult>] => [
+        name,
+        202,
+        () => viaForgot({ forgotPassword: failing(name) }),
+      ]),
+      [
+        'the attempt limit',
+        429,
+        () =>
+          viaForgot({
+            forgotPassword: async () => {
+              throw refusal(
+                'LimitExceededException',
+                'Attempt limit exceeded, please try after some time.',
+              );
+            },
+          }),
+      ],
+      [
+        'InternalErrorException',
+        500,
+        () => viaForgot({ forgotPassword: failing('InternalErrorException') }),
+      ],
+      [
+        'TooManyRequestsException',
+        500,
+        () => viaForgot({ forgotPassword: failing('TooManyRequestsException') }),
+      ],
+      ['a network error', 500, () => viaForgot({ forgotPassword: network })],
+      [
+        'an error of a name nobody planned for',
+        undefined,
+        () => viaForgot({ forgotPassword: failing('SomethingElseException') }),
+      ],
+      [
+        'an unreadable client secret',
+        500,
+        () => viaForgot({}, {}, [quoting('TooManyRequestsException')]),
+      ],
+      [
+        'a token the check refuses',
+        403,
+        () => viaForgot({}, {}, undefined, checking(() => 'refused').check),
+      ],
+      [
+        'a check that cannot run',
+        500,
+        () => viaForgot({}, {}, undefined, checking(() => 'unavailable').check),
+      ],
+      ['a body that holds more than it should', 400, () => viaForgot({}, { code: RESET_CODE })],
+      ['an address no account can have', 400, () => viaForgot({}, { address: ACCOUNT })],
+    ];
+    const REFUSED_BEFORE_COGNITO = new Set([
+      'a body that holds more than it should',
+      'an address no account can have',
+    ]);
+    for (const [what, status, run] of FORGOT_PATHS) {
+      it(`holds neither the address, the code nor the password: forgot, ${what}`, async () => {
+        if (REFUSED_BEFORE_COGNITO.has(what)) await answersAtAll(forgot(), 202);
+        const res = await run();
+        if (status !== undefined) expect(res.statusCode).toBe(status);
+        expect(asked.length > 0).toBe(!REFUSED_BEFORE_COGNITO.has(what));
+        expect(holds()).toEqual([]);
+      });
+    }
+
+    const RESET_PATHS: [string, number, () => Promise<ApiResult>][] = [
+      ['the password set', 200, () => viaReset({ adminUserGlobalSignOut: async () => ({}) })],
+      ...(
+        [
+          ['CodeMismatchException', 400],
+          ['ExpiredCodeException', 400],
+          ['UserNotFoundException', 400],
+          ['NotAuthorizedException', 400],
+          ['UserNotConfirmedException', 400],
+          ['InvalidPasswordException', 400],
+          ['PasswordHistoryPolicyViolationException', 400],
+          ['LimitExceededException', 429],
+          ['TooManyFailedAttemptsException', 429],
+          ['InvalidParameterException', 400],
+          ['InternalErrorException', 500],
+          ['TooManyRequestsException', 500],
+          ['SomethingElseException', 500],
+        ] as [string, number][]
+      ).map(([name, status]): [string, number, () => Promise<ApiResult>] => [
+        name,
+        status,
+        () => viaReset({ confirmForgotPassword: failing(name) }),
+      ]),
+      [
+        'a validation error that quotes the password',
+        400,
+        () =>
+          viaReset({
+            confirmForgotPassword: async () => {
+              throw refusal(
+                'InvalidParameterException',
+                `1 validation error detected: Value '${CHOSEN_PASSWORD}' at 'password' failed to satisfy constraint`,
+              );
+            },
+          }),
+      ],
+      ['a network error', 500, () => viaReset({ confirmForgotPassword: network })],
+      [
+        'an unreadable client secret',
+        500,
+        () => viaReset({}, undefined, [quoting('TooManyRequestsException')]),
+      ],
+      [
+        'a sign-out Cognito refuses',
+        200,
+        () => viaReset({ adminUserGlobalSignOut: failing('TooManyRequestsException') }),
+      ],
+      [
+        'a sign-out that cannot reach Cognito',
+        200,
+        () => viaReset({ adminUserGlobalSignOut: network }),
+      ],
+      ['a cluster that cannot be opened', 200, () => viaReset({}, unopenable)],
+      [
+        'a cluster that refuses a statement with a server’s error',
+        200,
+        () => viaReset({}, refusingQueries),
+      ],
+      [
+        'a connection that cannot be closed',
+        200,
+        () =>
+          viaReset({}, async () => ({
+            ...(await storing(db).open()),
+            end: async () => {
+              throw quoting('ConnectionError');
+            },
+          })),
+      ],
+      [
+        'a sign-out and a cluster that both fail',
+        200,
+        () =>
+          viaReset({ adminUserGlobalSignOut: failing('InternalErrorException') }, refusingQueries),
+      ],
+    ];
+    for (const [what, status, run] of RESET_PATHS) {
+      it(`holds neither the address, the code nor the password: reset, ${what}`, async () => {
+        const res = await run();
+        expect(res.statusCode).toBe(status);
+        expect(asked).not.toEqual([]);
+        expect(holds()).toEqual([]);
+      });
+    }
+
+    it('holds neither when the cluster never answers and the limit is passed', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const pending = viaReset({}, () => new Promise<never>(() => undefined));
+        await vi.advanceTimersByTimeAsync(ENDING_MS);
+        expect((await pending).statusCode).toBe(200);
+        expect(holds()).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // AN UNEXPECTED FAILURE IS LOGGED, by its name: a 500 nobody can read in the log is no 500 to fix.
+    const UNEXPECTED: [string, string, Partial<IdentityClient>, Partial<IdentityClient>][] = [
+      [
+        'an error Cognito names',
+        'InternalErrorException',
+        { forgotPassword: failing('InternalErrorException') },
+        { confirmForgotPassword: failing('InternalErrorException') },
+      ],
+      [
+        'a network error',
+        'TypeError',
+        { forgotPassword: network },
+        { confirmForgotPassword: network },
+      ],
+    ];
+    for (const [what, name, onForgot, onReset] of UNEXPECTED) {
+      it(`logs ${what} by its name: forgot`, async () => {
+        expect((await viaForgot(onForgot)).statusCode).toBe(500);
+        expect(heard().some((line) => line.includes(name))).toBe(true);
+      });
+
+      it(`logs ${what} by its name: reset`, async () => {
+        expect((await viaReset(onReset)).statusCode).toBe(500);
+        expect(heard().some((line) => line.includes(name))).toBe(true);
+      });
+    }
+  });
+});
+
 describe('a request the relay does not answer at all', () => {
   const ROUTES: [string, ApiEvent][] = [
     [
@@ -3894,7 +5527,14 @@ describe('a request the relay does not answer at all', () => {
       asking(PASSKEY_COMPLETE_ROUTE, { sub: ACCOUNT, credential: CREDENTIAL }),
     ],
     [PASSKEY_DELETE_ROUTE, asking(PASSKEY_DELETE_ROUTE, { sub: ACCOUNT, id: PASSKEY_ID })],
+    [PASSWORD_FORGOT_ROUTE, post(PASSWORD_FORGOT_ROUTE, { address: EMAIL, botCheck: BOT_CHECK })],
+    [
+      PASSWORD_RESET_ROUTE,
+      post(PASSWORD_RESET_ROUTE, { address: EMAIL, code: RESET_CODE, password: CHOSEN_PASSWORD }),
+    ],
   ];
+  // A REQUEST FOR A CODE IS ACCEPTED, not done: it answers 202 where every other route answers 200.
+  const ADMITTED_WITH: Record<string, number> = { [PASSWORD_FORGOT_ROUTE]: 202 };
   const forged: [string, Record<string, string | undefined>][] = [
     ['no custom header', { 'x-csrf': undefined }],
     ['the custom header with another value', { 'x-csrf': '0' }],
@@ -3928,8 +5568,8 @@ describe('a request the relay does not answer at all', () => {
         headers: { ...event.headers, 'sec-fetch-site': 'same-origin' },
       });
       // THE STORE HOLDS A LIVE SESSION, whichever route asks for one: past the gate
-      // every route answers its own 200, where a 403 would be the gate's.
-      expect(res.statusCode).toBe(200);
+      // every route answers its own success, where a 403 would be the gate's.
+      expect(res.statusCode).toBe(ADMITTED_WITH[route] ?? 200);
     });
   }
 
@@ -3952,6 +5592,20 @@ describe('the handler answers rather than throwing', () => {
     vi.unstubAllEnvs();
     const res = await handler(
       post(START_ROUTE, { USERNAME: EMAIL, PREFERRED_CHALLENGE: 'WEB_AUTHN' }),
+    );
+    expect([res.statusCode, res.body]).toEqual([500, '{"error":"internal"}']);
+  });
+
+  it('answers a function missing its pool with its own 500 for a code asked for', async () => {
+    vi.unstubAllEnvs();
+    const res = await handler(post(PASSWORD_FORGOT_ROUTE, { address: EMAIL, botCheck: BOT_CHECK }));
+    expect([res.statusCode, res.body]).toEqual([500, '{"error":"internal"}']);
+  });
+
+  it('answers a function missing its pool with its own 500 for a password set', async () => {
+    vi.unstubAllEnvs();
+    const res = await handler(
+      post(PASSWORD_RESET_ROUTE, { address: EMAIL, code: RESET_CODE, password: CHOSEN_PASSWORD }),
     );
     expect([res.statusCode, res.body]).toEqual([500, '{"error":"internal"}']);
   });
@@ -4960,6 +6614,16 @@ describe('no answer of any relay route holds a Cognito token, and the only cooki
     [PASSKEY_START_ROUTE]: passkeys(PASSKEY_START_ROUTE, {}),
     [PASSKEY_COMPLETE_ROUTE]: passkeys(PASSKEY_COMPLETE_ROUTE, { credential: CREDENTIAL }),
     [PASSKEY_DELETE_ROUTE]: passkeys(PASSKEY_DELETE_ROUTE, { id: PASSKEY_ID }),
+    [PASSWORD_FORGOT_ROUTE]: async ({ relay }) => [
+      await relay(post(PASSWORD_FORGOT_ROUTE, { address: EMAIL, botCheck: BOT_CHECK })),
+      await relay(post(PASSWORD_FORGOT_ROUTE, {})),
+    ],
+    [PASSWORD_RESET_ROUTE]: async ({ relay }) => [
+      await relay(
+        post(PASSWORD_RESET_ROUTE, { address: EMAIL, code: RESET_CODE, password: CHOSEN_PASSWORD }),
+      ),
+      await relay(post(PASSWORD_RESET_ROUTE, {})),
+    ],
     [SESSION_ROUTE]: async ({ relay, password }) => [
       await relay(bySession(SESSION_ROUTE, await password())),
       await relay(bySession(SESSION_ROUTE, undefined)),

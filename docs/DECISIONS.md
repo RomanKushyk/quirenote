@@ -2041,8 +2041,9 @@ it signed in and whether through Google, and 401 otherwise, both naming whether 
 moves neither limit, and the 401 clears no cookie, since the browser may hold a newer one by then. IT ENDS HERE OR EVERYWHERE: a
 sign-out, and a sign-out everywhere that finds the session over at Cognito, end this browser's row, and sign-out everywhere, a disable, a decline and a deletion end
 every row under the account's `sub`, the last three under its address too, which reaches a Google
-profile left unlinked. A row that cannot be ended answers a failure with the cookie kept, so
-asking again ends it. A SIGN-IN RACING ANY OF THESE LEAVES NO SESSION, but for the one gap named at sign-out everywhere: the rows are ended once more
+profile left unlinked; a password reset ends every row under the address, all it knows of the account.
+A row that cannot be ended answers a failure with the cookie kept, so
+asking again ends it, except at a reset, whose code is spent. A SIGN-IN RACING ANY OF THESE LEAVES NO SESSION, but for the one gap named at sign-out everywhere: the rows are ended once more
 after Cognito's own sign-out, for one that stored meanwhile, and a sign-in asks Cognito with its new
 access token once its row is in, so one that stored later finds that token dead, ends its row and
 fails, as one that cannot be stored does. The browser's earlier session is ended after that check, so
@@ -2147,11 +2148,38 @@ locked account among the cases one generic error should cover. What that guards 
 difference that shows whether an account exists (CWE-204), the lockout does not add: an address
 with no account is locked out after as many failures and answered alike, and a locked-out account
 with a passkey is still offered it (`reference/COGNITO-POOL-PARAMS.md`). THE RELAY ANSWERS
-`PasswordResetRequiredException` AS A WRONG PASSWORD, 401, the app offering no reset: AWS documents
+`PasswordResetRequiredException` AS A WRONG PASSWORD, 401, and names no reset: AWS documents
 that answer in its place for an imported user while user existence errors are prevented (*Managing
 user existence error responses*), and some addresses with no account meet it at every start, so a
 401 there does not show that the address holds one. The address step, having asked for no
-password, shows it as a sign-in that couldn't finish. The SRP maths is Amplify
+password, shows it as a sign-in that couldn't finish. A FORGOTTEN PASSWORD IS SET WITH A CODE COGNITO
+MAILS, through `/auth/password/forgot` and `/auth/password/reset`, the super-admin's as anybody's.
+ASKING ANSWERS ONE 202 WHATEVER THE ADDRESS HOLDS: ASVS 5.0 6.3.8 asks that "Registration and forgot
+password functionality must also have this protection", and RFC 9110 §15.3.3 calls that status
+"intentionally noncommittal". So each thing Cognito says of the address, a mail it could not send among
+them, answers as a code sent does and is logged by its name. The hourly attempt limit alone is told, a
+429, since an address with no account meets it too; the daily limit on mail has the same exception's
+name, and only an address Cognito mails would meet it, so the relay reads the message to tell them apart. A WRONG CODE
+AND AN EXPIRED ONE ARE ONE ANSWER, because Cognito gives an invited account the second where every other
+address gets the first (`reference/COGNITO-POOL-PARAMS.md`); a refused password, a reused one and too many
+attempts each have their own. Cognito checks the code before the password, so neither of the two password
+answers can be had without the right code, or the route would let anybody try passwords; only the input's
+own rule, a password too long or with a space at either end, comes first, and it asks nothing of the account. BOTH ROUTES TAKE THE ADDRESS AND NEVER THE POOL'S USERNAME, which Cognito
+would accept, since the session rows are found by the address. A RESET SIGNS NOBODY IN AND SIGNS
+EVERYBODY OUT, OWASP's "Don't automatically log the user in" and "invalidate the sessions
+automatically": a reset ends no token at Cognito, so the relay calls `AdminUserGlobalSignOut` and then
+ends the rows. THE ANSWER SAYS THE PASSWORD CHANGED EVEN WHEN THEY CANNOT BE ENDED, since it has and the
+code is spent; the failure is logged, and a session left standing runs to its own limits. The relay waits
+for that ending no longer than half its own timeout or what is left of it, the cluster's connection having
+none; the sign-out has half of that, so its hang keeps no row, and at the limit the
+connection is closed, or Lambda would run what is unfinished during a later request and end a newer sign-in. A RESET COGNITO DID NOT
+ANSWER ENDS THE SESSIONS TOO, behind a 500, since the password may be set; it is sent once, because the
+SDK's retry would meet the spent code and answer a password that was set as a wrong code, and on a new
+connection, because one kept while Lambda was frozen would fail the same way. A code or a password past
+Cognito's own limits is refused unsent, so that no stranger can break the call to sign an account out. A SECRET COGNITO
+REFUSES IS A 500 ON BOTH ROUTES, told by its message from a disabled account's refusal of the same name. NO LOG LINE
+OF EITHER ROUTE CARRIES MORE THAN AN ERROR'S NAME, as Cognito's validation messages can quote the value
+they refuse. The SRP maths is Amplify
 JS's, ported onto `BigInt` and WebCrypto; the WebAuthn JSON is `@simplewebauthn/browser`, because
 the native `parseRequestOptionsFromJSON` arrives in Safari 18.4 and the build targets Safari 16 —
 though sign-in starts at 16.4, the first to send the `Sec-Fetch-Site` the relay admits a caller by. ONE
@@ -2265,11 +2293,15 @@ under the action `sign-in` once the body, the configuration and the client secre
 no failure of ours spends the single-use token. A press before the token waits on the password step;
 on the address step and the retry it is refused with a sentence, because their start opens the
 passkey sheet, and WebKit keeps a click's gesture across a fetch for ten seconds and no other wait.
-A start that carries no token is refused as a refused one is. THE DEV API ADMITS A TEST BYPASS, AND
+A start that carries no token is refused as a refused one is. ASKING FOR A RESET CODE CARRIES ONE OF ITS
+OWN, under the action `password-reset` and checked in the same order: each code is one of the fifty
+messages a day Cognito sends for the whole AWS account, invitations among them, and its attempt limit is
+per address, which a list of addresses never meets. Setting the password carries none, the code and that
+limit guarding it. THE DEV API ADMITS A TEST BYPASS, AND
 PRODUCTION HOLDS NONE: Turnstile detects an automated browser, as Cloudflare's testing page says of
 every suite, so on the dev server `?botcheck=test` renders Cloudflare's always-pass test sitekey,
 and the dev server's proxy adds `x-bot-check-bypass` from a file outside the repository, so the page
-never holds it. The dev relay's start passes a header that matches a dev-only SecureString, compared
+never holds it. The dev relay's two checks pass a header that matches a dev-only SecureString, compared
 as SHA-256 digests in constant time, without asking siteverify; it refuses one that does not match,
 leaves a request without it to siteverify, and logs a pass as one line that never carries the value.
 The gate is a secret the server holds, as Clerk's Testing Tokens and Firebase App Check's debug
@@ -2563,7 +2595,8 @@ returns: it would sign this browser into another account in place of the one the
 keeps its own: HttpOnly and `__Host-` already keep it from script and other hosts, and neither half
 is a token — the verifier redeems nothing without the code Cognito sends to this browser, which
 lives five minutes. · A reset-required account answered apart, as Amplify JS makes it a
-`RESET_PASSWORD` step: the app has no reset to lead it to. · Retries left to TanStack Query: its
+`RESET_PASSWORD` step: some addresses with no account meet it at every start, and the way to a reset is
+the same for everybody. · Retries left to TanStack Query: its
 default is none for a mutation, and three for a query after a wait that doubles from a second with no
 jitter, so a write would not be sent again on a lost answer unless each caller said so. · A reload
 when the `derivation-id` differs: a checkout with a commit under `packages/core/src` the deployed API

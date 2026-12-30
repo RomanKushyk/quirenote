@@ -10,8 +10,10 @@ import {
   AdminUserGlobalSignOutCommand,
   CognitoIdentityProviderClient,
   CompleteWebAuthnRegistrationCommand,
+  ConfirmForgotPasswordCommand,
   DeleteWebAuthnCredentialCommand,
   DescribeUserPoolClientCommand,
+  ForgotPasswordCommand,
   GetUserCommand,
   InitiateAuthCommand,
   ListWebAuthnCredentialsCommand,
@@ -25,6 +27,7 @@ import {
   BOT_CHECK_FAILED,
   BYPASS_HEADER,
   TOKEN,
+  type BotCheckConfig,
   type Check,
   bypassFromEnvironment,
   fromEnvironment,
@@ -33,7 +36,7 @@ import {
   verifyWith,
   withBypass,
 } from './bot-check';
-import { connect } from './dsql';
+import { codeOf, connect } from './dsql';
 import {
   CSRF,
   CSRF_PARAMETER,
@@ -74,6 +77,10 @@ export const SIGN_OUT_GLOBAL_ROUTE = 'POST /auth/sign-out/global';
  *  domain on the authorization-code grant, so the browser leaves between these two. */
 export const GOOGLE_BEGIN_ROUTE = 'POST /auth/google/begin';
 export const GOOGLE_COMPLETE_ROUTE = 'POST /auth/google/complete';
+/** A FORGOTTEN PASSWORD: a code is asked for, then the password is set with it. Neither signs anybody
+ *  in (OWASP, *Forgot Password Cheat Sheet*). */
+export const PASSWORD_FORGOT_ROUTE = 'POST /auth/password/forgot';
+export const PASSWORD_RESET_ROUTE = 'POST /auth/password/reset';
 /** THE ACCOUNT'S PASSKEYS, which take the access token: RFC 10017 §6.2.2.3 keeps a token wider than
  *  the frontend needs with the backend, and this one's scope authorizes `DeleteUser` as well. */
 export const PASSKEY_LIST_ROUTE = 'POST /auth/passkey/list';
@@ -252,6 +259,20 @@ export const PASSKEY_DELETE_BODY = {
   content: { 'application/json': { schema: exactObject(DELETE_KEYS) } },
 };
 
+/** The address and not Cognito's username, since the session rows are found by it. */
+const FORGOT_KEYS = ['address'] as const;
+export const PASSWORD_FORGOT_BODY = {
+  required: true,
+  content: {
+    'application/json': { schema: exactObject([...FORGOT_KEYS, 'botCheck'], { botCheck: TOKEN }) },
+  },
+};
+const RESET_KEYS = [...FORGOT_KEYS, 'code', 'password'] as const;
+export const PASSWORD_RESET_BODY = {
+  required: true,
+  content: { 'application/json': { schema: exactObject(RESET_KEYS) } },
+};
+
 const SIGNED_IN = derived({
   statusCode: 200,
   name: 'signed_in',
@@ -362,6 +383,12 @@ const INVALID_PASSWORD = json(400, '{"error":"invalid_password"}');
 const REUSED_PASSWORD = json(400, '{"error":"reused_password"}');
 /** RFC 6585 §4, with no `Retry-After`: Cognito never says how long its lockout lasts. */
 const TOO_MANY = json(429, '{"error":"too_many_attempts"}');
+/** Whatever the address holds: RFC 9110 §15.3.3 calls a 202 "intentionally noncommittal". */
+const REQUESTED = json(202, '{"status":"requested"}');
+const PASSWORD_SET = json(200, '{"status":"password_set"}');
+/** A wrong code and an expired one alike: apart, they give an invited account away
+ *  (`docs/reference/COGNITO-POOL-PARAMS.md`). */
+const INVALID_CODE = json(400, '{"error":"invalid_code"}');
 /** The client lists no Google provider: the deploy had no Google credentials. */
 const GOOGLE_DISABLED = json(404, '{"error":"google_disabled"}');
 
@@ -396,6 +423,17 @@ export const RESPONSES: Record<string, readonly (ApiResult | Declared)[]> = {
     NOT_AUTHORIZED,
     ANOTHER_ACCOUNT,
     FLOW_SPENT,
+    INVALID,
+    CSRF,
+    INTERNAL,
+  ],
+  [PASSWORD_FORGOT_ROUTE]: [REQUESTED, TOO_MANY, INVALID, CSRF, BOT_CHECK_FAILED, INTERNAL],
+  [PASSWORD_RESET_ROUTE]: [
+    PASSWORD_SET,
+    INVALID_CODE,
+    INVALID_PASSWORD,
+    REUSED_PASSWORD,
+    TOO_MANY,
     INVALID,
     CSRF,
     INTERNAL,
@@ -461,6 +499,52 @@ const REFUSED_AS = new Map<string, ApiResult>([
  *  with no account meets it too (`docs/reference/COGNITO-POOL-PARAMS.md`); other wording answers 401. */
 const LOCKED_OUT = 'Password attempts exceeded';
 
+/** WHAT COGNITO SAYS OF THE ADDRESS when a code is asked for, an account's failed mail among it: each
+ *  is answered as a code sent, or it would tell an account from none. */
+const SAYS_OF_THE_ADDRESS = new Set([
+  'UserNotFoundException',
+  // Some addresses with no account get it at every ask.
+  'InvalidParameterException',
+  'NotAuthorizedException',
+  'CodeDeliveryFailureException',
+  'InvalidEmailRoleAccessPolicyException',
+  'LimitExceededException',
+]);
+/** THE ATTEMPT LIMIT, which an address with no account meets too. The daily limit on mail has the same
+ *  name, and only an account can meet that one, so any other text is not told. */
+const ATTEMPTS_SPENT = 'Attempt limit exceeded, please try after some time.';
+
+/** A reset's refusals. The ones that name an account's state answer as a wrong code does. */
+const RESET_REFUSED_AS = new Map<string, ApiResult>([
+  ['CodeMismatchException', INVALID_CODE],
+  ['ExpiredCodeException', INVALID_CODE],
+  ['UserNotFoundException', INVALID_CODE],
+  ['NotAuthorizedException', INVALID_CODE],
+  ['UserNotConfirmedException', INVALID_CODE],
+  ['InvalidPasswordException', INVALID_PASSWORD],
+  ['PasswordHistoryPolicyViolationException', REUSED_PASSWORD],
+  ['LimitExceededException', TOO_MANY],
+  ['TooManyFailedAttemptsException', TOO_MANY],
+  ['InvalidParameterException', INVALID],
+]);
+/** How long a reset waits for the account's sessions to end: the function lives five seconds and the
+ *  cluster's connection has no timeout, so a hang would answer a changed password with a failure. */
+export const ENDING_MS = 2500;
+/** What the function keeps of its own timeout to answer in. */
+const ANSWERING_MS = 300;
+/** SENT ONCE: a retry after a lost answer meets the spent code, and a password that was set would answer
+ *  as a wrong code. A throttle is not retried either, and answers a 500. ON A CONNECTION OF ITS OWN: one
+ *  kept while Lambda was frozen is dead, and no retry is left to hide it. */
+export const CONFIRM_CONFIG = {
+  maxAttempts: 1,
+  requestHandler: { httpsAgent: { keepAlive: false } },
+};
+const CONFIRM_MS = 2000;
+/** Cognito's own limits (`docs/reference/COGNITO-POOL-PARAMS.md`). Nothing past them is sent: a body big
+ *  enough to break the call would end the sessions of any address a stranger names. */
+const CODE_CHARS = 2048;
+const PASSWORD_CHARS = 256;
+
 /** A passkey call's refusals the app can act on: a token Cognito does not take, expired or
  *  revoked, which a new sign-in replaces while the session goes on, and a request it refuses.
  *  Anything else is logged. */
@@ -511,7 +595,7 @@ type Answer = {
   AuthenticationResult?: Tokens;
 };
 
-/** Narrowed to the eleven calls this file makes, so a test injects a double rather than the SDK. */
+/** Narrowed to the calls this file makes, so a test injects a double rather than the SDK. */
 export type IdentityClient = {
   describeUserPoolClient(input: { UserPoolId: string; ClientId: string }): Promise<{
     UserPoolClient?: {
@@ -531,6 +615,22 @@ export type IdentityClient = {
     Session: string;
     ChallengeResponses: Record<string, string>;
   }): Promise<Answer>;
+  /** The two for a forgotten password, which take the secret's hash and no IAM. */
+  forgotPassword(input: {
+    ClientId: string;
+    Username: string;
+    SecretHash: string;
+  }): Promise<unknown>;
+  confirmForgotPassword(
+    input: {
+      ClientId: string;
+      Username: string;
+      SecretHash: string;
+      ConfirmationCode: string;
+      Password: string;
+    },
+    options?: { abortSignal: AbortSignal },
+  ): Promise<unknown>;
   /** `/oauth2/token`, which no SDK command covers; a refusal throws under its OAuth `error`. */
   redeemCode(input: RedeemInput): Promise<CodeTokens>;
   /** The four passkey calls, which the user's access token authorizes: no secret, and no IAM. */
@@ -547,8 +647,12 @@ export type IdentityClient = {
     Credential: unknown;
   }): Promise<unknown>;
   deleteWebAuthnCredential(input: { AccessToken: string; CredentialId: string }): Promise<unknown>;
-  /** IAM-authorized, as a Google sign-in's token lacks the scope `GlobalSignOut` takes. */
-  adminUserGlobalSignOut(input: { UserPoolId: string; Username: string }): Promise<unknown>;
+  /** IAM-authorized: a Google sign-in's token lacks the scope `GlobalSignOut` takes, and a reset has
+   *  no token. */
+  adminUserGlobalSignOut(
+    input: { UserPoolId: string; Username: string },
+    options?: { abortSignal: AbortSignal },
+  ): Promise<unknown>;
   /** Whether Cognito still takes a token: `GetUser` for an API sign-in's, which carries the admin
    *  scope, and `/oauth2/userInfo` for a Google one's, which carries `openid`. */
   getUser(input: { AccessToken: string }): Promise<unknown>;
@@ -560,6 +664,50 @@ export type IdentityClient = {
 class SecretUnreadable extends Error {
   override name = 'SecretUnreadable';
 }
+
+/** Cognito refuses our own secret under the name it gives a disabled account. */
+const refusedSecret = (err: unknown): boolean =>
+  nameOf(err) === 'NotAuthorizedException' &&
+  /^Unable to verify secret hash/.test(String((err as { message?: unknown }).message));
+
+/** What the app is told of a refused reset, or nothing for a failure of ours. COGNITO'S RULE ON THE
+ *  INPUT ITSELF comes before the code's check and the policy's, under one name for every field: a code
+ *  with a space is a wrong code to the person who typed it. */
+const resetRefusal = (err: unknown): ApiResult | undefined => {
+  if (refusedSecret(err)) return undefined;
+  const name = nameOf(err) ?? '';
+  if (name === 'InvalidParameterException') {
+    const message = String((err as { message?: unknown }).message);
+    if (message.includes("at 'confirmationCode'")) return INVALID_CODE;
+    if (message.includes("at 'password'")) return INVALID_PASSWORD;
+  }
+  return RESET_REFUSED_AS.get(name);
+};
+
+/** Whether Cognito refused the call, as opposed to failing at it or not answering. A success whose body
+ *  was lost carries its status too. */
+const refusedByCognito = (err: unknown): boolean => {
+  const status = (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+  return status !== undefined && status >= 400 && status < 500;
+};
+
+/** `work`, or a throw once `ms` have passed: its signal then stops what is left, which Lambda would
+ *  otherwise freeze and run on during the next request. */
+const within = async (ms: number, work: (signal: AbortSignal) => Promise<unknown>) => {
+  const stop = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      stop.abort();
+      reject(named('TimeoutError', `no end within ${ms} ms`));
+    }, ms);
+  });
+  try {
+    await Promise.race([work(stop.signal), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 const nameOf = (err: unknown): string | undefined =>
   typeof err === 'object' && err !== null && typeof (err as { name?: unknown }).name === 'string'
@@ -618,6 +766,22 @@ const respondOf = (event: ApiEvent) => {
   if (answered === undefined) return undefined;
   if (challenge === 'SELECT_CHALLENGE' && answered.ANSWER !== SELECTABLE) return undefined;
   return { challenge, session, responses: answered };
+};
+
+/** The address as the pool and the session rows hold it, and the token apart from it. */
+const forgotOf = (event: ApiEvent) => {
+  const body = parsed(event);
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return undefined;
+  const { botCheck, ...rest } = body as Record<string, unknown>;
+  const address = canonicalAddress(exactly(rest, FORGOT_KEYS)?.address);
+  return address === undefined ? undefined : { address, botCheck: tokenOf(botCheck) };
+};
+
+const resetOf = (event: ApiEvent) => {
+  const body = exactly(parsed(event), RESET_KEYS);
+  const address = canonicalAddress(body?.address);
+  if (body === undefined || address === undefined) return undefined;
+  return { address, code: body.code, password: body.password };
 };
 
 /** Cognito's hash over the USERNAME the same call carries: "any user pool sign-in attribute". */
@@ -738,6 +902,14 @@ const refusedBy = (route: string, err: unknown): ApiResult => {
   return INTERNAL;
 };
 
+/** A failure of ours on either password route. BY NAME ALONE: Cognito's validation messages quote the
+ *  value they refuse, which here is an address, a code or a password. */
+const passwordFault = (route: string, err: unknown): ApiResult => {
+  const cause = nameOf((err as { cause?: unknown } | undefined)?.cause);
+  console.error(`auth-relay: ${route} failed`, nameOf(err), ...(cause ? [cause] : []));
+  return INTERNAL;
+};
+
 const signedOut = (logout?: string) =>
   respond(
     SIGNED_OUT,
@@ -772,10 +944,26 @@ type Store = SqlClient & {
   on(event: 'error', listener: (err: Error) => void): unknown;
 };
 
+/** What Lambda hands a handler, as far as the relay reads it. */
+type Context = { getRemainingTimeInMillis(): number };
+
+/** One bot check for each form that asks for one: a pass is solved for one form and no other. */
+export type Checks = { signIn: Check; passwordReset: Check };
+
+/** Both read one secret and one bypass. */
+export const checksWith = (
+  fetch: (url: string, init: RequestInit) => Promise<Response>,
+  config: () => BotCheckConfig | undefined,
+  bypass: (() => Promise<string>) | undefined,
+): Checks => ({
+  signIn: withBypass(verifyWith(fetch, config, 'sign-in'), bypass),
+  passwordReset: withBypass(verifyWith(fetch, config, 'password-reset'), bypass),
+});
+
 /** One relay per execution environment, which is what its client is cached across. */
 export const createRelay = (
   idp: IdentityClient,
-  verify: Check,
+  checks: Checks,
   open: () => Promise<Store>,
   mailer: Notifier,
   now: () => number = Date.now,
@@ -853,7 +1041,7 @@ export const createRelay = (
 
   /** ONLY WHERE A SESSION IS WRITTEN, READ OR ENDED, or a new password is about to be spent, so a
    *  start or any other challenge waits on no cluster. */
-  const withStore = async <T>(work: (store: SqlClient) => Promise<T>): Promise<T> => {
+  const withStore = async <T>(work: (store: Store) => Promise<T>): Promise<T> => {
     const store = await open();
     // A DROPPED CONNECTION IS EMITTED AS WELL AS THROWN by the query it breaks, and unheard it ends
     // the process before any `catch` answers.
@@ -863,7 +1051,7 @@ export const createRelay = (
     } finally {
       await store
         .end()
-        .catch((err: unknown) => console.error('auth-relay: disconnect failed', err));
+        .catch((err: unknown) => console.error('auth-relay: disconnect failed', nameOf(err)));
     }
   };
 
@@ -926,6 +1114,12 @@ export const createRelay = (
     }
   };
 
+  /** What a form's bot check refuses, with the caller's IP address and the dev bypass it may carry. */
+  const refusedByCheck = async (event: ApiEvent, check: Check, token: string) =>
+    refusalOf(
+      await check(token, event.requestContext?.http?.sourceIp, event.headers?.[BYPASS_HEADER]),
+    );
+
   const start = async (event: ApiEvent): Promise<ApiResult> => {
     const asked = startOf(event);
     // THE BODY, THE CONFIGURATION AND THE CLIENT SECRET FIRST, so no failure of ours spends a
@@ -936,13 +1130,7 @@ export const createRelay = (
     const { parameters, botCheck } = asked;
     try {
       await cached(ids);
-      const refused = refusalOf(
-        await verify(
-          botCheck,
-          event.requestContext?.http?.sourceIp,
-          event.headers?.[BYPASS_HEADER],
-        ),
-      );
+      const refused = await refusedByCheck(event, checks.signIn, botCheck);
       if (refused) return refused;
       const answer = await withSecret(ids, 'NotAuthorizedException', (s) =>
         idp.initiateAuth({
@@ -1098,6 +1286,110 @@ export const createRelay = (
       console.error('auth-relay: redeeming a Google code failed', err);
       return INTERNAL;
     }
+  };
+
+  /** ONE ANSWER WHATEVER THE ADDRESS HOLDS, in the order a start keeps, so no failure of ours spends a
+   *  single-use token. */
+  const forgotPassword = async (event: ApiEvent): Promise<ApiResult> => {
+    const asked = forgotOf(event);
+    if (asked === undefined) return INVALID;
+    const ids = idsOf();
+    if (ids === undefined) return INTERNAL;
+    try {
+      await cached(ids);
+      const refused = await refusedByCheck(event, checks.passwordReset, asked.botCheck);
+      if (refused) return refused;
+      await withSecret(ids, 'NotAuthorizedException', (s) =>
+        idp.forgotPassword({
+          ClientId: ids.client,
+          Username: asked.address,
+          SecretHash: hashOf(s, asked.address, ids.client),
+        }),
+      );
+      return REQUESTED;
+    } catch (err) {
+      const name = nameOf(err) ?? '';
+      if (!SAYS_OF_THE_ADDRESS.has(name) || refusedSecret(err)) {
+        return passwordFault(PASSWORD_FORGOT_ROUTE, err);
+      }
+      if (
+        name === 'LimitExceededException' &&
+        (err as { message?: unknown }).message === ATTEMPTS_SPENT
+      ) {
+        return TOO_MANY;
+      }
+      console.warn('auth-relay: Cognito sent no reset code', name);
+      return REQUESTED;
+    }
+  };
+
+  /** COGNITO FIRST, THEN THE ROWS: a sign-in racing the reset has its row ended here, or finds its
+   *  token dead once it has stored one. The sign-out has half the time, so that neither its failure nor
+   *  its hang keeps the rows. No failure is the answer's. */
+  const endEverySession = async (ids: Ids, address: string, ms: number): Promise<void> => {
+    const ending = async (stopped: AbortSignal) => {
+      try {
+        await within(ms / 2, (abortSignal) =>
+          idp.adminUserGlobalSignOut({ UserPoolId: ids.pool, Username: address }, { abortSignal }),
+        );
+      } catch (err) {
+        console.error('auth-relay: the sign-out after a password reset failed', nameOf(err));
+      }
+      try {
+        await withStore((store) => {
+          stopped.throwIfAborted();
+          // A CLOSED CONNECTION SENDS NOTHING MORE, the statement it hangs on and the next batch alike.
+          stopped.addEventListener('abort', () => void store.end().catch(() => undefined));
+          return endSessionsOf(store, undefined, address);
+        });
+      } catch (err) {
+        if (stopped.aborted) return;
+        const [name, code] = [nameOf(err), codeOf(err)];
+        console.error('auth-relay: ending the sessions after a password reset failed', name, code);
+      }
+    };
+    await within(ms, ending).catch(() =>
+      console.error('auth-relay: ending the sessions after a password reset took too long'),
+    );
+  };
+
+  const resetPassword = async (event: ApiEvent, context?: Context): Promise<ApiResult> => {
+    const asked = resetOf(event);
+    if (asked === undefined) return INVALID;
+    const ids = idsOf();
+    if (ids === undefined) return INTERNAL;
+    const left = () => context?.getRemainingTimeInMillis() ?? Infinity;
+    if (asked.code.length > CODE_CHARS) return INVALID_CODE;
+    if (asked.password.length > PASSWORD_CHARS) return INVALID_PASSWORD;
+    let sent = false;
+    let answer = PASSWORD_SET;
+    try {
+      await withSecret(ids, 'NotAuthorizedException', (s) => {
+        sent = true;
+        // HALF OF WHAT IS LEFT AT MOST, so that the sessions can still be ended if no answer comes.
+        return within(Math.min(CONFIRM_MS, left() / 2), (abortSignal) =>
+          idp.confirmForgotPassword(
+            {
+              ClientId: ids.client,
+              Username: asked.address,
+              SecretHash: hashOf(s, asked.address, ids.client),
+              ConfirmationCode: asked.code,
+              Password: asked.password,
+            },
+            { abortSignal },
+          ),
+        );
+      });
+    } catch (err) {
+      const refused = resetRefusal(err);
+      if (refused) return refused;
+      answer = passwordFault(PASSWORD_RESET_ROUTE, err);
+      // NO ANSWER IS NO REFUSAL: the password may be set, so the sessions end all the same.
+      if (!sent || refusedByCognito(err)) return answer;
+    }
+    // THE ANSWER IS SETTLED BEFORE THE SESSIONS END: a password that was set stays set, its code spent.
+    await endEverySession(ids, asked.address, Math.min(ENDING_MS, left() - ANSWERING_MS));
+    return answer;
   };
 
   /** The live session this browser presents, with the token its row holds. */
@@ -1350,7 +1642,7 @@ export const createRelay = (
     }
   };
 
-  return async (event: ApiEvent): Promise<ApiResult> => {
+  return async (event: ApiEvent, context?: Context): Promise<ApiResult> => {
     // THE GATE IS FIRST, before the body, the environment or Cognito: RFC 10017 §6.2.3.3 puts these
     // defences exactly on the endpoints where the application obtains its tokens.
     if (!fromTheApp(event)) return CSRF;
@@ -1368,6 +1660,10 @@ export const createRelay = (
           return await begin(event);
         case GOOGLE_COMPLETE_ROUTE:
           return await complete(event);
+        case PASSWORD_FORGOT_ROUTE:
+          return await forgotPassword(event);
+        case PASSWORD_RESET_ROUTE:
+          return await resetPassword(event, context);
         case PASSKEY_LIST_ROUTE:
           return await listPasskeys(event);
         case PASSKEY_START_ROUTE:
@@ -1433,6 +1729,7 @@ export const redeemWith =
   };
 
 const cognito = new CognitoIdentityProviderClient({});
+const confirming = new CognitoIdentityProviderClient(CONFIRM_CONFIG);
 
 const sdk: IdentityClient = {
   describeUserPoolClient: (input) => cognito.send(new DescribeUserPoolClientCommand(input)),
@@ -1444,6 +1741,9 @@ const sdk: IdentityClient = {
         ChallengeName: input.ChallengeName as ChallengeNameType,
       }),
     ),
+  forgotPassword: (input) => cognito.send(new ForgotPasswordCommand(input)),
+  confirmForgotPassword: (input, options) =>
+    confirming.send(new ConfirmForgotPasswordCommand(input), options),
   redeemCode: redeemWith((url, init) => fetch(url, init)),
   listWebAuthnCredentials: (input) => cognito.send(new ListWebAuthnCredentialsCommand(input)),
   startWebAuthnRegistration: (input) => cognito.send(new StartWebAuthnRegistrationCommand(input)),
@@ -1456,18 +1756,16 @@ const sdk: IdentityClient = {
       }),
     ),
   deleteWebAuthnCredential: (input) => cognito.send(new DeleteWebAuthnCredentialCommand(input)),
-  adminUserGlobalSignOut: (input) => cognito.send(new AdminUserGlobalSignOutCommand(input)),
+  adminUserGlobalSignOut: (input, options) =>
+    cognito.send(new AdminUserGlobalSignOutCommand(input), options),
   getUser: (input) => cognito.send(new GetUserCommand(input)),
   userInfo: userInfoWith((url, init) => fetch(url, init)),
 };
 
-// The dev API's test bypass wraps the siteverify check; production names no parameter for it.
+// The dev API's test bypass wraps the siteverify checks; production names no parameter for it.
 export const handler = createRelay(
   sdk,
-  withBypass(
-    verifyWith((url, init) => fetch(url, init), fromEnvironment(), 'sign-in'),
-    bypassFromEnvironment(),
-  ),
+  checksWith((url, init) => fetch(url, init), fromEnvironment(), bypassFromEnvironment()),
   connect,
   notifier,
 );

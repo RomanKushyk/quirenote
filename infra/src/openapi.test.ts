@@ -56,6 +56,10 @@ import {
   PASSKEY_DELETE_ROUTE,
   PASSKEY_LIST_ROUTE,
   PASSKEY_START_ROUTE,
+  PASSWORD_FORGOT_BODY,
+  PASSWORD_FORGOT_ROUTE,
+  PASSWORD_RESET_BODY,
+  PASSWORD_RESET_ROUTE,
   RESPOND_BODY,
   RESPOND_ROUTE,
   RESPONSES as RELAY_RESPONSES,
@@ -491,6 +495,8 @@ describe('each operation publishes its own route’s answers', () => {
       [SIGN_OUT_GLOBAL_ROUTE, SIGN_OUT_GLOBAL_BODY],
       [GOOGLE_BEGIN_ROUTE, GOOGLE_BEGIN_BODY],
       [GOOGLE_COMPLETE_ROUTE, GOOGLE_COMPLETE_BODY],
+      [PASSWORD_FORGOT_ROUTE, PASSWORD_FORGOT_BODY],
+      [PASSWORD_RESET_ROUTE, PASSWORD_RESET_BODY],
       [PASSKEY_LIST_ROUTE, PASSKEY_BODY],
       [PASSKEY_START_ROUTE, PASSKEY_BODY],
       [PASSKEY_COMPLETE_ROUTE, PASSKEY_COMPLETE_BODY],
@@ -573,6 +579,8 @@ describe('the routes, the session they ask for, and the routes that ask for none
     SIGN_OUT_GLOBAL_ROUTE,
     GOOGLE_BEGIN_ROUTE,
     GOOGLE_COMPLETE_ROUTE,
+    PASSWORD_FORGOT_ROUTE,
+    PASSWORD_RESET_ROUTE,
     PASSKEY_LIST_ROUTE,
     PASSKEY_START_ROUTE,
     PASSKEY_COMPLETE_ROUTE,
@@ -580,7 +588,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
     SESSION_ROUTE,
   ];
 
-  it('declares the thirty-nine routes and no others', () => {
+  it('declares the forty-one routes and no others', () => {
     expect(specRoutes(spec).sort()).toEqual(
       [
         APPLY_ROUTE,
@@ -624,7 +632,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
 
   // WRITTEN OUT HERE TOO: the document, the walk of the gate and the terms walk all read this list, so
   // a route added to it by mistake would leave every one of them at once.
-  it('lists the application and the relay’s eleven as the public routes, and nothing else', () => {
+  it('lists the application and the relay’s thirteen as the public routes, and nothing else', () => {
     expect([...PUBLIC_ROUTES].sort()).toEqual([APPLY_ROUTE, ...RELAY].sort());
   });
 
@@ -715,7 +723,7 @@ describe('the routes, the session they ask for, and the routes that ask for none
         ),
       })),
     );
-    expect(asked).toHaveLength(39);
+    expect(asked).toHaveLength(41);
     for (const { route, shared } of asked) {
       const wanted =
         route === APPLY_ROUTE ? [] : RELAY.includes(route) ? ASKING_FOR_THE_HEADER : SIGNED_IN;

@@ -515,6 +515,8 @@ limit as 5 to 20 an hour, by risk.
 | an invented code, none having been asked for: a confirmed account, an address with no account | `ExpiredCodeException`, "Invalid code provided, please request a code again." |
 | an invented code, an account in `FORCE_CHANGE_PASSWORD` that had asked | the same `ExpiredCodeException` |
 | the right code, used already | the same `ExpiredCodeException` |
+| a wrong code with a password too short, or with the current one | as a wrong code alone, for each kind of address |
+| a code with a space or past 2,048 characters, or a password past 256, of one character, or with a space at either end | `InvalidParameterException`, "… at 'confirmationCode' failed to satisfy constraint …" or "… at 'password' …", both in one message when both are wrong |
 | over an hour after the request: the right code, then a wrong one | the same `ExpiredCodeException` |
 | the right code, a password too short | `InvalidPasswordException` |
 | the right code, the current password | `PasswordHistoryPolicyViolationException`, "Password has previously been used" |
@@ -524,6 +526,14 @@ limit as 5 to 20 an hour, by risk.
 **So the confirm step does tell an invited account apart:** for an hour after a code was asked for,
 a wrong one answers `ExpiredCodeException` for it and `CodeMismatchException` for the other three kinds. A relay
 that must not say so answers the two alike.
+
+**The code is checked before the password,** on a fourth throwaway pool of the same settings: a confirmed, a
+disabled and an invited account each sent a wrong code beside a short password and beside their current
+one, and got a wrong code's answer. An address with no account did too, as did 25 invented ones beside a
+short password. So the password answers need the right code, and the call is no way to try a password. The
+`InvalidParameterException` comes before either check and its message quotes a refused code; for the
+password it was the same for an account and an address with none, and the codes were tried on the latter
+alone.
 
 A refused password does not use the code up: the last 200 came with the code the two refusals before it
 had carried. AWS lists the two calls under one hourly limit, yet once wrong codes had met it, a new

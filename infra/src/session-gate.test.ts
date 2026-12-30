@@ -34,7 +34,7 @@ vi.mock('./dsql', async (importOriginal) => ({
   connect: vi.fn(),
 }));
 
-/** The application and the relay's eleven: every other route reads the session. WRITTEN OUT, so a
+/** The application and the relay's thirteen: every other route reads the session. WRITTEN OUT, so a
  *  route that falls out of the list, or into it, is a decision somebody made. */
 const PUBLIC = [
   'POST /applications',
@@ -44,6 +44,8 @@ const PUBLIC = [
   'POST /auth/sign-out/global',
   'POST /auth/google/begin',
   'POST /auth/google/complete',
+  'POST /auth/password/forgot',
+  'POST /auth/password/reset',
   'POST /auth/passkey/list',
   'POST /auth/passkey/start',
   'POST /auth/passkey/complete',
@@ -262,7 +264,7 @@ describe('the routes the session gate walks', () => {
     expect([...new Set(walked.map((r) => r.module))].sort()).toEqual(Object.keys(HANDLERS).sort());
   });
 
-  it('lists as public the application and the relay’s eleven routes, each of them in the template', () => {
+  it('lists as public the application and the relay’s thirteen routes, each of them in the template', () => {
     expect([...PUBLIC_ROUTES].sort()).toEqual([...PUBLIC].sort());
     const keys = served.map((r) => r.key);
     expect(PUBLIC_ROUTES.filter((key: string) => !keys.includes(key))).toEqual([]);

@@ -442,6 +442,12 @@ Resources:
         'POST /auth/google/complete':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
+        'POST /auth/password/forgot':
+          ThrottlingRateLimit: 2
+          ThrottlingBurstLimit: 5
+        'POST /auth/password/reset':
+          ThrottlingRateLimit: 2
+          ThrottlingBurstLimit: 5
         'POST /auth/passkey/list':
           ThrottlingRateLimit: 2
           ThrottlingBurstLimit: 5
@@ -1019,7 +1025,7 @@ Resources:
           # WHERE GOOGLE'S REDIRECT, ITS CODE EXCHANGE AND THE LOGOUT GO: the managed-login domain,
           # whose `Ref` is the host itself.
           AUTH_DOMAIN: !Ref UserPoolDomain
-          # `/auth/start`'s bot check, the parameter and hosts `ApplicationsFunction` is handed.
+          # The bot checks, `/auth/start`'s and `/auth/password/forgot`'s: the parameter and hosts `ApplicationsFunction` is handed.
           BOT_CHECK_PARAMETER: !Sub '/quirenote/${Environment}/turnstile-secret'
           BOT_CHECK_HOSTNAMES:
             !If [IsProd, 'quirenote.com,www.quirenote.com', 'dev.quirenote.com,localhost']
@@ -1031,7 +1037,7 @@ Resources:
       Policies:
         - Statement:
             # ONE READ, AND IT IS POOL-WIDE — any client in the pool can be described, the accepted
-            # cost of storing the secret nowhere. The sign-in and passkey calls themselves need no
+            # cost of storing the secret nowhere. The sign-in, password and passkey calls need no
             # grant, and the token endpoint is not an AWS API: the secret is its credential.
             - Sid: ReadTheClientSecret
               Effect: Allow
@@ -1049,8 +1055,9 @@ Resources:
               Condition:
                 StringEquals:
                   kms:ViaService: !Sub 'ssm.${AWS::Region}.amazonaws.com'
-            # SIGN-OUT EVERYWHERE, BY IAM: a Google sign-in's token lacks the scope `GlobalSignOut`
-            # takes. The relay calls it only behind a sign-in under five minutes old.
+            # EVERY SESSION'S END, BY IAM: a Google sign-in's token lacks the scope `GlobalSignOut`
+            # takes, and a password reset has no token. The relay calls it only behind a sign-in under
+            # five minutes old or a reset code Cognito took.
             - Sid: EndEverySession
               Effect: Allow
               Action: cognito-idp:AdminUserGlobalSignOut
@@ -1101,6 +1108,18 @@ Resources:
             ApiId: !Ref PublicApi
             Method: POST
             Path: /auth/google/complete
+        PasswordForgot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PublicApi
+            Method: POST
+            Path: /auth/password/forgot
+        PasswordReset:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PublicApi
+            Method: POST
+            Path: /auth/password/reset
         PasskeyList:
           Type: HttpApi
           Properties:

@@ -163,15 +163,15 @@ export async function extendSession(client: SqlClient, id: string, now: number):
   }
 }
 
-/** Every session of the user, and every one under `address` when it is given, a batch at a time.
- *  `keep` is the id of the one a caller still needs to ask again with. */
+/** Every session of the user, and every one under `address` when it is given, a batch at a time. A
+ *  password reset has the address alone. `keep` is the id of the one a caller still needs to ask again with. */
 export async function endSessionsOf(
   client: SqlClient,
-  userId: string,
+  userId: string | undefined,
   address?: string,
   keep?: string,
 ): Promise<void> {
   const kept = keep === undefined ? null : hashOf(keep);
-  const batch = () => client.query(END_ALL, [userId, address ?? null, BATCH_ROWS, kept]);
+  const batch = () => client.query(END_ALL, [userId ?? null, address ?? null, BATCH_ROWS, kept]);
   while ((await retrying(batch)).rows.length > 0);
 }
