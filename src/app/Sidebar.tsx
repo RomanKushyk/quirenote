@@ -682,9 +682,9 @@ const MORPH_MS = 260;
  *  overlay of its own, since `TAP_44` is below md only. */
 const TOGGLE =
   'absolute -right-3 z-10 grid size-6 place-items-center rounded-[6px] bg-ink text-card transition-[top,background-color,box-shadow,scale] duration-[260ms] ease-soft after:absolute after:-inset-2.5 after:content-[""] hover:bg-ink-hover active:scale-[.97] active:bg-ink-hover';
-/** The card's top and the plate's centre under it, 28 in the rail and 36 in the panel, less the
+/** The card's top and the plate's centre under it, 32 in the rail and 36 in the panel, less the
  *  button's half, 12. */
-const TOGGLE_RAIL = 'top-[calc(max(8px,env(safe-area-inset-top))+16px)]';
+const TOGGLE_RAIL = 'top-[calc(max(8px,env(safe-area-inset-top))+20px)]';
 const TOGGLE_PANEL = 'top-10';
 
 /**

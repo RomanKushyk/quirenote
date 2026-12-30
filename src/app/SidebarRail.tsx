@@ -246,13 +246,13 @@ export function SidebarRail() {
   // «Вийти» does and stays the signed-in link while the page leaves.
   const signOut = useSignOut();
 
-  // Padded 8 / 0, 12 under the plate (§ Wave 46) and the role strip, 4 under the currency box so the
-  // knob clears it (current-item.md § Signed), and no other gap (O3, rail-and-account-foot.md
-  // § Signed): the items and the foot stack edge to edge, so their hit areas touch without
-  // overlapping. The button that opens the sidebar is the aside's, on the card's edge,
-  // and so is the tooltips' provider.
+  // Padded 12 over the plate, as beside it (§ Wave 56), and 8 under the foot; 12 under the plate
+  // (§ Wave 46) and the role strip, 4 under the currency box so the knob clears it (current-item.md
+  // § Signed), and no other gap (O3, rail-and-account-foot.md § Signed): the items and the foot
+  // stack edge to edge, so their hit areas touch without overlapping. The button that opens the
+  // sidebar is the aside's, on the card's edge, and so is the tooltips' provider.
   return (
-    <KnobTrack className="grid h-full grid-rows-[auto_minmax(0,1fr)_auto] py-2">
+    <KnobTrack className="grid h-full grid-rows-[auto_minmax(0,1fr)_auto] pt-3 pb-2">
       <div className="flex flex-col items-center">
         <div className="mb-3">
           <Mark size={40} />

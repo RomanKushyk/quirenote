@@ -39,6 +39,7 @@ The rounds:
     - *Overturned by wave 53 ([Wave 53](#wave-53-the-row-in-the-ще-sheet)).*
   - The super-admin's shell has none, and neither have the signed-out pages.
 - **The cost, accepted.** The panel shows every row from a 928 window, where it was 884. The rail's fit point is 741, where it was 697 ([current-item.md](current-item.md#signed)). Below either, the routes' band scrolls, as before.
+  - *Overturned by wave 56: the rail's fit point is 745 ([rail-and-account-foot.md](rail-and-account-foot.md#wave-56-the-plate-stands-12-from-the-cards-top)).*
 - **The look (step 1, E).** The colours of the neighbours at rest and on hover. No filled heart, no colour of its own, no motion, no count and no badge.
 - **It leaves the app, and says so.** It opens in a new tab, and its name ends in the signed «(відкривається в новій вкладці)».
 - **The label.** «Підтримати проєкт» in Ukrainian, "Donate" in English, in every place.

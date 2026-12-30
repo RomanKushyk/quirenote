@@ -31,6 +31,7 @@ The count at «3» and «99+» on the super-admin's rail with its role strip, in
 - **The collapsed shell's header (R1),** at md and up, only while the rail is collapsed; below md it is wave 5's 360 bar.
   - 56 px tall, sticky, the wave 4 / 15 glass (`card` 80 % dark, 70 % light, blur 30, saturate 180), a 1 px hairline under it, square corners (a full-bleed band), padding 0 36.
     - *Overturned by wave 29: the header is dissolved into the page, with no surface, no edge and no stickiness, 8 from the top, its line on the plate's ([Wave 29](#wave-29-the-floating-rail)).*
+    - *Overturned by wave 56: the row stands 12 from the top ([Wave 56](#wave-56-the-plate-stands-12-from-the-cards-top)).*
   - Left: «ЗАГАЛЬНИЙ КАПІТАЛ» in the label role (11 / 14, caps, .12em, `muted`) over the figure (Manrope 18 / 600, `ink`).
     - *Answered by wave 25: header capital 18 joins the display row, with K2 ([open-values-charts-type.md](open-values-charts-type.md#signed)).*
   - Right: the change (11 / 600, `pos` or `neg`) over «$ · НБУ rate» (11, `muted`); the dataset caution sits here as today.
@@ -40,6 +41,7 @@ The count at «3» and «99+» on the super-admin's rail with its role strip, in
 - **The rail (O3), tighter gaps, scroll below 670 px.**
   - 64 wide, flush left, glass, a 1 px hairline on the right, padding 8 / 0, no gaps; items 44 × 44 at r12, icons 20; group hairlines 28 × 1 with 2 px margins. The hit areas touch without overlapping.
     - *Overturned by wave 29: the rail floats as a 64 glass card 8 from the top, the left and the bottom at r22, on the panel's full glass with no hairline; inside it the rest of this line holds ([Wave 29](#wave-29-the-floating-rail)).*
+    - *Overturned by wave 56: the rail is padded 12 over and 8 under ([Wave 56](#wave-56-the-plate-stands-12-from-the-cards-top)).*
   - The foot: the currency box (40 × 32, r9, `field-border`), Settings, profile, «Вийти».
     - *Overturned by wave 48: 4 px stand between the currency box and Settings ([current-item.md](current-item.md#signed)).*
   - 669 px tall: it fits from 670; below that it scrolls inside `Scroller` with the overlay thumb (4 px, `ink` 28 %, never a gutter).
@@ -143,14 +145,17 @@ The rounds: [step 1, the inset](renders/w29s1.jpeg); [step 2, the radius](render
   - 64 wide, 8 from the top, the left and the bottom, each `max(8px, env(safe-area-inset-…))` on its side, so `100dvh − 16` tall with no inset. The aside is the left inset plus the card, 72 wide with no inset.
   - Inside, as O3 signed it: padded 8 / 0 with no gaps, the 40 plate, the 44 menu, the items, the 28 × 1 rule and the foot. The super-admin's 40-tall `accent-tint` strip spans the card's inner width.
     - *Overturned by wave 46: the 44 menu is gone, with 12 in its place under the plate; one button on the card's edge opens and closes the sidebar ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
+    - *Overturned by wave 56: padded 12 over and 8 under ([Wave 56](#wave-56-the-plate-stands-12-from-the-cards-top)).*
   - **The fit point is 725**: the rail's 709 plus 8 above and 8 below. Below it the middle band scrolls inside the card with the overlay bar, as O3 had it.
     - *Overturned by wave 46: the fit point is 693 ([Wave 46](#wave-46-the-sidebars-open-and-close-buttons)).*
 - **The radius (step 2): 22**, concentric with the items, 12 + the 10 around them.
 - **The surface.** The panel's full `glass`: `glass-fill`, `glass-sheen`, `glass-bevel-top` and `-bottom`, the `ink` 6 % ring, and `shadow-glass` in light, with its opaque `card` and `hairline` fallback under `@supports not (backdrop-filter)` and `prefers-reduced-transparency`. `glass-band` and the right hairline leave the rail. No new token.
 - **The header (step 3, round 2, J2), at md and up while collapsed.**
   - Dissolved into the page: no fill, no edge, not sticky. A 56 px row 8 from the top of the content column, padded 0 36, that scrolls with the content.
+    - *Overturned by wave 56: the row stands 12 from the top ([Wave 56](#wave-56-the-plate-stands-12-from-the-cards-top)).*
   - Its contents are R1's as answered by waves 25 and 26: the capital, or the super-admin's shield and «Суперадміністратор», on the left; the change over the dated rate line on the right.
   - Its centre line is 36, the plate's, which stands 8 into the card (the owner's ruling: the plate sits on the header's line). So the header's top offset is the card's, `max(8px, env(safe-area-inset-top))`, in place of its own safe-area padding, and the two lines stay equal under a top inset.
+    - *Overturned by wave 56: the plate stands 12 into the card and both lines are 40; the header's offset is the card's plus 4 ([Wave 56](#wave-56-the-plate-stands-12-from-the-cards-top)).*
   - Its arrival keeps the 220 ms fade with a 4 px rise on `ease-soft`. Below md, wave 5's 360 bar is unchanged.
 - **The motion (step 4, M2), both ways.**
   - One glass card morphs on the 260 ms `ease-soft` tween. Collapsing: inset 16 → 8, width 260 → 64, radius 26 → 22, height `100dvh − 32` → `100dvh − 16`. The aside's width, inset plus card, rides the same tween.
@@ -228,6 +233,7 @@ The round: step 1's variants in [light](renders/w30s1-light.png) and [dark](rend
 - **What holds.** Dark `pos`, both `muted`, `ink` and `accent` hold. No new token. `pos-tint`, `neg-tint`, `pos-tint-text`, `neg-tint-text` and `pos-border` keep their values, as none sits on the bare page.
 - **The rule.** `pos` and `neg` clear 4.5 : 1 on the bare page at every glow peak, with the grain at its mean, as `muted` already must. Text on the bare page is held to the darkest background it can land on, not to the window a render happens to show.
 - **J2 holds whole:** no fill, no edge, not sticky, a 56 row 8 from the top, the change (11 / 14 at 600) over the dated rate line, the centre line on the plate's. The super-admin's shield (`accent`, a graphic held to 3 : 1) is unchanged.
+  - *Overturned by wave 56: the row stands 12 from the top ([Wave 56](#wave-56-the-plate-stands-12-from-the-cards-top)).*
 - **Every other `pos` / `neg` site** moves with the tokens and reads stronger on its card.
 
 ### Rejected
@@ -447,6 +453,7 @@ The rounds, each dark and light: step 1, the position ([dark](renders/w46s1-dark
 
 - **One button, at md and up, in both states (step 1, A).**
   - Its centre stands on the card's right edge, level with the plate's: 20 below the plate's top, so 36 below the card's top with the panel open and 28 collapsed. With no safe-area inset that is 276, 52 and 72, 36.
+    - *Overturned by wave 56: collapsed, 32 below the card's top, so 72, 40 ([Wave 56](#wave-56-the-plate-stands-12-from-the-cards-top)).*
   - It is drawn over the card and the page, and under the scrim, the dialogs and the toasts.
   - The lockup row loses its chevron, and the rail its 44 menu row.
 - **The gap under the rail's plate: 12.** Without the menu row the active tint of the first link would touch the plate. The super-admin's strip takes the same 12.
@@ -611,6 +618,37 @@ The rounds: step 1, the control ([1280](renders/w52s1-1280.jpeg), [360](renders/
   - In the chrome-devtools MCP at 1280 and 360, both themes: the button's box and hit area, the card's height, the long name, every state above, and focus after deleting the first, the last in the list and the only one.
   - `navigation-map.md` § `/profile`, and *Auth model* in DECISIONS.
 - #991: on dev, each path once, the toast and the email among them.
+
+## Wave 56: the plate stands 12 from the card's top
+
+Issue #980. The owner: "logo's top padding should be same as on its sides". Collapsed, the 40 plate stood 12 from the card's sides and 8 from its top. The owner ruled that the header moves down with it, and signed one sheet, with no rounds.
+
+It overturns the rail's top padding, the header's row and line, the button's place while collapsed, and the rail's fit point (each line points here). The open panel, the plate's size, the 12 under it, the rail's 8 at the bottom and everything below md stand.
+
+### Renders
+
+The collapsed head at 1280, before and signed, light over dark, then the plate at 3×. The rate reads as unavailable because the frames' data holds none.
+
+![The collapsed head before and after, light and dark, with the plate at 3×](renders/w56f.jpeg)
+
+### Signed
+
+- **The plate:** 12 from the card's top, as from its left and right.
+- **The header's row** starts 4 below the card's top, so 12 from the window's with no inset. Its centre line and the plate's are both 40, and stay equal under a top inset.
+- **The button on the card's edge** stays level with the plate: its centre 32 below the card's top while collapsed, so 72, 40 with no inset. With the panel open it does not move.
+- **The cost, accepted.** A user's rail is 4 taller and shows every item from a 745 window, where it was 741 ([donate.md](donate.md#signed)). Below that the middle band scrolls inside the card, as before.
+
+### Settled by research
+
+- **The corner.** *Shape system*'s nested rule is outer = inner + gap: the plate's 10 and a gap of 12 make the card's 22, so the two corners are now concentric.
+- **One line.** WinUI: "The header area is vertically aligned with the navigation button in the left pane position" ([NavigationView](https://learn.microsoft.com/windows/apps/design/controls/navigationview)). So the header moves with the plate.
+
+### Implementation checks
+
+- #980:
+  - The header's offset is the card's plus 4, never `max(12px, env(safe-area-inset-top))`: under a top inset that would leave the header 4 above the plate.
+  - `sidebar-rail.test.ts`: the padding, the two lines at 40, and the fit point, the rail's 729 plus 16. `rail-morph.test.tsx`: the button's place in each state.
+  - In the chrome-devtools MCP at 1280 and 768, both themes: the plate, the header and the button measured, the open panel unmoved, and the morph both ways.
 
 ## Перенесено
 

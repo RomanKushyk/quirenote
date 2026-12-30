@@ -30,8 +30,9 @@ export function AppHeader({
   return (
     <header
       // Below md the inset pads the bar, so its row stands clear of the notch (`viewport-fit=cover`).
-      // At md it offsets the row as the card's does, which puts its centre line on the plate's.
-      className="animate-in pt-[env(safe-area-inset-top)] md:mt-[max(8px,env(safe-area-inset-top))] md:pt-0 md:duration-220 md:ease-soft md:fade-in md:slide-in-from-top-1"
+      // At md the row stands 4 under the card's top, which puts its centre line on the plate's
+      // (§ Wave 56); `max(12px, …)` would part the two under a top inset.
+      className="animate-in pt-[env(safe-area-inset-top)] md:mt-[calc(max(8px,env(safe-area-inset-top))+4px)] md:pt-0 md:duration-220 md:ease-soft md:fade-in md:slide-in-from-top-1"
     >
       {/* Below md on the page's 12 gutter: the dock holds the navigation (mobile-bar-and-sheet.md § Signed). */}
       <div className="flex h-14 items-center gap-2.5 px-3 md:px-9">

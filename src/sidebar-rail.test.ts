@@ -425,12 +425,12 @@ describe('the rail, as drawn', () => {
   });
 
   // THE FIT POINT, from what the rail draws (rail-and-account-foot.md § Signed, O3, brand.md's plate,
-  // § Wave 29 and § Wave 46, current-item.md and donate.md § Signed): a user's rail is 725 tall and its
-  // card stands 8 from the top and the bottom, so every item shows from a 741 px window; below that the
-  // band scrolls inside the card.
-  it('fits a 741 px window whole', () => {
-    expect(RAIL, 'the rail is not padded 8 / 0').toMatch(
-      /grid-rows-\[auto_minmax\(0,1fr\)_auto\] py-2"/,
+  // § Wave 29, § Wave 46 and § Wave 56, current-item.md and donate.md § Signed): a user's rail is 729
+  // tall and its card stands 8 from the top and the bottom, so every item shows from a 745 px window;
+  // below that the band scrolls inside the card.
+  it('fits a 745 px window whole', () => {
+    expect(RAIL, 'the rail is not padded 12 over and 8 under').toMatch(
+      /grid-rows-\[auto_minmax\(0,1fr\)_auto\] pt-3 pb-2"/,
     );
     const count = (src: string, name: string) =>
       (src.match(new RegExp(`${name} = \\[([\\s\\S]*?)\\] as const`))?.[1].match(/\{ to:/g) ?? [])
@@ -438,13 +438,13 @@ describe('the rail, as drawn', () => {
     const items = count(RAIL, 'ENTRY') + count(SIDEBAR, 'ANALYTICS');
     expect(items, 'the rail no longer draws ten routes').toBe(10);
     expect(RAIL, 'the currency box is not 32 tall').toMatch(/\bh-8 w-10\b/);
-    const pad = 8 + 8;
+    const pad = 12 + 8;
     const head = 40 + 12;
     const rule = 2 + 1 + 2;
     // The currency box, the 4 under it, then Settings, the support link, the profile and the account.
     expect(RAIL.match(/<RailDonate\b/g) ?? [], 'the foot draws no support link').toHaveLength(1);
     const foot = 32 + 4 + 4 * 44;
-    expect(pad + head + items * 44 + rule + foot).toBe(725);
+    expect(pad + head + items * 44 + rule + foot).toBe(729);
     const card = constant(SIDEBAR, 'CARD_RAIL');
     expect(card, 'the card is not 8 from the top').toMatch(
       /mt-\[max\(8px,env\(safe-area-inset-top\)\)\]/,
@@ -452,7 +452,7 @@ describe('the rail, as drawn', () => {
     expect(card, 'the card does not leave 8 below it').toMatch(
       /-max\(8px,env\(safe-area-inset-bottom\)\)\)\]/,
     );
-    expect(pad + head + items * 44 + rule + foot + 8 + 8).toBe(741);
+    expect(pad + head + items * 44 + rule + foot + 8 + 8).toBe(745);
     // THREE GAPS: the 12 under the plate, the 12 under the super-admin's strip (which has no
     // currency box) and the 4 under the currency box. Any other margin or gap is a term this sum
     // leaves out.
@@ -487,8 +487,8 @@ describe('the rail and the header wear no glass band', () => {
 });
 
 // J2 (rail-and-account-foot.md § Wave 29): at md and up, while collapsed, the header is dissolved
-// into the page, a 56 row 8 from the top that scrolls with the content. The 360 bar takes the same
-// form (mobile-bar-and-sheet.md § Implementation amendment: the dissolved bar).
+// into the page, a 56 row 12 from the top (§ Wave 56) that scrolls with the content. The 360 bar
+// takes the same form (mobile-bar-and-sheet.md § Implementation amendment: the dissolved bar).
 describe('the header is dissolved into the page', () => {
   const header = () => {
     const at = HEADER.indexOf('<header');
@@ -516,21 +516,23 @@ describe('the header is dissolved into the page', () => {
     }
   });
 
-  it("stands 8 from the top, the card's offset, in place of its own safe-area padding", () => {
-    expect(header()).toContain('md:mt-[max(8px,env(safe-area-inset-top))]');
+  // The card's own offset plus 4, never `max(12px, …)`: a top inset would part the two lines.
+  it("stands 4 under the card's top, in place of its own safe-area padding", () => {
+    expect(header()).toContain('md:mt-[calc(max(8px,env(safe-area-inset-top))+4px)]');
     expect(header()).toContain('md:pt-0');
   });
 
   // The owner's ruling: the plate sits on the header's line. Both are read off what draws them.
   it("puts its centre line on the plate's", () => {
     expect(HEADER, 'the row is not 56 tall').toMatch(/className="flex h-14 /);
-    const row = 8 + 56 / 2;
+    const row = 8 + 4 + 56 / 2;
     expect(constant(SIDEBAR, 'CARD_RAIL')).toMatch(/mt-\[max\(8px,/);
-    expect(RAIL, 'the rail is not padded 8 / 0').toMatch(/\bpy-2"/);
+    // As far from the card's top as from its sides, (64 - 40) / 2 (§ Wave 56).
+    expect(RAIL, 'the plate is not 12 from the top').toMatch(/\bpt-3 pb-2"/);
     expect(RAIL, 'the plate is not 40').toMatch(/<Mark size=\{40\} \/>/);
-    const plate = 8 + 8 + 40 / 2;
+    const plate = 8 + 12 + 40 / 2;
     expect(row).toBe(plate);
-    expect(row).toBe(36);
+    expect(row).toBe(40);
   });
 
   it('keeps its arrival at md, and below md stands under the top safe area', () => {

@@ -891,7 +891,8 @@ stands 16 from the top, the left and the bottom at r26, the rail 8 from them at 
 morphs between the two: its inset, width, height and radius ride the shell's one width tween, and
 the contents cross-fade inside it. It is one surface: no band in it, a hairline says where the
 account begins. Collapsed, the header beside the rail is dissolved into the page, no fill, no edge,
-not sticky, a row 8 from the top whose centre line is the plate's. It carries the figure and the
+not sticky, a row whose centre line is the plate's, and the plate stands 12 from the card's top as
+from its sides. It carries the figure and the
 dated NBU rate, which a 64px shell cannot hold, and for the super-admin the role. Below md the
 bar takes the same form, scrolling away with the page: the lockup, then the capital alone or the
 role. 44 × 44
@@ -2927,7 +2928,7 @@ are: a PUT would replace a version already held (RFC 9110 §9.3.4), and "POST mu
 method has side effects" (AIP-136). The sources are in brief #554.
 **Rejected.** An Art. 27 representative: the app targets no EU market (recital 23; EDPB 3/2018,
 Example 10). · The first layer collapsed behind «Детальніше»: collapsed text reads as unseen under
-¶36. · A rail item, glyphs or a popover: glyphs lift the rail's 741 fit point and show no term, and
+¶36. · A rail item, glyphs or a popover: glyphs lift the rail's 745 fit point and show no term, and
 a popover leaves the link two presses away (wave 39's R1–R4). · The line at the end of /balances below
 md: "Infinite scrolling (without a Load More button) can make it impossible to access the footer"
 (NN/g). · The line at the top of every screen: every screen starts lower, and no product puts its

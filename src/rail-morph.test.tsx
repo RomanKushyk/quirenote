@@ -180,11 +180,11 @@ describe("the sidebar's one button", () => {
         `${state}: the button draws a shadow, glass or an edge`,
       ).toEqual([]);
       if (state === 'collapsed') {
-        expect(classes).toContain('top-[calc(max(8px,env(safe-area-inset-top))+16px)]');
+        expect(classes).toContain('top-[calc(max(8px,env(safe-area-inset-top))+20px)]');
         expect(classes).not.toContain('top-10');
       } else {
         expect(classes).toContain('top-10');
-        expect(classes).not.toContain('top-[calc(max(8px,env(safe-area-inset-top))+16px)]');
+        expect(classes).not.toContain('top-[calc(max(8px,env(safe-area-inset-top))+20px)]');
       }
       // The aside no longer clips, which would cut the button's outer half, its ring and its hit
       // area; the card keeps the clip for the contents its morph leaves.
