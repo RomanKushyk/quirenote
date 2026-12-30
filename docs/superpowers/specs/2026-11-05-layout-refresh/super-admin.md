@@ -78,6 +78,7 @@ At 360, light: the same seven frames.
   - One filled button on the screen («Запустити» in the confirmation).
   - No `pos` for a succeeded run and no `neg` for a failed one.
   - The users page record’s copy, filters, actions, arming, refusal placement and 50-row paging.
+    - *Widened by wave 57: an active account with no password gains a mark and a third action ([below](#wave-57-the-invitation-sent-again)).*
 - **Status (S3), glyph and word.** RunLog's Chip loses its fill, border and padding. What stays:
   - the 12 → 14 px glyph at stroke 2.25 in the status colour: Clock `muted` (pending), LoaderCircle `info` (running, spinning, stopped by reduced motion), Check `muted` (succeeded), TriangleAlert `warn` (failed);
   - the word, 11 px semibold `ink`, 6 px after the glyph;
@@ -109,6 +110,7 @@ At 360, light: the same seven frames.
   - **Fields (wave 8).** The repairs' date pickers and the users Select take the page fill (F2). The Select is 272 at md and up, and full width below.
 - **New copy:** none. Every string is the app’s or the users page record’s.
   - *Amended by the owner's ruling on #951: one refusal sentence for a disable of an account whose deletion is scheduled ([below](#the-owners-ruling-on-951)).*
+  - *Amended by wave 57: the mark, the action, its confirmation, its refusals and its toast ([below](#wave-57-the-invitation-sent-again)).*
 
 ## The owner's ruling on #951
 
@@ -152,6 +154,88 @@ At 360, light: the same seven frames.
 - NN/g says "Do not use confirmation dialogs for routine actions", yet the users page confirms approve and enable, which can be undone. Its ruling stands.
 - At 360 the header's stamp and «Оновити» wrap under the title with the stamp mid-line, as today.
 - The dark scrim still barely dims (wave 8's finding).
+
+## Wave 57: the invitation sent again
+
+Brief #958, under the epic #955: an invitation can go unused past its days, and the super-admin sends it again from «Користувачі». Three steps settled it, drawn on the live page over the fake API. #965 builds the route and the field on the list, #966 the page. The same wave draws the password on `/profile` ([rail-and-account-foot.md](rail-and-account-foot.md#wave-57-the-password-on-profile)).
+
+It widens the users page record's copy and actions, and "New copy: none" (§ Signed). Each line points here. The 36 px rows, the confirmation's shape, the refusal's place and the rule against a row menu stand.
+
+### Renders
+
+The page at 1280 and 360, dark and light: two accounts with no password among five, one with a long address.
+
+![/admin/users on «Активні» at 1280 and 360, two rows marked](renders/w57f5.jpeg)
+
+The confirmation: at rest, on its way, sent too recently, the password set meanwhile, no answer, and a server failure.
+
+![The confirmation at 1280 in six states, dark and light](renders/w57f6.jpeg)
+
+![The confirmation at 360 in six states, dark and light](renders/w57f6b.jpeg)
+
+Sent.
+
+![/admin/users with the toast, at 1280 and 360, dark and light](renders/w57f7.jpeg)
+
+[English](renders/w57f8.jpeg) is on one sheet with `/profile`.
+
+The rounds: step 6, the mark ([1280](renders/w57s6-1280.jpeg), [360](renders/w57s6-360.jpeg)); step 7, the action ([1280](renders/w57s7-1280.jpeg), [360](renders/w57s7-360.jpeg)); step 8, the confirmation ([1280](renders/w57s8-1280.jpeg), [360](renders/w57s8-360.jpeg)) and its answers ([both](renders/w57s8-ans.jpeg)); after the review, the list between the two widths ([1024 and 768](renders/w57s9.jpeg)).
+
+### Signed
+
+- **Who is marked.** An active account that has not set a password. One with a password, a pending or disabled one and your own row get neither the mark nor the action, nor does any row while the list cannot say who has one.
+- **The mark (step 6, B).** «Пароль не встановлено» / "Password not set", a second line under the address, 12 / 16 in `muted`. At md and up the row stays 36; below md the record grows.
+  - It is true of an unused invitation and of somebody who signs in with Google, and the page cannot tell them apart. So nothing here says "invited", "pending" or "never signed in".
+- **The action (step 7, C).** «Надіслати запрошення ще раз» / "Send the invitation again", a button drawn as the app's link: `accent`, underlined at offset 2, 12 / 16, 8 after the mark. Where the two do not fit, it takes the next line.
+  - «Вимкнути» and «Видалити» stay where they are, and the columns keep their widths.
+- **Between 768 and 1280 (after the review, A).** The address column never goes under 340, under every filter. Where the card is narrower than its columns, the table scrolls sideways inside it, as Баланси, Виплати and Дохідність do, and the marked row stays 36.
+  - The cost, accepted: at 1024 with the panel open the row's buttons are out of sight until it scrolls.
+  - Below md it takes the 44 hit area.
+  - Its accessible name is «Надіслати запрошення ще раз {address}» / "Send the invitation again {address}", as the row's other actions name theirs.
+- **The confirmation (step 8, B).** The page's own dialog:
+  - the title, «Надіслати запрошення ще раз?» / "Send the invitation again?";
+  - «На {address} прийде новий лист із тимчасовим паролем.» / "A new email with a temporary password goes to {address}.", the address in `ink` semibold;
+  - 8 under it, «Тимчасовий пароль із попереднього листа одразу перестане діяти.» / "The temporary password in the earlier email stops working at once.", both at 12 / 16 in `muted`;
+  - «Скасувати», then «Надіслати» / "Send" in the filled `accent`. Below md they stack, the action first.
+- **On its way.** Both buttons are busy at 70 %, the labels unchanged, as for the page's other confirmations.
+- **A refusal** is the page's line above the buttons, 12 px `neg`, with the key in mono where there is one:
+  - sent too recently: «Запрошення надіслано недавно. Спробуйте пізніше.» / "The invitation was sent recently. Try again later.", the action withdrawn. It names no time;
+  - the password set meanwhile: «Пароль уже встановлено, запрошення не потрібне.» / "The password is already set, so no invitation is needed.", the action withdrawn. The list is read again, so the row loses its mark and its action under the dialog;
+  - no answer: «Сервер не відповів. Лист міг піти. Спробуйте ще раз.» / "The server did not answer. The email may have gone out. Try again.", the action staying;
+  - a server failure, and every other refusal: the page's own lines.
+- **Sent.** The dialog closes and a toast says «Запрошення надіслано на {address}» / "Invitation sent to {address}". The row keeps its mark and its action.
+
+### Rejected
+
+- **Step 6.**
+  - A, a tag beside the address, as «Ви» is: it takes the address's room, and at 1280 a short address is already cut.
+  - C, no mark: nothing says why these rows have the action.
+  - «Без власного пароля» / "No password of their own": exact about the temporary one, and a phrase the app uses nowhere else.
+- **Step 7.**
+  - A, the full words among the row's buttons: every address on the page is cut, and the marked rows grow.
+  - B, «Запросити ще раз» among them: long addresses are cut, and a harmless action stands against «Вимкнути».
+- **Step 8.**
+  - A, only what is sent: it leaves out that the earlier email stops working.
+  - C, B and «Він діє 7 днів.»: the number is the user pool's setting, so a change there makes the sentence false.
+- **After the review.** B, the row growing instead of the table scrolling: a marked row takes five lines at 1024, and at 768 the address runs into the dates.
+
+### Settled by research
+
+- **A mark on one state only.** GOV.UK: "Sometimes a single status is enough." ([Tag](https://design-system.service.gov.uk/components/tag/)).
+- **The action away from the red ones.** NN/g: "placing destructive and benign actions in close proximity is one of the top 10 application design mistakes" ([NN/g](https://www.nngroup.com/articles/proximity-consequential-options/)).
+- **A table that scrolls sideways.** W3C on reflow names data tables among the content for which "It is acceptable to provide two-dimensional scrolling" ([W3C](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html)).
+- **Offered only where it applies,** as Atlassian does ([Invite a user](https://support.atlassian.com/user-management/docs/invite-a-user/)).
+- **The consequence in the confirmation.** NN/g: "Be specific and inform users about the consequence of their action." ([NN/g](https://www.nngroup.com/articles/confirmation-dialog/)). That the earlier password stops at once is measured (`docs/reference/COGNITO-POOL-PARAMS.md`).
+
+### Implementation checks
+
+- #965:
+  - The two keys on the renders, `sent_recently` and `password_set`, are working names; the route names them.
+  - What a resend does once an invitation has expired is #996's reading. If it contradicts the confirmation's second sentence, this section is amended first.
+- #966:
+  - The page's `FINAL` set takes the two withdrawn answers, and the no-answer line is this action's own: the page's says to check the list, which would show nothing.
+  - In the chrome-devtools MCP at 1280, 1024, 768 and 360, both themes and both languages: the row's height with the mark, the longest address, the sideways scroll, the hit area below md, every state above, and focus back on the action when the dialog closes, or on the row's «Вимкнути» when the action is gone.
+  - `navigation-map.md` § `/admin/users`.
 
 ## Перенесено
 

@@ -355,6 +355,7 @@ The rounds: [step 4, the overturned switch](renders/w40s4.jpeg); [step 4 again, 
 ### Signed
 
 - **The card's rule.** Each sign-in method on «Вхід» is a block: its title, its items or its state, and its own action. #558's authenticator row and recovery codes take the same shape.
+  - *Narrowed by wave 57: the password's block draws no state when there is one ([Wave 57](#wave-57-the-password-on-profile)).*
 - **The header (step 5, E2).**
   - The «Ключі доступу» block opens in `SettingRow`'s shape: the title at 13 semibold, then «Вхід відбитком, обличчям або блокуванням екрана замість пароля.» / "Sign in with your fingerprint, face or screen lock instead of a password." at 12 / 16 in `muted`, 3 under it.
   - The passkey cards follow, 10 below.
@@ -366,6 +367,7 @@ The rounds: [step 4, the overturned switch](renders/w40s4.jpeg); [step 4 again, 
   - Pressed, the re-authentication step comes first (`Reauthentication.tsx`, not redrawn). The OS sheet cannot open from that first press: Safari before 17.4 keeps a press's gesture across one fetch, which Start spends (*Auth model*; `addPasskey`).
     - So for this host, a password or passkey proof lands on the step's confirmed state instead of acting at once. This is an exception to `/profile`'s "no second press" (`navigation-map.md`, interaction 5).
     - The confirmed state carries «Створити ключ доступу» as its action. That press runs Start and opens the sheet. The action goes busy, and a refusal is the step's own sentence under its row, inside the dialog. A created passkey closes the dialog, and the list lands.
+    - *Extended by wave 57 for a first password alone: this state holds the new password's field, under a title and a lead of its own ([Wave 57](#wave-57-the-password-on-profile)).*
   - #908 rules whether a proof still fresh skips the step. If it does, the card's button opens the sheet itself, and the busy and outcome states below are the card's, as drawn.
   - While the sheet is open from the card, the button is at its busy 70 % with the label unchanged.
   - Created: the new card lands in the list, and no sentence follows.
@@ -650,6 +652,119 @@ The collapsed head at 1280, before and signed, light over dark, then the plate a
   - `sidebar-rail.test.ts`: the padding, the two lines at 40, and the fit point, the rail's 729 plus 16. `rail-morph.test.tsx`: the button's place in each state.
   - In the chrome-devtools MCP at 1280 and 768, both themes: the plate, the header and the button measured, the open panel unmoved, and the morph both ways.
 
+## Wave 57: the password on /profile
+
+Brief #958, under the epic #955: an account changes its password on `/profile`, and one that has only ever signed in with Google sets its first. Five steps settled it, drawn on the live page over the fake API. #962 builds the relay's side, #963 the page. The same wave draws the users page's half ([super-admin.md](super-admin.md#wave-57-the-invitation-sent-again)).
+
+It narrows the card's rule and the confirmed state of [Wave 40](#wave-40-creating-a-passkey-on-profile), and extends two lines of § Перенесено: the deletion card's accepted shift, and the one place the page names the session's method. Each line points here. The Google fact, the passkey block and every other use of the re-authentication step stand.
+
+### Renders
+
+The «Вхід» card at 1280 and at 360, dark and light: an account with a password, one with Google alone, and the card held while `/me/account` is out.
+
+![The «Вхід» card at 1280: with a password, Google alone, and held](renders/w57f1.jpeg)
+
+![The «Вхід» card at 360: with a password, Google alone, and held](renders/w57f1b.jpeg)
+
+Changing the password: empty, filled, on its way, the current one left empty, a wrong current one, a new one that breaks the rule, one equal to the current, too many tries, no connection, and any other failure.
+
+![The change dialog at 1280 in ten states, dark and light](renders/w57f2.jpeg)
+
+![The change dialog at 360 in ten states, dark and light](renders/w57f2b.jpeg)
+
+The first password: before Google, Google not finished, out of time, back from Google, filled, on its way, a password that breaks the rule, the invitation's temporary one, too many tries, no connection, and any other failure.
+
+![The first password at 1280 in eleven states, dark and light](renders/w57f3.jpeg)
+
+![The first password at 360 in eleven states, dark and light](renders/w57f3b.jpeg)
+
+Done.
+
+![/profile with the toast after a change and after a first password, at 1280 and 360, dark and light](renders/w57f4.jpeg)
+
+In English, with the users page.
+
+![Both pages and their dialogs in English, at 1280 and 360](renders/w57f8.jpeg)
+
+The rounds: step 1, the block at rest ([1280](renders/w57s1-1280.jpeg), [360](renders/w57s1-360.jpeg)); step 2, where the fields open ([1280](renders/w57s2-1280.jpeg), [360](renders/w57s2-360.jpeg)); step 3, the sentence about other devices ([1280](renders/w57s3-1280.jpeg), [360](renders/w57s3-360.jpeg)); step 4, back from Google ([1280](renders/w57s4-1280.jpeg), [360](renders/w57s4-360.jpeg)); step 5, the end ([1280](renders/w57s5-1280.jpeg), [360](renders/w57s5-360.jpeg)) and the refusals ([1280](renders/w57s5-err.jpeg)).
+
+### Signed
+
+- **The block (step 1, D).** It stands between the Google fact and «Ключі доступу», with the card's divider on each side. Its action is `outline` at `md` (40 at r10, 44 at r11 below md), at the right, and wraps under the text when the row is too narrow.
+  - With a password: the title «Пароль» / "Password" at 13 semibold, and «Змінити пароль…» / "Change password…". No sentence and no state.
+  - With none, in `SettingRow`'s shape: the title, then «Зараз ви входите через Google. З паролем зможете ввійти й без нього.» / "You sign in with Google. With a password you can sign in without it too." at 12 / 16 in `muted`, and «Встановити пароль…» / "Set a password…".
+  - Held: the title, and an `ink` 7 % block in the action's place. Where the button wraps under the text, as at 360, the sentence lands with the account and moves what is under it.
+- **The fields open in a dialog (step 2, A).** The top-anchored alert dialog of every other `/profile` action: 420 wide at md and up, 12 from the edges below.
+- **Changing it.** In this order:
+  - the title, «Змінити пароль» / "Change password";
+  - under it, as the dialog's description (step 3, A), «Вхід на всіх інших пристроях завершиться.» / "Every other device is signed out." at 12 / 16 in `muted`;
+  - «Поточний пароль» / "Current password", then 8 under its message line «Новий пароль» / "New password", each with the eye, the new one with the rule on screen from the start;
+  - «Скасувати», then «Змінити пароль» / "Change password" in the filled `accent`. Below md they stack, the action first.
+  - The current password is the proof, so no re-authentication step comes first.
+- **The first password (step 4, B).** Google comes first and the field after it, since the way to Google leaves the page.
+  - Under five minutes after a sign-in there is no Google step, as for creating or deleting a passkey: the dialog opens on the field, as back from Google, with the time left.
+  - Before: the re-authentication step with Google alone, its lead «Перш ніж встановити пароль, підтвердьте вхід.» / "Before you set a password, confirm your sign-in.".
+  - Back from Google, in place of the confirmed state's title and lead: «Встановіть пароль» / "Set your password", and the sentence about other devices. Then the step's own time left, «Новий пароль» with its rule, and «Встановити пароль» / "Set password".
+  - Google not finished, or the time run out: the first state with the step's own sentence. A password typed before the time ran out is not kept.
+- **On its way.** The action reads «Зберігаємо…» / "Saving…", both buttons are busy at 70 %, and nothing closes the dialog.
+- **A refusal keeps what was typed,** and stands where it belongs:
+
+  | Refusal | Where | Sentence |
+  |---|---|---|
+  | The current one left empty | under its field, `neg` | the app's «Вкажіть пароль.» |
+  | A wrong current one | under its field, `neg` | «Неправильний пароль.» / "Incorrect password." |
+  | The new one breaks the rule | the rule's own line, in `neg` with its glyph | the rule |
+  | Equal to the current one | the rule's line | «Новий пароль має відрізнятися від поточного.» / "The new password must differ from the current one." |
+  | A first one equal to the invitation's | the rule's line | the app's «Це тимчасовий пароль. Придумайте власний.» |
+  | Too many tries, no connection | 12 under the buttons, `neg`, an alert | the app's «Забагато спроб. Спробуйте пізніше.» and «Не вдалося з’єднатися — перевірте мережу й спробуйте ще раз.» |
+  | Anything else | 12 under the buttons, `neg`, an alert | «Не вдалося змінити пароль. Спробуйте ще раз.» / "Couldn’t change the password. Try again.", or «Не вдалося встановити пароль. Спробуйте ще раз.» / "Couldn’t set the password. Try again." |
+
+  - The cost, accepted: refused, the rule gives up room to its glyph, so at 1280 it takes a second line and the dialog grows by one.
+  - Both fields empty: the current one alone is refused. A new one left empty breaks the rule.
+- **Done (step 5, A).** The dialog closes and a toast says «Пароль змінено» / "Password changed", or «Пароль встановлено» / "Password set". After a first password the block reads as one that has it, with no reload. The session is still Google's, so the passkey block keeps its note, with no button and no list.
+
+### Rejected
+
+- **Step 1.**
+  - A, a sentence in both cases: with a password it says only what the title does.
+  - B, a fact row, «Встановлено» / «Не встановлено»: a state where the button's own words already tell the two apart.
+  - C, the title alone in both cases: somebody with Google alone is not told what a password would give them.
+- **Step 2.**
+  - B, the fields opening in the card: the return from Google needs the dialog anyway, so one task would have two shapes.
+  - C, the fields always on the card: the same, and two empty fields on a page opened for something else.
+- **Step 3.**
+  - B, a line above the buttons with the `warn` triangle: it warns of what is there to protect the account.
+  - C, the same line in `muted` with no glyph: it is read after the fields, and is not part of what a screen reader says on opening.
+- **Step 4.**
+  - A, the confirmed state's own title over the field: the title says what has happened, not what to do.
+  - C, the confirmed state first and the field after a press: a press that does nothing else.
+- **Step 5.**
+  - B, a toast that also says the other devices are signed out: the dialog has just said it.
+  - C, a line in the block and no toast: a second way to say "done" on a page whose other actions use the toast.
+- **A confirm field, a checkbox for the other devices, and a field on the card before Google:** the brief ruled each out.
+
+### Settled by research
+
+- **A sentence for an account with no password.** Supabase: "Add a password to sign in with {email}" ([Supabase](https://github.com/supabase/supabase/blob/master/apps/studio/components/interfaces/Account/Security/AddPasswordRow.tsx)).
+- **No second confirmation right after a sign-in.** Firebase asks for one when "the user signed in too long ago" ([Firebase](https://firebase.google.com/docs/auth/web/manage-users)); GitHub: "In sudo mode, you can perform sensitive actions without authentication" ([GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/sudo-mode)).
+- **A dialog for a short task.** NN/g: "Modal dialogs should be used for short, direct dialogs with the user." ([NN/g](https://www.nngroup.com/articles/modal-nonmodal-dialog/)).
+- **The current password as the proof.** ASVS 6.2.3 asks that a change "requires the user's current and new password" ([OWASP](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x15-V6-Authentication.md)).
+- **One new-password field.** GOV.UK: "Avoid adding a 'confirm password' field" ([GOV.UK](https://design-system.service.gov.uk/components/password-input/)).
+- **Said before the press.** Sentry's form says "Changing your password will invalidate all logged in sessions" ([Sentry](https://github.com/getsentry/sentry/blob/master/static/app/views/settings/account/passwordForm.tsx)).
+- **A title that names the task.** WCAG 2.4.6: "Headings and labels describe topic or purpose." ([W3C](https://www.w3.org/TR/WCAG22/#headings-and-labels)).
+
+### Implementation checks
+
+- #963:
+  - The block reads `passwordSet` from `GET /me/account`, never the session's own method: a Google session on an account with a password changes it with the current one.
+  - A first password makes that read stale, so it is read again before the block is drawn.
+  - The confirmed state hosts a field for this purpose alone. Creating a passkey keeps its title and its lead.
+  - A return from Google for a password never opens the deletion.
+  - On opening, focus goes to the first field, «Поточний пароль» or, with no Google step, «Новий пароль»; back from Google, to the title, as on every arrival of the step. A refusal that names a field moves focus to it. On closing, focus returns to the block's button, whose words may have changed.
+  - The fields are `current-password` and `new-password`, with the address beside them for a password manager, as at sign-in.
+  - In the chrome-devtools MCP at 1280 and 360, both themes: the block in its three states, every state above, a first password with and without the Google step, and both ways by keyboard.
+  - `navigation-map.md` § `/profile` and `/auth/callback`, and DECISIONS *Cloud target*, which says the page draws no «Пароль» row.
+
 ## Перенесено
 
 Rules of the sign-in entry, the sign-out and /profile that no code, test or decision records.
@@ -669,6 +784,8 @@ The sign-out:
 
 - **The deletion card's shift is accepted** when the passkey list lands above it: a press in it only opens the confirmation.
   - *Extended by wave 40: the passkey block's outcome sentence shifts it too ([Wave 40](#wave-40-creating-a-passkey-on-profile)).*
+  - *Extended by wave 57: where the password block's button wraps, as at 360, its sentence for a Google-only account shifts it too ([Wave 57](#wave-57-the-password-on-profile)).*
 - **«Скопійовано» replaces «Копіювати» in place,** with no motion of its own: an exception to *Interaction rules*.
 - **No fact names how the current session signed in.** Cognito's ID-token page says its `amr` claim is rolling out gradually and may not be available to a pool, so the page cannot rely on it. The one place the page names the method is the passkey card's note after a Google sign-in (*Auth model*).
+  - *Extended by wave 57: the password block's sentence names Google too, for an account with no password. It reads `passwordSet`, not the session ([Wave 57](#wave-57-the-password-on-profile)).*
 - **No «Пошта підтверджена» fact.** OIDC makes `email_verified` optional, and the address is a label (*Auth model*).
