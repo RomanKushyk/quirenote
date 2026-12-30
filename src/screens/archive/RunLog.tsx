@@ -14,12 +14,13 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { RECORD, RECORD_ROWS } from '../../components/ui/RecordCard';
 import { Scroller } from '../../components/ui/Scroller';
-import { TABLE, TD, TH, TR } from '../../components/ui/table-anatomy';
+import { STAMP_COL, TABLE, TD, TH, TR } from '../../components/ui/table-anatomy';
 import type { PendingStart, ReadFailure, useArchiveRuns } from '../../hooks/queries';
 import { useFormat } from '../../hooks/useFormat';
 import { useIsDesktop } from '../../hooks/useIsDesktop';
 import { useT } from '../../i18n/useT';
 import type { ArchiveOperation } from '../../lib/repository';
+import { useSettings } from '../../state/settings';
 import { HeldRows } from './Coverage';
 
 // THE RUN LOG: newest first, a start still unanswered on top as the client's own row, a table at
@@ -120,6 +121,7 @@ export function RunLog({
 function Table({ rows, me }: { rows: Row[]; me: string }) {
   const t = useT();
   const c = t.archive.runs.columns;
+  const language = useSettings((s) => s.language);
   // A floor on the width: a narrower card scrolls it, as the spot check's does, rather than
   // squeezing the result column out. No box of its own: it sits mid-page, and the page scrolls it
   // (*Scrolling*).
@@ -129,7 +131,7 @@ function Table({ rows, me }: { rows: Row[]; me: string }) {
         <colgroup>
           <col className="w-[128px]" />
           <col className="w-[200px]" />
-          <col className="w-[150px]" />
+          <col className={STAMP_COL[language]} />
           <col className="w-[96px]" />
           <col />
         </colgroup>

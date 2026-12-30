@@ -11,7 +11,7 @@ import { Fact, RecordCard, RecordRows } from '../components/ui/RecordCard';
 import { ScreenHeader } from '../components/ui/ScreenHeader';
 import { Select } from '../components/ui/Select';
 import { TableBox } from '../components/ui/TableBox';
-import { TABLE, TD, TH, THEAD, TR } from '../components/ui/table-anatomy';
+import { STAMP_COL, TABLE, TD, TH, THEAD, TR } from '../components/ui/table-anatomy';
 import {
   useAdminUsers,
   useMe,
@@ -23,6 +23,7 @@ import { useFormat } from '../hooks/useFormat';
 import { useIsDesktop } from '../hooks/useIsDesktop';
 import { useT } from '../i18n/useT';
 import type { AdminUser, Ruling, UserStatus } from '../lib/repository';
+import { useSettings, type Language } from '../state/settings';
 import { ReadCard } from './ArchiveAdmin';
 import { HeldRows } from './archive/Coverage';
 import { ConfirmRuling } from './admin-users/ConfirmRuling';
@@ -245,17 +246,22 @@ type ListProps = {
   pick: (row: AdminUser, r: Ruling) => void;
 };
 
+/** English gives its date columns their extra from here, its buttons being shorter, so with both
+ *  dates shown the address keeps one width in both languages. */
+const ACTIONS_COL: Record<Language, string> = { uk: 'w-[220px]', en: 'w-[204px]' };
+
 function Table({ rows, filter, me, pick }: ListProps) {
   const t = useT();
+  const language = useSettings((s) => s.language);
   const decided = filter !== 'pending';
   return (
     <TableBox>
       <table className={`${TABLE} table-fixed text-table`}>
         <colgroup>
           <col />
-          <col className="w-[150px]" />
-          {decided && <col className="w-[150px]" />}
-          <col className="w-[220px]" />
+          <col className={STAMP_COL[language]} />
+          {decided && <col className={STAMP_COL[language]} />}
+          <col className={ACTIONS_COL[language]} />
         </colgroup>
         <thead className={THEAD}>
           <tr>
@@ -313,6 +319,8 @@ function Table({ rows, filter, me, pick }: ListProps) {
 
 function Stack({ rows, filter, me, pick }: ListProps) {
   const t = useT();
+  // An English date at the table size is wider than half a record at 360.
+  const stamp = useSettings((s) => s.language) === 'en' ? 'text-small' : undefined;
   return (
     <RecordRows>
       {rows.map((row, i) => (
@@ -332,11 +340,15 @@ function Stack({ rows, filter, me, pick }: ListProps) {
           }
         >
           <Fact label={t.users.col.applied}>
-            <Stamp at={row.appliedAt} />
+            <span className={stamp}>
+              <Stamp at={row.appliedAt} />
+            </span>
           </Fact>
           {filter !== 'pending' && (
             <Fact label={t.users.col.decided}>
-              <Stamp at={row.decidedAt} />
+              <span className={stamp}>
+                <Stamp at={row.decidedAt} />
+              </span>
             </Fact>
           )}
         </RecordCard>

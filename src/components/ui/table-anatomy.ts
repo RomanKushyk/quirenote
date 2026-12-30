@@ -1,6 +1,7 @@
 // One anatomy for the app's tables (tables.md § Signed, wave 6). The band and the zebra are painted
 // per cell, rounded at the row's ends: a radius on a `tr` paints nothing, and a pseudo-element on
 // one becomes a cell of its own and shifts every column.
+import type { Lang } from '@quirenote/core/money';
 
 /** `border-separate`, because a collapsed border model drops the cells' radius. */
 export const TABLE = 'w-full border-separate border-spacing-0';
@@ -27,6 +28,9 @@ export const TR = 'group/row';
 
 /** 36 px rows that grow when the content needs more; every second one tinted, any one veiled on hover. */
 export const TD = `h-9 ${CELL} transition-control-colors group-even/row:bg-ink/3 group-hover/row:bg-ink/5`;
+
+/** A date-and-time column. English runs a character longer, so its time stays on the date's line. */
+export const STAMP_COL: Record<Lang, string> = { uk: 'w-[150px]', en: 'w-[158px]' };
 
 // A record of more than one row is a `tbody` of its own, its zebra counted by type: `nth-child`
 // would count the `thead` and invert the parity. Its rows share one tint, split between the line

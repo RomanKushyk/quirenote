@@ -62,6 +62,7 @@ const { useSettings } = await import('../state/settings');
 // The page's copy, written out so the test pins the words.
 const NAV = 'Користувачі';
 const FILTER = { pending: 'Заявки', active: 'Активні', disabled: 'Вимкнені' } as const;
+const EN_FILTER = { pending: 'Applications', active: 'Active', disabled: 'Disabled' } as const;
 const EMPTY_PENDING = 'Нових заявок немає.';
 const EMPTY_DISABLED = 'Вимкнених облікових записів немає.';
 const YOU = 'Ви';
@@ -166,13 +167,16 @@ function mount(path = '/admin/users') {
     confirm: (action: keyof typeof ACTION) =>
       fireEvent.click(within(dialog()!).getByRole('button', { name: ACTION[action] })),
     /** Picks a filter through the header's Select, by keyboard as Radix answers in jsdom. */
-    filter: async (to: keyof typeof FILTER) => {
+    filter: async (
+      to: keyof typeof FILTER,
+      labels: Record<keyof typeof FILTER, string> = FILTER,
+    ) => {
       const trigger = within(main()).getByRole('combobox');
       trigger.focus();
       fireEvent.keyDown(trigger, { key: 'ArrowDown' });
       const option = await waitFor(() => {
         const found = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-          (o) => o.textContent === FILTER[to],
+          (o) => o.textContent === labels[to],
         );
         if (found === undefined) throw new Error('the list is not open');
         return found;
@@ -984,5 +988,89 @@ describe('/admin/users, the fixup lands on the element itself', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(button(`${ACTION.approve} m.shevchenko@example.net`)),
     );
+  });
+});
+
+// An English date with a two-digit day is a character longer than the Ukrainian one. jsdom measures
+// nothing, so the widths and the type role are pinned and the line itself is a browser check.
+describe('/admin/users, a date and its time on one line', () => {
+  // The server's /me settings win once they load, so they say English too.
+  const setEnglish = () => {
+    useSettings.setState({ language: 'en' });
+    api.settings = JSON.stringify({ language: 'en' });
+  };
+  afterEach(() => useSettings.setState({ language: 'uk' }));
+
+  const classesOf = (el: Element) => el.getAttribute('class')?.split(/\s+/) ?? [];
+  const widthClass = (col: Element) => classesOf(col).find((c) => /^w-\[\d+px\]$/.test(c));
+  const px = (width: string | undefined) => Number(/\d+/.exec(width ?? '')?.[0]);
+  type Labels = Record<keyof typeof FILTER, string>;
+
+  /** Активні's fixed columns after the address: the two dates, then the actions. */
+  async function fixedWidths(labels: Labels) {
+    const page = mount();
+    await waitFor(() => expect(page.main()).toContain('olena.koval@example.com'));
+    await page.filter('active', labels);
+    // Four cols are Активні's table: Заявки has no «Рішення».
+    const cols = await waitFor(() => {
+      const found = [...document.querySelectorAll('main table col')];
+      expect(found).toHaveLength(4);
+      return found;
+    });
+    return cols.slice(1).map(widthClass);
+  }
+
+  // Both languages' dates as the records draw them, English with no-break spaces in the date.
+  const SHAPE = {
+    en: /^\d{1,2}\u00a0[A-Z][a-z]{2}\u00a0\d{4}, \d{2}:\d{2}$/,
+    uk: /^\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}$/,
+  };
+
+  /** The dates of Активні's two records below md: one `dd` per fact. */
+  async function recordDates(labels: Labels, shape: RegExp) {
+    wide = false;
+    const page = mount();
+    await waitFor(() => expect(page.main()).toContain('olena.koval@example.com'));
+    await page.filter('active', labels);
+    await waitFor(() => expect(page.main()).toContain('roman.portfolio@example.com'));
+    return [...document.querySelectorAll<HTMLElement>('main dd')].filter((dd) =>
+      shape.test(dd.textContent ?? ''),
+    );
+  }
+  // The role on the `dd` or on what it holds, not one DOM shape.
+  const small = (dd: HTMLElement) => dd.matches('.text-small') || dd.querySelector('.text-small');
+
+  it('gives the date columns 158 px and the actions column 204 in English at md and up', async () => {
+    setEnglish();
+    expect(await fixedWidths(EN_FILTER)).toEqual(['w-[158px]', 'w-[158px]', 'w-[204px]']);
+  });
+
+  it('keeps Ukrainian’s 150, 150 and 220 px at md and up', async () => {
+    expect(await fixedWidths(FILTER)).toEqual(['w-[150px]', 'w-[150px]', 'w-[220px]']);
+  });
+
+  // What the address column keeps: the 44-character one of wave 57's render stays whole.
+  it('keeps the fixed columns’ sum the same in both languages, so the address keeps its width', async () => {
+    const inUk = await fixedWidths(FILTER);
+    cleanup();
+    setEnglish();
+    const inEn = await fixedWidths(EN_FILTER);
+    expect(inUk.reduce((sum, w) => sum + px(w), 0)).toBeGreaterThan(0);
+    expect(inEn.reduce((sum, w) => sum + px(w), 0)).toBe(inUk.reduce((sum, w) => sum + px(w), 0));
+  });
+
+  it('draws both dates of a record in the text-small role in English, a two-digit day among them', async () => {
+    setEnglish();
+    const dates = await recordDates(EN_FILTER, SHAPE.en);
+    expect(dates.map((dd) => dd.textContent)).toContain('21\u00a0Oct\u00a02026, 15:30');
+    expect(dates).toHaveLength(4);
+    for (const dd of dates) expect(!!small(dd), `${dd.textContent} is text-small`).toBe(true);
+  });
+
+  it('draws no Ukrainian date of a record in the text-small role', async () => {
+    const dates = await recordDates(FILTER, SHAPE.uk);
+    expect(dates.map((dd) => dd.textContent)).toContain('21.10.2026, 15:30');
+    expect(dates).toHaveLength(4);
+    for (const dd of dates) expect(!!small(dd), `${dd.textContent} is not text-small`).toBe(false);
   });
 });

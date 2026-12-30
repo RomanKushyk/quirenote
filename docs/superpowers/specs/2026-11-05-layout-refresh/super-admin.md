@@ -116,6 +116,15 @@ At 360, light: the same seven frames.
 
 - **A disable meets a scheduled deletion.** An account whose holder scheduled its deletion cannot be disabled (`docs/DECISIONS.md` § Auth model). The refusal is the dialog's existing line, the action withdrawn as for the other final answers: «Видалення цього облікового запису вже заплановано.» / "This account’s deletion is already scheduled.", then `deletion_scheduled` in mono. It says what happened and nothing to do, as the page's other final lines do; only the holder's cancel lifts it.
 
+## The owner's ruling on #1002
+
+- **An English date and its time stand on one line.** "28 Jun 2026, 17:05" is a character longer than «28.06.2026, 17:05», the width the lists were drawn for. Only English changes:
+  - **The users table:** each date column takes 158 for 150 and the buttons' column 204 for 220, English buttons being shorter. With both dates shown the sum is the same, so the address column is as wide in both languages.
+  - **The users records below md:** the dates are 12 px on the line's 18, so a record is as tall in both languages. The two columns and the 18 between them stand.
+    - Rejected: one date under the other, a taller record out of R2's two columns; and a gap of 10 for the 18, under the 16 [tables.md](tables.md#settled-by-research) asks between columns, where the two dates read as one string.
+  - **RunLog's table:** «Почато» takes 158 for 150, from the result column. Its records already fit.
+- Wave 57's English render is drawn before this, so its two-digit days still break.
+
 ## The owner's rulings on #694
 
 - **Own box.** Only the users table scrolls in a box of its own, with its band sticky; it fills its page. RunLog and SpotCheck sit mid-page, where the box would floor at 200 px inside a page that already scrolls, so the page scrolls them (`docs/DECISIONS.md` § Scrolling).
@@ -188,6 +197,7 @@ The rounds: step 6, the mark ([1280](renders/w57s6-1280.jpeg), [360](renders/w57
   - It is true of an unused invitation and of somebody who signs in with Google, and the page cannot tell them apart. So nothing here says "invited", "pending" or "never signed in".
 - **The action (step 7, C).** «Надіслати запрошення ще раз» / "Send the invitation again", a button drawn as the app's link: `accent`, underlined at offset 2, 12 / 16, 8 after the mark. Where the two do not fit, it takes the next line.
   - «Вимкнути» and «Видалити» stay where they are, and the columns keep their widths.
+    - *Narrowed by the owner's ruling on #1002: in English 16 px of the buttons' column go to the two dates; with both shown, the address keeps its width ([above](#the-owners-ruling-on-1002)).*
 - **Between 768 and 1280 (after the review, A).** The address column never goes under 340, under every filter. Where the card is narrower than its columns, the table scrolls sideways inside it, as Баланси, Виплати and Дохідність do, and the marked row stays 36.
   - The cost, accepted: at 1024 with the panel open the row's buttons are out of sight until it scrolls.
   - Below md it takes the 44 hit area.

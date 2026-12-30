@@ -51,6 +51,7 @@ afterAll(() => vi.unstubAllGlobals());
 
 const { routes } = await import('../routes');
 const { session } = await import('../auth/app');
+const { useSettings } = await import('../state/settings');
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const applicant = (n: number, email: string): FakeUser => ({
@@ -268,6 +269,38 @@ describe('/admin/archive’s run log', () => {
       expect(cardOf(record)).toBe(card);
     }
     has(runs[0]!.parentElement!, '-mx-4');
+  });
+});
+
+// An English date with a two-digit day is a character longer than the Ukrainian one. jsdom measures
+// nothing, so the width is pinned and the line itself is a browser check.
+describe('/admin/archive’s run log, a start and its time on one line', () => {
+  afterEach(() => useSettings.setState({ language: 'uk' }));
+
+  /** The third col, the started column, of the run log at md and up. */
+  async function startedCol() {
+    const main = mount('/admin/archive');
+    const table = await waitFor(() => {
+      expect(main().querySelectorAll('tr[data-run]').length).toBe(3);
+      return main().querySelector('tr[data-run]')!.closest('table')!;
+    });
+    return table.querySelectorAll('col')[2]!;
+  }
+
+  it('gives the started column 158 px in English', async () => {
+    // The server's /me settings win once they load, so they say English too.
+    useSettings.setState({ language: 'en' });
+    api.settings = JSON.stringify({ language: 'en' });
+    const col = await startedCol();
+    expect(col.closest('table')!.querySelector('thead')!.textContent).toContain('Started');
+    has(col, 'w-[158px]');
+    lacks(col, 'w-[150px]');
+  });
+
+  it('keeps the started column 150 px in Ukrainian', async () => {
+    const col = await startedCol();
+    has(col, 'w-[150px]');
+    lacks(col, 'w-[158px]');
   });
 });
 
